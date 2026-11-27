@@ -7262,6 +7262,93 @@ body.login-view-active .content-body {
   }
 }
 
+/* ==========================================================================
+   Modal de Provas Corrigidas (Exclusivo Master - Agrupado por Data e Admin)
+   ========================================================================== */
+.corrected-exams-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+  -webkit-overflow-scrolling: touch;
+}
+
+.corrected-exam-date-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  color: #CBD5E1;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.corrected-exam-date-tab:hover {
+  background: rgba(255, 183, 3, 0.1);
+  color: #FFF;
+}
+
+.corrected-exam-date-tab.active {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(5, 150, 105, 0.18));
+  border-color: #10B981;
+  color: #FFF;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.25);
+}
+
+.corrected-exam-date-count {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(0, 0, 0, 0.35);
+  color: #34D399;
+}
+
+.corrected-admin-group {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.corrected-admin-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(255, 183, 3, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  user-select: none;
+}
+
+.corrected-admin-group-header:hover {
+  background: rgba(255, 183, 3, 0.11);
+}
+
+.corrected-exam-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.corrected-exam-row:last-child {
+  border-bottom: none;
+}
+
 #adminTabModal .stat-card {
   content-visibility: auto;
   contain-intrinsic-size: 140px;

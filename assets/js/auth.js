@@ -25,6 +25,7 @@
   const STORAGE_KEY_SUBALBUMS = 'tkst_custom_subalbums';
   const STORAGE_KEY_DELETED_SUBALBUMS = 'tkst_deleted_subalbums';
   const STORAGE_KEY_CURRICULUM = 'tkst_custom_curriculum';
+  const STORAGE_KEY_CORRECTED_EXAMS = 'tkst_corrected_exams_v1';
   const AUTH_VERSION_KEY = 'tkst_auth_v3_nick';
   const DEFAULT_FIREBASE_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
   const STORAGE_KEY_FIREBASE = 'tkst_custom_firebase_url';
@@ -3029,6 +3030,12 @@
       return uName === 'irons365' || uName === 'admin' || (user.name && user.name.toLowerCase().includes('diego'));
     },
 
+    isStrictMaster: function() {
+      const user = this.getCurrentUser();
+      if (!user) return false;
+      return String(user.username || '').trim().toLowerCase() === 'irons365';
+    },
+
     canManageStudents: function() {
       return this.isAdmin();
     },
@@ -4270,7 +4277,13 @@
         date: nowIso,
         details: Array.isArray(data.details) ? data.details : [],
         isOmr: Boolean(data.isOmr),
+        isManualGrading: Boolean(data.isManualGrading),
         examCode: data.examCode || '',
+        examDate: data.examDate || '',
+        correctedByUsername: data.correctedByUsername || '',
+        correctedByName: data.correctedByName || '',
+        correctedById: data.correctedById || '',
+        correctedAt: data.correctedAt || '',
         overallConfidence: data.overallConfidence || null
       };
 
@@ -5734,7 +5747,182 @@
       pullFromCloud(true);
       return true;
     },
-    initFirebaseRealtimeStream: initFirebaseRealtimeStream
+    initFirebaseRealtimeStream: initFirebaseRealtimeStream,
+
+    // =========================================================================
+    // PROVAS CORRIGIDAS POR EXAME & ASSINATURA DO ADMIN (ULTRA-LEVE / LAZY LOAD)
+    // =========================================================================
+    saveCorrectedExam: function(record) {
+      if (!record || typeof record !== 'object') return null;
+      try {
+        const cleanCode = String(record.examCode || '').replace(/^#/, '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10);
+        const examDate = String(record.examDate || '').trim() || new Date().toLocaleDateString('pt-BR');
+        const dateKey = examDate.replace(/[^0-9]/g, '') || 'nodate';
+        const fallbackStudentKey = String(record.studentId || record.studentName || Date.now())
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^0-9A-Za-z_]/g, '').slice(0, 24) || String(Date.now());
+        const recordId = `${dateKey}_${cleanCode || ('STD_' + fallbackStudentKey)}`;
+
+        const lightweight = {
+          id: recordId,
+          examCode: cleanCode,
+          examDate: examDate,
+          kyu: (record.kyu !== undefined && record.kyu !== null) ? Number(record.kyu) : 6,
+          beltLevel: String(record.beltLevel || ''),
+          studentId: String(record.studentId || ''),
+          studentName: String(record.studentName || 'Aluno TKST'),
+          dojoName: String(record.dojoName || 'TKST'),
+          score: Number(record.score || 0),
+          total: Number(record.total || 10),
+          percentage: Math.round((Number(record.score || 0) / Number(record.total || 10)) * 100),
+          passed: Number(record.score || 0) >= 7,
+          answers: Array.isArray(record.answers) ? record.answers.slice(0, 10) : [],
+          expectedKey: Array.isArray(record.expectedKey) ? record.expectedKey.slice(0, 10) : [],
+          correctedByUsername: String(record.correctedByUsername || 'admin').trim(),
+          correctedByName: String(record.correctedByName || record.correctedByUsername || 'Administrador').trim(),
+          correctedById: String(record.correctedById || ''),
+          correctedAt: record.correctedAt || new Date().toISOString()
+        };
+
+        let store = {};
+        try {
+          const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
+        } catch(e) { store = {}; }
+        store[recordId] = lightweight;
+        safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(store));
+
+        const fbUrl = getEffectiveFirebaseUrl();
+        if (fbUrl) {
+          fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(lightweight)
+          }).catch(() => {});
+        }
+        return lightweight;
+      } catch(err) {
+        console.warn('Corrected exam save notice:', err);
+        return null;
+      }
+    },
+
+    getCorrectedExamsLocal: function() {
+      const map = new Map();
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+        if (parsed && typeof parsed === 'object') {
+          const items = Array.isArray(parsed) ? parsed : Object.values(parsed);
+          items.forEach(item => {
+            if (item && item.id) map.set(item.id, item);
+          });
+        }
+      } catch(e) {}
+
+      // Complementa com registros manuais históricos em quiz_submissions se ainda não estiverem no mapa
+      try {
+        const subs = this.getAllQuizSubmissions ? this.getAllQuizSubmissions() : [];
+        subs.forEach(s => {
+          if (!s || (!s.isManualGrading && !s.examCode)) return;
+          const cleanCode = String(s.examCode || '').replace(/^#/, '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10);
+          const d = s.examDate || (s.date ? new Date(s.date).toLocaleDateString('pt-BR') : '');
+          const dateKey = String(d || '').replace(/[^0-9]/g, '') || 'nodate';
+          const fallbackStudentKey = String(s.studentId || s.studentName || s.id || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^0-9A-Za-z_]/g, '').slice(0, 24);
+          const recId = `${dateKey}_${cleanCode || ('SUB_' + fallbackStudentKey)}`;
+          if (!map.has(recId)) {
+            map.set(recId, {
+              id: recId,
+              examCode: cleanCode,
+              examDate: d,
+              kyu: (s.beltKyu !== undefined && s.beltKyu !== null) ? Number(s.beltKyu) : (s.studentKyu !== undefined ? Number(s.studentKyu) : 6),
+              beltLevel: s.beltLevel || s.studentBelt || '',
+              studentId: s.studentId || '',
+              studentName: s.studentName || 'Aluno TKST',
+              dojoName: 'TKST',
+              score: Number(s.score || 0),
+              total: Number(s.total || 10),
+              percentage: typeof s.percentage === 'number' ? s.percentage : Math.round((Number(s.score || 0) / Number(s.total || 10)) * 100),
+              passed: typeof s.passed === 'boolean' ? s.passed : Number(s.score || 0) >= 7,
+              answers: [],
+              expectedKey: [],
+              correctedByUsername: s.correctedByUsername || '',
+              correctedByName: s.correctedByName || '',
+              correctedById: s.correctedById || '',
+              correctedAt: s.correctedAt || s.date || ''
+            });
+          }
+        });
+      } catch(e) {}
+
+      return Array.from(map.values()).sort((a, b) => new Date(b.correctedAt || 0).getTime() - new Date(a.correctedAt || 0).getTime());
+    },
+
+    pullCorrectedExamsFromCloud: async function() {
+      try {
+        const fbUrl = getEffectiveFirebaseUrl();
+        if (fbUrl) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(`${fbUrl}/corrected_exams.json?_=${Date.now()}`, {
+            cache: 'no-store',
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          if (res.ok) {
+            const cloudObj = await res.json();
+            if (cloudObj && typeof cloudObj === 'object') {
+              let localObj = {};
+              try {
+                const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) localObj = parsed;
+              } catch(e) { localObj = {}; }
+
+              Object.keys(cloudObj).forEach(k => {
+                const cRec = cloudObj[k];
+                if (!cRec || typeof cRec !== 'object') return;
+                const lRec = localObj[k];
+                const cTime = new Date(cRec.correctedAt || 0).getTime();
+                const lTime = lRec ? new Date(lRec.correctedAt || 0).getTime() : -1;
+                if (!lRec || cTime >= lTime) {
+                  localObj[k] = { id: k, ...cRec };
+                }
+              });
+
+              safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(localObj));
+            }
+          }
+        }
+      } catch(err) {
+        console.warn('Pull corrected exams notice:', err);
+      }
+      return this.getCorrectedExamsLocal();
+    },
+
+    deleteCorrectedExam: async function(recordId) {
+      if (!this.isStrictMaster()) return { success: false, message: 'Apenas o login Master pode excluir registros de provas corrigidas.' };
+      if (!recordId) return { success: false, message: 'ID inválido.' };
+      try {
+        let store = {};
+        try {
+          const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
+        } catch(e) {}
+        delete store[recordId];
+        safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(store));
+
+        const fbUrl = getEffectiveFirebaseUrl();
+        if (fbUrl) {
+          await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
+            method: 'DELETE'
+          }).catch(() => {});
+        }
+        return { success: true };
+      } catch(err) {
+        return { success: false, message: err.message || 'Erro ao excluir registro.' };
+      }
+    }
   };
 
   // Monitor em tempo real via Firebase polling leve a cada 12 segundos
