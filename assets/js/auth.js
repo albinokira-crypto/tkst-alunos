@@ -26,6 +26,8 @@
   const STORAGE_KEY_DELETED_SUBALBUMS = 'tkst_deleted_subalbums';
   const STORAGE_KEY_CURRICULUM = 'tkst_custom_curriculum';
   const STORAGE_KEY_CORRECTED_EXAMS = 'tkst_corrected_exams_v1';
+  const STORAGE_KEY_DELETED_CORRECTED = 'tkst_deleted_corrected_exam_ids';
+  const CORRECTED_EXAMS_MIN_TS = new Date('2026-11-27T21:23:00.000Z').getTime();
   const AUTH_VERSION_KEY = 'tkst_auth_v3_nick';
   const DEFAULT_FIREBASE_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
   const STORAGE_KEY_FIREBASE = 'tkst_custom_firebase_url';
@@ -5809,29 +5811,60 @@
 
     getCorrectedExamsLocal: function() {
       const map = new Map();
+      let deletedIds = [];
+      try {
+        deletedIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED) || '[]');
+        if (!Array.isArray(deletedIds)) deletedIds = [];
+      } catch(e) { deletedIds = []; }
+      const deletedSet = new Set(deletedIds.map(id => String(id)));
+
+      const isValidActiveRecord = (rec, idKey) => {
+        if (!rec || typeof rec !== 'object') return false;
+        const rid = String(rec.id || idKey || '');
+        if (!rid || deletedSet.has(rid)) return false;
+        const ts = rec.correctedAt ? new Date(rec.correctedAt).getTime() : 0;
+        if (!ts || isNaN(ts) || ts < CORRECTED_EXAMS_MIN_TS) return false;
+        return true;
+      };
+
+      // Lê store local e limpa imediatamente quaisquer registros antigos (< corte) ou excluídos
       try {
         const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
         if (parsed && typeof parsed === 'object') {
-          const items = Array.isArray(parsed) ? parsed : Object.values(parsed);
-          items.forEach(item => {
-            if (item && item.id) map.set(item.id, item);
+          const cleanedStore = {};
+          let purged = false;
+          const entries = Array.isArray(parsed) ? parsed.map(x => [x && x.id, x]) : Object.entries(parsed);
+          entries.forEach(([k, item]) => {
+            if (isValidActiveRecord(item, k)) {
+              const rid = String(item.id || k);
+              const normalized = { ...item, id: rid };
+              map.set(rid, normalized);
+              cleanedStore[rid] = normalized;
+            } else {
+              purged = true;
+            }
           });
+          if (purged) {
+            safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(cleanedStore));
+          }
         }
       } catch(e) {}
 
-      // Complementa com registros manuais históricos em quiz_submissions se ainda não estiverem no mapa
+      // Complementa apenas com correções assinadas feitas a partir da atualização atual (nunca registros antigos)
       try {
         const subs = this.getAllQuizSubmissions ? this.getAllQuizSubmissions() : [];
         subs.forEach(s => {
-          if (!s || (!s.isManualGrading && !s.examCode)) return;
+          if (!s || !s.correctedByUsername || !s.correctedAt) return;
+          const ts = new Date(s.correctedAt).getTime();
+          if (!ts || isNaN(ts) || ts < CORRECTED_EXAMS_MIN_TS) return;
           const cleanCode = String(s.examCode || '').replace(/^#/, '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10);
           const d = s.examDate || (s.date ? new Date(s.date).toLocaleDateString('pt-BR') : '');
           const dateKey = String(d || '').replace(/[^0-9]/g, '') || 'nodate';
           const fallbackStudentKey = String(s.studentId || s.studentName || s.id || '')
             .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
             .replace(/[^0-9A-Za-z_]/g, '').slice(0, 24);
-          const recId = `${dateKey}_${cleanCode || ('SUB_' + fallbackStudentKey)}`;
-          if (!map.has(recId)) {
+          const recId = `${dateKey}_${cleanCode || ('STD_' + fallbackStudentKey)}`;
+          if (!deletedSet.has(recId) && !map.has(recId)) {
             map.set(recId, {
               id: recId,
               examCode: cleanCode,
@@ -5850,7 +5883,7 @@
               correctedByUsername: s.correctedByUsername || '',
               correctedByName: s.correctedByName || '',
               correctedById: s.correctedById || '',
-              correctedAt: s.correctedAt || s.date || ''
+              correctedAt: s.correctedAt
             });
           }
         });
@@ -5863,6 +5896,28 @@
       try {
         const fbUrl = getEffectiveFirebaseUrl();
         if (fbUrl) {
+          let deletedIds = [];
+          try {
+            deletedIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED) || '[]');
+            if (!Array.isArray(deletedIds)) deletedIds = [];
+          } catch(e) { deletedIds = []; }
+          const deletedSet = new Set(deletedIds.map(id => String(id)));
+
+          // 1. Baixa tombstones de provas corrigidas já excluídas
+          try {
+            const delRes = await fetch(`${fbUrl}/corrected_exams_deleted.json?_=${Date.now()}`, { cache: 'no-store' });
+            if (delRes.ok) {
+              const delObj = await delRes.json();
+              if (delObj && typeof delObj === 'object') {
+                Object.keys(delObj).forEach(dk => {
+                  if (delObj[dk]) deletedSet.add(decodeURIComponent(dk));
+                });
+                safeLocalStorageSet(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(Array.from(deletedSet)));
+              }
+            }
+          } catch(e) {}
+
+          // 2. Baixa provas corrigidas da nuvem com timeout curto
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 5000);
           const res = await fetch(`${fbUrl}/corrected_exams.json?_=${Date.now()}`, {
@@ -5879,14 +5934,37 @@
                 if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) localObj = parsed;
               } catch(e) { localObj = {}; }
 
+              const isStrictMasterUser = this.isStrictMaster && this.isStrictMaster();
+
               Object.keys(cloudObj).forEach(k => {
                 const cRec = cloudObj[k];
                 if (!cRec || typeof cRec !== 'object') return;
-                const lRec = localObj[k];
-                const cTime = new Date(cRec.correctedAt || 0).getTime();
-                const lTime = lRec ? new Date(lRec.correctedAt || 0).getTime() : -1;
+                const rid = String(cRec.id || k);
+                const cTime = cRec.correctedAt ? new Date(cRec.correctedAt).getTime() : 0;
+
+                // Purga registros anteriores à atualização de hoje ou excluídos
+                if (deletedSet.has(rid) || !cTime || isNaN(cTime) || cTime < CORRECTED_EXAMS_MIN_TS) {
+                  delete localObj[rid];
+                  delete localObj[k];
+                  if (isStrictMasterUser) {
+                    fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(k)}.json`, { method: 'DELETE' }).catch(() => {});
+                  }
+                  return;
+                }
+
+                const lRec = localObj[rid];
+                const lTime = lRec && lRec.correctedAt ? new Date(lRec.correctedAt).getTime() : -1;
                 if (!lRec || cTime >= lTime) {
-                  localObj[k] = { id: k, ...cRec };
+                  localObj[rid] = { ...cRec, id: rid };
+                }
+              });
+
+              // Garante remoção local de qualquer item excluído ou antigo
+              Object.keys(localObj).forEach(lk => {
+                const rec = localObj[lk];
+                const lt = rec && rec.correctedAt ? new Date(rec.correctedAt).getTime() : 0;
+                if (deletedSet.has(lk) || !lt || lt < CORRECTED_EXAMS_MIN_TS) {
+                  delete localObj[lk];
                 }
               });
 
@@ -5904,18 +5982,72 @@
       if (!this.isStrictMaster()) return { success: false, message: 'Apenas o login Master pode excluir registros de provas corrigidas.' };
       if (!recordId) return { success: false, message: 'ID inválido.' };
       try {
+        const cleanRecId = String(recordId).trim();
+
+        // 1. Grava tombstone definitivo para impedir ressurreição por qualquer fallback ou outro dispositivo
+        let deletedIds = [];
+        try {
+          deletedIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED) || '[]');
+          if (!Array.isArray(deletedIds)) deletedIds = [];
+        } catch(e) { deletedIds = []; }
+        if (!deletedIds.includes(cleanRecId)) {
+          deletedIds.push(cleanRecId);
+          safeLocalStorageSet(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(deletedIds));
+        }
+
+        // 2. Remove do store local de provas corrigidas
         let store = {};
+        let targetExam = null;
         try {
           const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
         } catch(e) {}
-        delete store[recordId];
+        targetExam = store[cleanRecId] || null;
+        delete store[cleanRecId];
         safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(store));
 
+        // 3. Remove qualquer registro correspondente no histórico de submissions para não retornar via fallback
+        try {
+          const subs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]');
+          let deletedSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]');
+          if (!Array.isArray(deletedSubs)) deletedSubs = [];
+          let subChanged = false;
+          const remainingSubs = (Array.isArray(subs) ? subs : []).filter(s => {
+            if (!s) return false;
+            const sCode = String(s.examCode || '').replace(/^#/, '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10);
+            const sDate = s.examDate || (s.date ? new Date(s.date).toLocaleDateString('pt-BR') : '');
+            const sDateKey = String(sDate || '').replace(/[^0-9]/g, '') || 'nodate';
+            const fbStd = String(s.studentId || s.studentName || s.id || '')
+              .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^0-9A-Za-z_]/g, '').slice(0, 24);
+            const computedId = `${sDateKey}_${sCode || ('STD_' + fbStd)}`;
+            const codeMatches = targetExam && targetExam.examCode && sCode === targetExam.examCode && sDate === targetExam.examDate;
+            if (computedId === cleanRecId || codeMatches) {
+              if (s.id && !deletedSubs.includes(s.id)) deletedSubs.push(s.id);
+              subChanged = true;
+              return false;
+            }
+            return true;
+          });
+          if (subChanged) {
+            this._cachedSubs = null;
+            this._cachedSubsRaw = null;
+            safeLocalStorageSet(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(deletedSubs));
+            safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(remainingSubs));
+            pushQuizSubmissionsToServer(remainingSubs, deletedSubs);
+          }
+        } catch(e) {}
+
+        // 4. Apaga do Firebase e registra tombstone na nuvem
         const fbUrl = getEffectiveFirebaseUrl();
         if (fbUrl) {
-          await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
+          await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(cleanRecId)}.json`, {
             method: 'DELETE'
+          }).catch(() => {});
+          await fetch(`${fbUrl}/corrected_exams_deleted/${encodeURIComponent(cleanRecId)}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(true)
           }).catch(() => {});
         }
         return { success: true };

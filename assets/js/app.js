@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.20';
+  const APP_DISPLAY_VERSION = 'V-3.21';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1496,6 +1496,13 @@ function bootTkstApp() {
     const adminTabModal = document.getElementById('adminTabModal');
     if (adminTabModal || (typeof adminSubTab !== 'undefined' && adminSubTab)) return true;
 
+    // NUNCA interrompe nem reseta o placar na tela inicial se o usuário rolou ou interagiu com o Ranking recentemente
+    if (currentTab === 'dashboard') {
+      const rankListEl = document.querySelector('.ranking-list');
+      if (rankListEl && rankListEl.scrollTop > 0) return true;
+      if (window._rankingLastInteractionTs && (Date.now() - window._rankingLastInteractionTs < 6000)) return true;
+    }
+
     return false;
   }
 
@@ -1578,9 +1585,10 @@ function bootTkstApp() {
     window.addEventListener('tkst_media_updated', () => {
       if (currentTab === 'media') {
         scheduleRerender(() => renderMedia());
-      }
-      if (typeof initHomePhotoSlide === 'function') {
-        initHomePhotoSlide();
+      } else if (currentTab === 'dashboard' && typeof initHomePhotoSlide === 'function') {
+        const rankListEl = document.querySelector('.ranking-list');
+        const isScrollingRank = (rankListEl && rankListEl.scrollTop > 0) || (window._rankingLastInteractionTs && Date.now() - window._rankingLastInteractionTs < 6000);
+        if (!isScrollingRank) initHomePhotoSlide();
       }
     });
 
@@ -1588,17 +1596,11 @@ function bootTkstApp() {
       if (currentTab === 'media') {
         scheduleRerender(() => renderMedia());
       }
-      if (typeof initHomePhotoSlide === 'function') {
-        initHomePhotoSlide();
-      }
     });
 
     window.addEventListener('tkst_subalbums_updated', () => {
       if (currentTab === 'media') {
         scheduleRerender(() => renderMedia());
-      }
-      if (typeof initHomePhotoSlide === 'function') {
-        initHomePhotoSlide();
       }
     });
   }
@@ -3587,9 +3589,31 @@ function bootTkstApp() {
       </div>
     `;
 
+    const prevRankList = document.querySelector('.ranking-list');
+    const savedRankScroll = prevRankList ? prevRankList.scrollTop : 0;
+    const savedWindowScrollY = window.scrollY || window.pageYOffset || 0;
+
     mainContent.innerHTML = html;
 
-    // Inicializa o slide de fotos aleatórias da galeria
+    const newRankList = document.querySelector('.ranking-list');
+    if (newRankList) {
+      if (savedRankScroll > 0) {
+        newRankList.scrollTop = savedRankScroll;
+      }
+      const markRankInteraction = () => {
+        window._rankingLastInteractionTs = Date.now();
+        window._lastRankingScrollTop = newRankList.scrollTop;
+      };
+      newRankList.addEventListener('scroll', markRankInteraction, { passive: true });
+      newRankList.addEventListener('touchstart', markRankInteraction, { passive: true });
+      newRankList.addEventListener('touchmove', markRankInteraction, { passive: true });
+      newRankList.addEventListener('wheel', markRankInteraction, { passive: true });
+    }
+    if (savedWindowScrollY > 0 && currentTab === 'dashboard') {
+      window.scrollTo(0, savedWindowScrollY);
+    }
+
+    // Inicializa o slide de fotos aleatórias da galeria preservando posição se já carregado
     initHomePhotoSlide();
 
     // Carrega aniversariantes do DojôBook em background para atualizar o botão na Home
@@ -3727,7 +3751,8 @@ function bootTkstApp() {
     if (homeRandomPhotos.length <= 1) return;
 
     homeSlideInterval = setInterval(() => {
-      if (!homeSlideIsPaused) {
+      const userScrollingRanking = window._rankingLastInteractionTs && (Date.now() - window._rankingLastInteractionTs < 4000);
+      if (!homeSlideIsPaused && !userScrollingRanking) {
         nextHomeSlide();
       }
     }, 4500);
@@ -11543,42 +11568,12 @@ function bootTkstApp() {
         }
       };
 
-      // 1. Datas das provas já corrigidas (somente Kyu >= 1)
+      // Gera abas exclusivamente a partir das datas que possuem provas de Kyu corrigidas ativas
+      // Ao excluir todas as provas de uma aba, a aba desaparece automaticamente
       (Array.isArray(correctedList) ? correctedList : []).forEach(rec => {
         if (!rec || this._isBlackBeltExamItem(rec.kyu, rec.beltLevel)) return;
         addIfValid(rec.examDate);
       });
-
-      // 2. Datas de provas impressas/geradas de Kyu (cache em memória + localStorage)
-      try {
-        const sources = [];
-        if (window.TKST_GENERATED_EXAMS_CACHE && typeof window.TKST_GENERATED_EXAMS_CACHE === 'object') {
-          sources.push(window.TKST_GENERATED_EXAMS_CACHE);
-        }
-        const localGen = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}');
-        if (localGen && typeof localGen === 'object') sources.push(localGen);
-
-        sources.forEach(src => {
-          Object.values(src).forEach(ex => {
-            if (!ex || typeof ex !== 'object') return;
-            if (this._isBlackBeltExamItem(ex.kyu, ex.beltLevel || ex.targetBelt)) return;
-            if (ex.date) addIfValid(ex.date);
-          });
-        });
-      } catch (e) { }
-
-      // 3. Datas de exames programados no DojôBook (excluindo exames de Faixa Preta)
-      try {
-        const cache = dojobookCandidatesCache || JSON.parse(localStorage.getItem('tkst_dojobook_candidates_cache') || 'null');
-        if (cache && Array.isArray(cache.exames)) {
-          cache.exames.forEach(ex => {
-            if (!ex) return;
-            if (this._isBlackBeltExamItem(null, ex.titulo || ex.nome || '')) return;
-            const d = ex.data || ex.exame_data || ex.data_exame;
-            if (d) addIfValid(d);
-          });
-        }
-      } catch (e) { }
 
       return Array.from(dateSet).sort((a, b) => this._parseExamDateSortMs(b) - this._parseExamDateSortMs(a));
     },
@@ -11616,19 +11611,7 @@ function bootTkstApp() {
       this.renderCorrectedExamsModalContent(true);
       modal.classList.add('active');
 
-      // Lazy load sob demanda: garante catálogo gerado e dados ao vivo da nuvem sem pesar o uso diário
-      try {
-        if (!window.TKST_GENERATED_EXAMS_CACHE || Object.keys(window.TKST_GENERATED_EXAMS_CACHE).length === 0) {
-          const genRes = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
-          if (genRes.ok) {
-            const genJson = await genRes.json();
-            if (genJson && typeof genJson === 'object') {
-              window.TKST_GENERATED_EXAMS_CACHE = genJson;
-            }
-          }
-        }
-      } catch (e) { }
-
+      // Lazy load sob demanda: baixa e sincroniza apenas provas corrigidas da nuvem
       try {
         await window.TKST_AUTH.pullCorrectedExamsFromCloud();
       } catch (e) { }
@@ -11883,6 +11866,8 @@ function bootTkstApp() {
 
       if ((pickMostRecent || !window._correctedExamSelectedDate || !dates.includes(window._correctedExamSelectedDate)) && dates.length > 0) {
         window._correctedExamSelectedDate = dates[0];
+      } else if (dates.length === 0) {
+        window._correctedExamSelectedDate = null;
       }
 
       const activeDate = window._correctedExamSelectedDate;
