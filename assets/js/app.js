@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.21';
+  const APP_DISPLAY_VERSION = 'V-3.22';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -3141,6 +3141,60 @@ function bootTkstApp() {
   // =========================================================================
   // 3. RENDER DASHBOARD
   // =========================================================================
+  const DISMISSED_TODAY_REG_KEY = 'tkst_dismissed_today_reg_ids';
+
+  function getTodayRegDateKey() {
+    return new Date().toISOString().split('T')[0];
+  }
+
+  function getTodayStudentKey(student) {
+    if (!student) return '';
+    return String(student.id || student.username || student.name || '').trim();
+  }
+
+  function getTodayRegisteredStudentsSafe() {
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.getTodayRegisteredStudents === 'function') {
+      return window.TKST_AUTH.getTodayRegisteredStudents();
+    }
+    const students = window.TKST_AUTH ? window.TKST_AUTH.getAllStudents() : [];
+    const todayKey = getTodayRegDateKey();
+    return students.filter(s => {
+      if (!s || s.username === 'irons365') return false;
+      const regDate = s.createdAt ? s.createdAt.split('T')[0] : (s.approvedAt ? s.approvedAt.split('T')[0] : '');
+      return regDate === todayKey;
+    });
+  }
+
+  function getDismissedTodayStudentIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DISMISSED_TODAY_REG_KEY) || 'null');
+      if (raw && raw.date === getTodayRegDateKey() && Array.isArray(raw.ids)) {
+        return new Set(raw.ids.map(id => String(id).trim()).filter(Boolean));
+      }
+    } catch (e) { }
+    return new Set();
+  }
+
+  function dismissTodayRegistrationsBanner() {
+    try {
+      const todayStudents = getTodayRegisteredStudentsSafe();
+      const dismissed = getDismissedTodayStudentIds();
+      todayStudents.forEach(s => {
+        const key = getTodayStudentKey(s);
+        if (key) dismissed.add(key);
+      });
+      localStorage.setItem(DISMISSED_TODAY_REG_KEY, JSON.stringify({
+        date: getTodayRegDateKey(),
+        ids: Array.from(dismissed)
+      }));
+    } catch (e) { }
+
+    const bannerEl = document.getElementById('adminTodayRegistrationsBanner');
+    if (bannerEl) {
+      bannerEl.remove();
+    }
+  }
+
   function renderDashboard() {
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) { renderLogin(); return; }
@@ -3165,13 +3219,12 @@ function bootTkstApp() {
 
     const isAdmin = window.TKST_AUTH.isAdmin();
     const students = window.TKST_AUTH.getAllStudents();
-    const todayStudents = typeof window.TKST_AUTH.getTodayRegisteredStudents === 'function'
-      ? window.TKST_AUTH.getTodayRegisteredStudents()
-      : students.filter(s => {
-        if (!s || s.username === 'irons365') return false;
-        const regDate = s.createdAt ? s.createdAt.split('T')[0] : (s.approvedAt ? s.approvedAt.split('T')[0] : '');
-        return regDate === new Date().toISOString().split('T')[0];
-      });
+    const todayStudents = getTodayRegisteredStudentsSafe();
+    const dismissedTodayIds = getDismissedTodayStudentIds();
+    const visibleTodayStudents = todayStudents.filter(s => {
+      const key = getTodayStudentKey(s);
+      return !key || !dismissedTodayIds.has(key);
+    });
 
     // ==========================================
     // TOP 10 QUIZ RANKING CALCULATION
@@ -3350,9 +3403,9 @@ function bootTkstApp() {
     const mesAtualNome = MESES_NOMES[new Date().getMonth()];
 
     let html = `
-      ${isAdmin && todayStudents.length > 0 ? `
+      ${isAdmin && visibleTodayStudents.length > 0 ? `
         <!-- ADMIN TODAY REGISTRATIONS BANNER -->
-        <div class="admin-pending-alert-card" onclick="window.TKST_APP.setAdminSubTab('students'); window.TKST_APP.switchTab('admin');" title="Toque para ver os novos alunos cadastrados hoje" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(5, 150, 105, 0.08)); border: 1.5px solid rgba(16, 185, 129, 0.4); box-shadow: 0 4px 16px rgba(16, 185, 129, 0.15); margin-bottom: 20px;">
+        <div class="admin-pending-alert-card admin-today-reg-card" id="adminTodayRegistrationsBanner" onclick="window.TKST_APP.setAdminSubTab('students'); window.TKST_APP.switchTab('admin');" title="Toque para ver os novos alunos cadastrados hoje" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(5, 150, 105, 0.08)); border: 1.5px solid rgba(16, 185, 129, 0.4); box-shadow: 0 4px 16px rgba(16, 185, 129, 0.15); margin-bottom: 20px;">
           <div class="admin-pending-alert-left">
             <div class="admin-pending-icon-bell" style="background: rgba(16, 185, 129, 0.25); color: #34D399; font-size: 1.25rem;">
               <i class="fas fa-user-check"></i>
@@ -3360,18 +3413,23 @@ function bootTkstApp() {
             <div>
               <div class="admin-pending-title" style="color: #FFF; font-size: 0.95rem; font-weight: 700;">
                 <span class="badge badge-verde" style="font-size: 0.74rem; padding: 3px 9px; margin-right: 6px; font-weight: 800;">
-                  🎉 ${todayStudents.length} Novo${todayStudents.length > 1 ? 's' : ''} Hoje
+                  🎉 ${visibleTodayStudents.length} Novo${visibleTodayStudents.length > 1 ? 's' : ''} Hoje
                 </span>
                 Novos Alunos Cadastrados no Portal Hoje!
               </div>
               <div class="admin-pending-subtitle" style="color: #CBD5E1; font-size: 0.82rem; margin-top: 3px;">
-                ${todayStudents.map(s => `<strong>${s.name.split(' ')[0]}</strong> (@${s.username} - ${s.dojo || 'TKST'})`).slice(0, 3).join(', ')}${todayStudents.length > 3 ? ` e mais ${todayStudents.length - 3} aluno(s)...` : ''} • Acesso liberado automaticamente.
+                ${visibleTodayStudents.map(s => `<strong>${(s.name || 'Aluno').split(' ')[0]}</strong> (@${s.username} - ${s.dojo || 'TKST'})`).slice(0, 3).join(', ')}${visibleTodayStudents.length > 3 ? ` e mais ${visibleTodayStudents.length - 3} aluno(s)...` : ''} • Acesso liberado automaticamente.
               </div>
             </div>
           </div>
-          <button type="button" class="btn btn-sm btn-success" style="font-size: 0.78rem; padding: 8px 16px; white-space: nowrap; flex-shrink: 0; font-weight: 700;">
-            <i class="fas fa-users"></i> Ver Cadastros
-          </button>
+          <div class="admin-pending-alert-actions">
+            <button type="button" class="btn btn-sm btn-success admin-alert-view-btn" style="font-size: 0.78rem; padding: 8px 16px; white-space: nowrap; flex-shrink: 0; font-weight: 700;">
+              <i class="fas fa-users"></i> Ver Cadastros
+            </button>
+            <button type="button" class="admin-alert-close-btn" onclick="event.stopPropagation(); window.TKST_APP.dismissTodayRegistrationsBanner();" title="Fechar aviso" aria-label="Fechar aviso de novos alunos">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
         </div>
       ` : ''}
 
@@ -3625,18 +3683,25 @@ function bootTkstApp() {
   // =========================================================================
   // 3.1 CARROSSEL / SLIDE DE FOTOS ALEATÓRIAS DA HOME
   // =========================================================================
+  const HOME_SLIDE_DURATION_MS = 5000;
   let homeRandomPhotos = [];
   let homeCurrentSlideIndex = 0;
   let homeSlideInterval = null;
   let homeSlideIsPaused = false;
   let homeSlideObserver = null;
   let homeSlideIsSwiping = false;
+  let homeSlideRenderToken = 0;
 
-  function clearHomeSlideInterval() {
+  function clearHomeSlideTimeoutOnly() {
     if (homeSlideInterval) {
-      clearInterval(homeSlideInterval);
+      clearTimeout(homeSlideInterval);
       homeSlideInterval = null;
     }
+  }
+
+  function clearHomeSlideInterval() {
+    homeSlideRenderToken++;
+    clearHomeSlideTimeoutOnly();
     if (homeSlideObserver) {
       try {
         homeSlideObserver.disconnect();
@@ -3739,23 +3804,38 @@ function bootTkstApp() {
     homeSlideIsSwiping = false;
 
     renderHomeSlideCurrentPhoto(true);
-    startHomeSlideTimer();
     setupHomeSlideVisibilityObserver();
   }
 
-  function startHomeSlideTimer() {
-    if (homeSlideInterval) {
-      clearInterval(homeSlideInterval);
-      homeSlideInterval = null;
-    }
-    if (homeRandomPhotos.length <= 1) return;
+  function restartHomeSlideProgressBar() {
+    const progressBar = document.getElementById('homeSlideProgressBar');
+    if (!progressBar) return;
+    progressBar.classList.remove('is-animating');
+    progressBar.style.animationPlayState = homeSlideIsPaused ? 'paused' : 'running';
+    if (homeSlideIsPaused || homeRandomPhotos.length <= 1) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!homeSlideIsPaused) {
+          progressBar.classList.add('is-animating');
+        }
+      });
+    });
+  }
 
-    homeSlideInterval = setInterval(() => {
+  function startHomeSlideTimer(delayMs = HOME_SLIDE_DURATION_MS) {
+    clearHomeSlideTimeoutOnly();
+    if (homeRandomPhotos.length <= 1 || homeSlideIsPaused) return;
+
+    homeSlideInterval = setTimeout(() => {
+      homeSlideInterval = null;
+      if (currentTab !== 'dashboard') return;
       const userScrollingRanking = window._rankingLastInteractionTs && (Date.now() - window._rankingLastInteractionTs < 4000);
-      if (!homeSlideIsPaused && !userScrollingRanking) {
-        nextHomeSlide();
+      if (homeSlideIsPaused || userScrollingRanking) {
+        startHomeSlideTimer(1500);
+        return;
       }
-    }, 4500);
+      nextHomeSlide();
+    }, delayMs);
   }
 
   // Touch & Swipe nativo para celular com rolagem vertical livre (passive)
@@ -3848,9 +3928,19 @@ function bootTkstApp() {
     const photo = homeRandomPhotos[homeCurrentSlideIndex];
     if (!photo) return;
 
+    const token = ++homeSlideRenderToken;
+    clearHomeSlideTimeoutOnly();
+
     const rawSrc = photo.url || photo.thumbUrl;
     const photoSrc = getOptimizedSlideUrl(rawSrc, false);
     const backdropSrc = getOptimizedSlideUrl(photo.thumbUrl || rawSrc, true);
+
+    const activateSlideCountdown = () => {
+      if (token !== homeSlideRenderToken) return;
+      preloadNextHomeSlideImage();
+      restartHomeSlideProgressBar();
+      startHomeSlideTimer(HOME_SLIDE_DURATION_MS);
+    };
 
     if (isInitial || !container.querySelector('.home-slide-viewport')) {
       container.innerHTML = `
@@ -3866,23 +3956,43 @@ function bootTkstApp() {
           </button>
 
           <div class="home-slide-progress-wrap">
-            <div class="home-slide-progress-bar is-animating" id="homeSlideProgressBar"></div>
+            <div class="home-slide-progress-bar" id="homeSlideProgressBar"></div>
           </div>
         </div>
       `;
 
       setupHomeSlideTouchEvents();
-      preloadNextHomeSlideImage();
+      const imgEl = document.getElementById('homeSlideImg');
+      if (imgEl && !imgEl.complete) {
+        let settled = false;
+        const onInitialReady = () => {
+          if (settled) return;
+          settled = true;
+          activateSlideCountdown();
+        };
+        imgEl.addEventListener('load', onInitialReady, { once: true });
+        imgEl.addEventListener('error', onInitialReady, { once: true });
+        setTimeout(onInitialReady, 2000);
+      } else {
+        activateSlideCountdown();
+      }
     } else {
       const imgEl = document.getElementById('homeSlideImg');
       const backdropEl = document.getElementById('homeSlideBackdrop');
       const progressBar = document.getElementById('homeSlideProgressBar');
 
+      if (progressBar) {
+        progressBar.classList.remove('is-animating');
+      }
+
       // Transição suave com pré-decodificação sem travar a thread principal
       const incomingImg = new Image();
       incomingImg.src = photoSrc;
 
+      let swapped = false;
       const swapPhotos = () => {
+        if (swapped || token !== homeSlideRenderToken) return;
+        swapped = true;
         if (imgEl) {
           imgEl.src = photoSrc;
           imgEl.style.opacity = '1';
@@ -3891,7 +4001,7 @@ function bootTkstApp() {
           backdropEl.style.backgroundImage = `url('${backdropSrc}')`;
           backdropEl.style.opacity = '0.75';
         }
-        preloadNextHomeSlideImage();
+        activateSlideCountdown();
       };
 
       if (imgEl) imgEl.style.opacity = '0.2';
@@ -3903,18 +4013,7 @@ function bootTkstApp() {
         incomingImg.onload = swapPhotos;
         incomingImg.onerror = swapPhotos;
       }
-
-      // Reinicia animação da barra de progresso via GPU transform (zero layout reflow)
-      if (progressBar) {
-        progressBar.classList.remove('is-animating');
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (!homeSlideIsPaused) {
-              progressBar.classList.add('is-animating');
-            }
-          });
-        });
-      }
+      setTimeout(swapPhotos, 2500);
     }
   }
 
@@ -3931,14 +4030,21 @@ function bootTkstApp() {
   }
 
   function setHomeSlidePause(paused) {
+    if (homeSlideIsPaused === paused) return;
     homeSlideIsPaused = paused;
     const bar = document.getElementById('homeSlideProgressBar');
-    if (bar) {
-      bar.style.animationPlayState = paused ? 'paused' : 'running';
-      if (paused) {
-        bar.classList.remove('is-animating');
-      } else {
-        bar.classList.add('is-animating');
+    if (paused) {
+      clearHomeSlideTimeoutOnly();
+      if (bar) {
+        bar.style.animationPlayState = 'paused';
+      }
+    } else {
+      if (bar) {
+        bar.style.animationPlayState = 'running';
+      }
+      if (currentTab === 'dashboard' && homeRandomPhotos.length > 1) {
+        restartHomeSlideProgressBar();
+        startHomeSlideTimer(HOME_SLIDE_DURATION_MS);
       }
     }
   }
@@ -9646,6 +9752,7 @@ function bootTkstApp() {
     setHomeSlidePause,
     openHomeSlideLightbox,
     initHomePhotoSlide,
+    dismissTodayRegistrationsBanner,
     TKST_IDB_MEDIA,
     deleteMediaItemConfirm: deleteSingleMedia,
     setAuthMode: (mode) => {
