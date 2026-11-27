@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.23';
+  const APP_DISPLAY_VERSION = 'V-3.24';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -2636,21 +2636,11 @@ function bootTkstApp() {
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              ${(function() {
-                const u = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
-                const isDiego = u && (
-                  (u.username || '').toLowerCase() === 'irons365' ||
-                  ((u.name || '').toLowerCase().includes('diego')) ||
-                  (u.username || '').toLowerCase() === 'carvalhonicole204@gmail.com' ||
-                  u.id === 'std_1789162821949_aluw8' ||
-                  (window.TKST_AUTH && window.TKST_AUTH.isMasterAdmin && window.TKST_AUTH.isMasterAdmin())
-                );
-                return isDiego ? `
-                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Zerar Ranking dos Kyus do Simulado (Exclusivo Sensei Diego)">
+              ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? `
+                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Zerar Ranking dos Kyus do Simulado (Exclusivo Master)">
                     <i class="fas fa-undo-alt"></i> Zerar Ranking dos Kyus
                   </button>
-                ` : '';
-              })()}
+                ` : ''}
               <button type="button" class="btn btn-sm btn-gold" onclick="window.TKST_APP.openExamCameraScanner()" style="font-size: 0.78rem; padding: 6px 14px; font-weight: 800; background: #F5BE00; color: #000; border: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(245, 190, 0, 0.35);" title="Corrigir Prova">
                 <i class="fas fa-pen-to-square"></i> Corrigir prova
               </button>
@@ -3677,23 +3667,24 @@ function bootTkstApp() {
               </div>
             </div>
             <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px;">
-              <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
-                <i class="fas fa-sync-alt"></i> Atualizar
-              </button>
               ${(function() {
-                const u = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
-                const isDiego = u && (
-                  (u.username || '').toLowerCase() === 'irons365' ||
-                  ((u.name || '').toLowerCase().includes('diego')) ||
-                  (u.username || '').toLowerCase() === 'carvalhonicole204@gmail.com' ||
-                  u.id === 'std_1789162821949_aluw8' ||
-                  (window.TKST_AUTH && window.TKST_AUTH.isMasterAdmin && window.TKST_AUTH.isMasterAdmin())
+                const canRefresh = window.TKST_AUTH && (
+                  (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
+                  (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster())
                 );
-                return isDiego ? `
-                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(239, 68, 68, 0.18); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(239, 68, 68, 0.2);" title="Zerar Rank do Simulado (Apenas Sensei Diego)">
-                    <i class="fas fa-trash-alt"></i> Zerar Ranking
-                  </button>
-                ` : '';
+                const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
+                return `
+                  ${canRefresh ? `
+                    <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
+                      <i class="fas fa-sync-alt"></i> Atualizar
+                    </button>
+                  ` : ''}
+                  ${isStrictMasterUser ? `
+                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(239, 68, 68, 0.18); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(239, 68, 68, 0.2);" title="Zerar Rank do Simulado (Exclusivo Master)">
+                      <i class="fas fa-trash-alt"></i> Zerar Ranking
+                    </button>
+                  ` : ''}
+                `;
               })()}
               <span><i class="fas fa-award"></i> Oficial</span>
             </div>
@@ -9763,17 +9754,10 @@ function bootTkstApp() {
   // =========================================================================
   window.TKST_APP = {
     promptResetKyuRanking: async function () {
-      const currentUser = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
-      const isDiego = currentUser && (
-        (currentUser.username || '').toLowerCase() === 'irons365' ||
-        ((currentUser.name || '').toLowerCase().includes('diego')) ||
-        (currentUser.username || '').toLowerCase() === 'carvalhonicole204@gmail.com' ||
-        currentUser.id === 'std_1789162821949_aluw8' ||
-        (window.TKST_AUTH && window.TKST_AUTH.isMasterAdmin && window.TKST_AUTH.isMasterAdmin())
-      );
+      const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
 
-      if (!isDiego) {
-        alert('⚠️ Acesso restrito: Somente o login do Sensei Diego tem autorização para zerar o ranking dos Kyus.');
+      if (!isStrictMasterUser) {
+        alert('⚠️ Acesso restrito: Somente o login Master tem autorização para zerar o ranking dos Kyus.');
         return;
       }
 
@@ -9805,7 +9789,11 @@ function bootTkstApp() {
     },
 
     refreshSimuladoRanking: async function (btnEl) {
-      if (window._isRefreshingKyuRanking) return;
+      const canRefresh = window.TKST_AUTH && (
+        (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
+        (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster())
+      );
+      if (!canRefresh || window._isRefreshingKyuRanking) return;
       window._isRefreshingKyuRanking = true;
       const targetBtn = btnEl || document.getElementById('refreshKyuRankingBtn');
       const originalHtml = targetBtn ? targetBtn.innerHTML : '';

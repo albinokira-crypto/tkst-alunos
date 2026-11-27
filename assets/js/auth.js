@@ -4472,16 +4472,8 @@
     },
 
     resetKyuRanking: async function() {
-      const user = this.getCurrentUser();
-      const isDiego = user && (
-        (user.username || '').toLowerCase() === 'irons365' ||
-        ((user.name || '').toLowerCase().includes('diego')) ||
-        (user.username || '').toLowerCase() === 'carvalhonicole204@gmail.com' ||
-        user.id === 'std_1789162821949_aluw8' ||
-        (this.isMasterAdmin && this.isMasterAdmin())
-      );
-      if (!isDiego) {
-        throw new Error('Apenas o Sensei Diego pode zerar o ranking dos Kyus.');
+      if (!this.isStrictMaster || !this.isStrictMaster()) {
+        throw new Error('Apenas o login Master (Sensei Diego) pode zerar o ranking dos Kyus.');
       }
 
       const resetTime = new Date().toISOString();
