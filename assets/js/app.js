@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.22';
+  const APP_DISPLAY_VERSION = 'V-3.23';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1588,7 +1588,7 @@ function bootTkstApp() {
       } else if (currentTab === 'dashboard' && typeof initHomePhotoSlide === 'function') {
         const rankListEl = document.querySelector('.ranking-list');
         const isScrollingRank = (rankListEl && rankListEl.scrollTop > 0) || (window._rankingLastInteractionTs && Date.now() - window._rankingLastInteractionTs < 6000);
-        if (!isScrollingRank) initHomePhotoSlide();
+        if (!isScrollingRank) initHomePhotoSlide(false);
       }
     });
 
@@ -3244,16 +3244,67 @@ function bootTkstApp() {
     const rankingResetTime = rankingResetAt ? new Date(rankingResetAt).getTime() : 0;
 
     const submissions = (window.TKST_AUTH ? window.TKST_AUTH.getAllQuizSubmissions() : []) || [];
-    let allProgress = {};
+    const allProgress = {};
     try {
-      allProgress = JSON.parse(localStorage.getItem('tkst_progress_v2')) || JSON.parse(localStorage.getItem('tkst_student_progress')) || {};
-    } catch (e) { allProgress = {}; }
+      const p1 = JSON.parse(localStorage.getItem('tkst_student_progress') || '{}') || {};
+      const p2 = JSON.parse(localStorage.getItem('tkst_progress_v2') || '{}') || {};
+      [p1, p2].forEach(src => {
+        if (!src || typeof src !== 'object') return;
+        Object.keys(src).forEach(k => {
+          const entry = src[k];
+          if (!entry || typeof entry !== 'object') return;
+          if (!allProgress[k]) {
+            allProgress[k] = {
+              masteredItems: { ...(entry.masteredItems || {}) },
+              quizScores: Array.isArray(entry.quizScores) ? [...entry.quizScores] : []
+            };
+          } else {
+            Object.assign(allProgress[k].masteredItems, entry.masteredItems || {});
+            if (Array.isArray(entry.quizScores)) {
+              allProgress[k].quizScores.push(...entry.quizScores);
+            }
+          }
+        });
+      });
+    } catch (e) { }
 
-    // Map de alunos elegíveis (somente graduações Kyu)
+    const normalizeRankName = (val) => (val || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const normalizeRankBelt = (window.TKST_AUTH && typeof window.TKST_AUTH.normalizeBelt === 'function')
+      ? window.TKST_AUTH.normalizeBelt
+      : ((belt, kyu) => {
+        if (kyu !== undefined && kyu !== null && kyu !== '') {
+          const n = parseInt(String(kyu), 10);
+          if (!isNaN(n) && n >= 1 && n <= 7) return 'kyu_' + n;
+        }
+        return (belt || '').toString().toLowerCase().trim();
+      });
+
+    // Map de alunos elegíveis (somente graduações Kyu) com índices para evitar duplicatas e unificar fontes
     const studentMap = new Map();
+    const studentKeyByUser = new Map();
+    const studentKeyByName = new Map();
+
+    const registerStudentCandidate = (key, data) => {
+      if (!key || !data) return;
+      studentMap.set(key, data);
+      const u = (data.username || '').toLowerCase().trim();
+      const n = normalizeRankName(data.fullName);
+      if (u && u !== 'aluno' && !studentKeyByUser.has(u)) studentKeyByUser.set(u, key);
+      if (n && n !== 'aluno' && n !== 'aluno tkst' && !studentKeyByName.has(n)) studentKeyByName.set(n, key);
+    };
+
+    const resolveStudentMapKey = (id, username, name) => {
+      if (id && studentMap.has(id)) return id;
+      const u = (username || '').toLowerCase().trim();
+      if (u && studentKeyByUser.has(u)) return studentKeyByUser.get(u);
+      const n = normalizeRankName(name);
+      if (n && studentKeyByName.has(n)) return studentKeyByName.get(n);
+      return null;
+    };
+
     students.forEach(s => {
       if (!s || !isKyuCandidate(s.currentBelt, s.currentKyu, s.role, s.username)) return;
-      studentMap.set(s.id, {
+      registerStudentCandidate(s.id, {
         id: s.id,
         fullName: (s.name || 'Aluno').trim(),
         username: s.username || '',
@@ -3266,9 +3317,11 @@ function bootTkstApp() {
     // Inclui também participantes encontrados nas submissões de simulados (somente Kyus)
     submissions.forEach(sub => {
       if (!sub || !isKyuCandidate(sub.studentBelt, sub.studentKyu, '', sub.studentUsername)) return;
+      const existingKey = resolveStudentMapKey(sub.studentId, sub.studentUsername, sub.studentName);
+      if (existingKey) return;
       const key = sub.studentId || sub.studentUsername || sub.studentName;
-      if (key && !studentMap.has(key)) {
-        studentMap.set(key, {
+      if (key) {
+        registerStudentCandidate(key, {
           id: sub.studentId || key,
           fullName: (sub.studentName || sub.studentUsername || 'Aluno').trim(),
           username: sub.studentUsername || '',
@@ -3277,6 +3330,27 @@ function bootTkstApp() {
           currentKyu: sub.studentKyu !== undefined ? sub.studentKyu : 7
         });
       }
+    });
+
+    // Inclui também notas órfãs salvas apenas em tkst_student_progress / tkst_progress_v2
+    Object.keys(allProgress).forEach(uid => {
+      const prog = allProgress[uid];
+      if (!prog || !Array.isArray(prog.quizScores) || prog.quizScores.length === 0) return;
+      if (resolveStudentMapKey(uid, uid, '')) return;
+      const matchingStudent = students.find(s => s && (s.id === uid || (s.username || '').toLowerCase().trim() === uid.toLowerCase().trim()));
+      if (matchingStudent && !isKyuCandidate(matchingStudent.currentBelt, matchingStudent.currentKyu, matchingStudent.role, matchingStudent.username)) return;
+      const sampleScore = prog.quizScores[prog.quizScores.length - 1] || {};
+      const belt = (matchingStudent && matchingStudent.currentBelt) || sampleScore.beltLevel || 'Faixa Branca';
+      const kyu = (matchingStudent && matchingStudent.currentKyu !== undefined) ? matchingStudent.currentKyu : sampleScore.beltKyu;
+      if (!isKyuCandidate(belt, kyu, matchingStudent ? matchingStudent.role : '', matchingStudent ? matchingStudent.username : uid)) return;
+      registerStudentCandidate(uid, {
+        id: (matchingStudent && matchingStudent.id) || uid,
+        fullName: (matchingStudent && matchingStudent.name) || uid,
+        username: (matchingStudent && matchingStudent.username) || uid,
+        dojo: (matchingStudent && matchingStudent.dojo ? matchingStudent.dojo.replace(/^TKST\s+/i, '') : 'TKST'),
+        currentBelt: belt,
+        currentKyu: kyu !== undefined ? kyu : 7
+      });
     });
 
     // Indexa submissões previamente uma única vez para busca O(1) sem reprocessar normalização de strings 100.000 vezes
@@ -3296,7 +3370,7 @@ function bootTkstApp() {
         if (!subsByUserMap.has(u)) subsByUserMap.set(u, []);
         subsByUserMap.get(u).push(sub);
       }
-      const n = (sub.studentName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      const n = normalizeRankName(sub.studentName);
       if (n) {
         if (!subsByNameMap.has(n)) subsByNameMap.set(n, []);
         subsByNameMap.get(n).push(sub);
@@ -3307,7 +3381,10 @@ function bootTkstApp() {
     students.forEach(s => {
       if (!s) return;
       if (s.id) studentsMapFast.set(s.id, s);
-      if (s.username) studentsMapFast.set(s.username, s);
+      if (s.username) {
+        studentsMapFast.set(s.username, s);
+        studentsMapFast.set(s.username.toLowerCase().trim(), s);
+      }
     });
 
     const leaderboard = Array.from(studentMap.values()).map(student => {
@@ -3316,7 +3393,7 @@ function bootTkstApp() {
       let testsTaken = 0;
 
       const firstName = (student.fullName || 'Aluno').split(' ')[0] || 'Aluno';
-      const normStdName = (student.fullName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      const normStdName = normalizeRankName(student.fullName);
       const normStdUser = (student.username || '').toLowerCase().trim();
 
       const matchedSubsSet = new Set();
@@ -3337,24 +3414,36 @@ function bootTkstApp() {
 
       const studentSubs = Array.from(matchedSubsSet);
 
-      // Coleta submissões e notas diretas do perfil do aluno (unifica histórico completo)
-      const rawStudentObj = (student.id && studentsMapFast.get(student.id)) || (student.username && studentsMapFast.get(student.username));
-      const directScores = (rawStudentObj?.quizScores || allProgress[student.id]?.quizScores || allProgress[student.username]?.quizScores || []);
-      const finalScoresList = [...studentSubs, ...(Array.isArray(directScores) ? directScores : [])];
+      // Coleta submissões e notas diretas do perfil e do progresso sem ignorar nenhuma fonte
+      const rawStudentObj = (student.id && studentsMapFast.get(student.id)) || (normStdUser && studentsMapFast.get(normStdUser));
+      const directScores = [];
+      const seenScoreArrays = new Set();
+      [
+        rawStudentObj && rawStudentObj.quizScores,
+        allProgress[student.id] && allProgress[student.id].quizScores,
+        student.username && allProgress[student.username] && allProgress[student.username].quizScores,
+        normStdUser && allProgress[normStdUser] && allProgress[normStdUser].quizScores
+      ].forEach(arr => {
+        if (Array.isArray(arr) && !seenScoreArrays.has(arr)) {
+          seenScoreArrays.add(arr);
+          directScores.push(...arr);
+        }
+      });
+      const finalScoresList = [...studentSubs, ...directScores];
 
-      // Deduplica submissões com timestamp pré-calculado
+      // Deduplica submissões com timestamp pré-calculado e faixa normalizada
       const uniqueScores = [];
       finalScoresList.forEach(item => {
         if (!item) return;
         const score = typeof item.score === 'number' ? item.score : 0;
         const total = typeof item.total === 'number' ? item.total : 10;
-        const belt = (item.beltLevel || item.beltKyu || '').toString().trim();
+        const belt = normalizeRankBelt(item.beltLevel || item.beltKyu, item.beltKyu);
         const itemTime = item._t || (item._t = new Date(item.date || 0).getTime());
         const isDup = uniqueScores.some(u => {
           if (u.id && item.id && u.id === item.id) return true;
-          const uBelt = (u.beltLevel || u.beltKyu || '').toString().trim();
+          const uBelt = normalizeRankBelt(u.beltLevel || u.beltKyu, u.beltKyu);
           const uTime = u._t || (u._t = new Date(u.date || 0).getTime());
-          return (belt ? uBelt === belt : true) && u.score === score && u.total === total && Math.abs(uTime - itemTime) <= 60000;
+          return (belt && uBelt ? uBelt === belt : true) && u.score === score && u.total === total && Math.abs(uTime - itemTime) <= 60000;
         });
         if (!isDup) uniqueScores.push(item);
       });
@@ -3587,7 +3676,10 @@ function bootTkstApp() {
                 <h3 class="ranking-title">Rank do Simulado</h3>
               </div>
             </div>
-            <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 8px;">
+            <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px;">
+              <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
+                <i class="fas fa-sync-alt"></i> Atualizar
+              </button>
               ${(function() {
                 const u = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
                 const isDiego = u && (
@@ -3650,6 +3742,10 @@ function bootTkstApp() {
     const prevRankList = document.querySelector('.ranking-list');
     const savedRankScroll = prevRankList ? prevRankList.scrollTop : 0;
     const savedWindowScrollY = window.scrollY || window.pageYOffset || 0;
+    const prevSlideViewport = (currentTab === 'dashboard') ? document.getElementById('homeSlideViewport') : null;
+    if (prevSlideViewport && prevSlideViewport.parentNode) {
+      prevSlideViewport.parentNode.removeChild(prevSlideViewport);
+    }
 
     mainContent.innerHTML = html;
 
@@ -3671,8 +3767,8 @@ function bootTkstApp() {
       window.scrollTo(0, savedWindowScrollY);
     }
 
-    // Inicializa o slide de fotos aleatórias da galeria preservando posição se já carregado
-    initHomePhotoSlide();
+    // Preserva o slide ao vivo ou inicializa uma única vez quando o usuário entra na Home
+    initHomePhotoSlide(false, prevSlideViewport);
 
     // Carrega aniversariantes do DojôBook em background para atualizar o botão na Home
     if (window.TKST_APP && window.TKST_APP.loadDojobookAniversariantes) {
@@ -3691,6 +3787,8 @@ function bootTkstApp() {
   let homeSlideObserver = null;
   let homeSlideIsSwiping = false;
   let homeSlideRenderToken = 0;
+  let homePhotosSignature = '';
+  let homeSlideLastSwapTs = 0;
 
   function clearHomeSlideTimeoutOnly() {
     if (homeSlideInterval) {
@@ -3702,12 +3800,21 @@ function bootTkstApp() {
   function clearHomeSlideInterval() {
     homeSlideRenderToken++;
     clearHomeSlideTimeoutOnly();
+    homePhotosSignature = '';
+    homeSlideLastSwapTs = 0;
     if (homeSlideObserver) {
       try {
         homeSlideObserver.disconnect();
       } catch (e) { }
       homeSlideObserver = null;
     }
+  }
+
+  function getHomeSlidePhotosData() {
+    const allMedia = (typeof getNormalizedMediaList === 'function') ? getNormalizedMediaList() : [];
+    const photos = allMedia.filter(m => (m.type === 'image' || !m.type) && m.url);
+    const signature = photos.map(p => (p.id || '') + '|' + (p.url || '')).join('::');
+    return { photos, signature };
   }
 
   function shuffleHomePhotos(arr) {
@@ -3770,15 +3877,16 @@ function bootTkstApp() {
     }
   }
 
-  function initHomePhotoSlide() {
-    clearHomeSlideInterval();
+  function initHomePhotoSlide(forceReshuffle = false, preservedViewport = null) {
+    if (currentTab !== 'dashboard') {
+      clearHomeSlideInterval();
+      return;
+    }
 
     const container = document.getElementById('homeSlideContainer');
     if (!container) return;
 
-    const allMedia = (typeof getNormalizedMediaList === 'function') ? getNormalizedMediaList() : [];
-    // Todas as fotos de qualquer álbum (exames, competições, treinos, eventos, etc.)
-    const photos = allMedia.filter(m => (m.type === 'image' || !m.type) && m.url);
+    const { photos, signature } = getHomeSlidePhotosData();
 
     if (photos.length === 0) {
       clearHomeSlideInterval();
@@ -3797,8 +3905,36 @@ function bootTkstApp() {
       return;
     }
 
-    // Embaralha todas as fotos da galeria em ordem aleatória
+    // Se o usuário já está na tela inicial com as mesmas fotos, mantém o slide atual
+    // e o cronômetro ativo sem reiniciar nem pular foto durante sincronizações
+    if (!forceReshuffle && homeRandomPhotos.length > 0 && signature === homePhotosSignature) {
+      if (preservedViewport && !container.contains(preservedViewport)) {
+        container.innerHTML = '';
+        container.appendChild(preservedViewport);
+        const elapsed = homeSlideLastSwapTs > 0 ? Math.min(HOME_SLIDE_DURATION_MS, Math.max(0, Date.now() - homeSlideLastSwapTs)) : 0;
+        const bar = document.getElementById('homeSlideProgressBar');
+        if (bar && !homeSlideIsPaused) {
+          bar.style.animationDelay = `-${(elapsed / 1000).toFixed(2)}s`;
+          bar.classList.remove('is-animating');
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              if (!homeSlideIsPaused) bar.classList.add('is-animating');
+            });
+          });
+        }
+        setupHomeSlideVisibilityObserver();
+        return;
+      }
+      if (document.getElementById('homeSlideViewport')) {
+        return;
+      }
+    }
+
+    clearHomeSlideInterval();
+
+    // Embaralha todas as fotos da galeria em ordem aleatória ao entrar na Home
     homeRandomPhotos = shuffleHomePhotos(photos);
+    homePhotosSignature = signature;
     homeCurrentSlideIndex = 0;
     homeSlideIsPaused = false;
     homeSlideIsSwiping = false;
@@ -3810,6 +3946,7 @@ function bootTkstApp() {
   function restartHomeSlideProgressBar() {
     const progressBar = document.getElementById('homeSlideProgressBar');
     if (!progressBar) return;
+    progressBar.style.animationDelay = '0s';
     progressBar.classList.remove('is-animating');
     progressBar.style.animationPlayState = homeSlideIsPaused ? 'paused' : 'running';
     if (homeSlideIsPaused || homeRandomPhotos.length <= 1) return;
@@ -3824,7 +3961,7 @@ function bootTkstApp() {
 
   function startHomeSlideTimer(delayMs = HOME_SLIDE_DURATION_MS) {
     clearHomeSlideTimeoutOnly();
-    if (homeRandomPhotos.length <= 1 || homeSlideIsPaused) return;
+    if (currentTab !== 'dashboard' || homeRandomPhotos.length <= 1 || homeSlideIsPaused) return;
 
     homeSlideInterval = setTimeout(() => {
       homeSlideInterval = null;
@@ -3832,6 +3969,11 @@ function bootTkstApp() {
       const userScrollingRanking = window._rankingLastInteractionTs && (Date.now() - window._rankingLastInteractionTs < 4000);
       if (homeSlideIsPaused || userScrollingRanking) {
         startHomeSlideTimer(1500);
+        return;
+      }
+      if (homeSlideLastSwapTs > 0 && (Date.now() - homeSlideLastSwapTs) < (HOME_SLIDE_DURATION_MS - 150)) {
+        const remaining = HOME_SLIDE_DURATION_MS - (Date.now() - homeSlideLastSwapTs);
+        startHomeSlideTimer(Math.max(300, remaining));
         return;
       }
       nextHomeSlide();
@@ -3936,7 +4078,8 @@ function bootTkstApp() {
     const backdropSrc = getOptimizedSlideUrl(photo.thumbUrl || rawSrc, true);
 
     const activateSlideCountdown = () => {
-      if (token !== homeSlideRenderToken) return;
+      if (token !== homeSlideRenderToken || currentTab !== 'dashboard') return;
+      homeSlideLastSwapTs = Date.now();
       preloadNextHomeSlideImage();
       restartHomeSlideProgressBar();
       startHomeSlideTimer(HOME_SLIDE_DURATION_MS);
@@ -4043,6 +4186,7 @@ function bootTkstApp() {
         bar.style.animationPlayState = 'running';
       }
       if (currentTab === 'dashboard' && homeRandomPhotos.length > 1) {
+        homeSlideLastSwapTs = Date.now();
         restartHomeSlideProgressBar();
         startHomeSlideTimer(HOME_SLIDE_DURATION_MS);
       }
@@ -9647,16 +9791,64 @@ function bootTkstApp() {
         const success = await window.TKST_AUTH.resetKyuRanking();
         if (success) {
           alert('✅ Ranking Oficial dos Kyus zerado com sucesso!');
-          if (typeof renderHomeDashboard === 'function') {
-            renderHomeDashboard();
+          if (currentTab === 'dashboard' && typeof renderDashboard === 'function') {
+            renderDashboard();
           }
-          if (typeof renderAdminMaster === 'function') {
+          if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
             renderAdminMaster();
           }
         }
       } catch (err) {
         console.error('Erro ao zerar ranking:', err);
         alert('Erro ao processar o zeramento do ranking. Tente novamente.');
+      }
+    },
+
+    refreshSimuladoRanking: async function (btnEl) {
+      if (window._isRefreshingKyuRanking) return;
+      window._isRefreshingKyuRanking = true;
+      const targetBtn = btnEl || document.getElementById('refreshKyuRankingBtn');
+      const originalHtml = targetBtn ? targetBtn.innerHTML : '';
+      if (targetBtn) {
+        targetBtn.disabled = true;
+        targetBtn.innerHTML = '<i class="fas fa-sync-alt fa-spin"></i> Varrendo...';
+      }
+
+      try {
+        let scanResult = { success: true, recoveredCount: 0 };
+        if (window.TKST_AUTH && typeof window.TKST_AUTH.scanAndSyncAllSimuladoScores === 'function') {
+          scanResult = await window.TKST_AUTH.scanAndSyncAllSimuladoScores();
+        } else if (window.TKST_AUTH && typeof window.TKST_AUTH.pullQuizSubmissionsFromCloud === 'function') {
+          await window.TKST_AUTH.pullQuizSubmissionsFromCloud();
+        }
+
+        if (currentTab === 'dashboard' && typeof renderDashboard === 'function') {
+          renderDashboard();
+        }
+
+        if (typeof showToast === 'function') {
+          if (scanResult && scanResult.recoveredCount > 0) {
+            showToast(`✅ Varredura concluída: ${scanResult.recoveredCount} pontuação(ões) recuperada(s) e computada(s) no ranking!`, 'success', 4500);
+          } else if (scanResult && scanResult.success !== false) {
+            showToast('✅ Varredura concluída: nenhuma pontuação pendente encontrada. Ranking atualizado!', 'success', 3500);
+          } else {
+            showToast('⚠️ Falha parcial na nuvem; ranking recalculado com todos os dados locais.', 'warning', 4000);
+          }
+        }
+      } catch (err) {
+        console.warn('Erro ao atualizar ranking:', err);
+        if (currentTab === 'dashboard' && typeof renderDashboard === 'function') {
+          renderDashboard();
+        }
+        if (typeof showToast === 'function') {
+          showToast('⚠️ Não foi possível completar a varredura na nuvem agora.', 'warning', 3500);
+        }
+      } finally {
+        window._isRefreshingKyuRanking = false;
+        if (targetBtn && document.body.contains(targetBtn)) {
+          targetBtn.disabled = false;
+          targetBtn.innerHTML = originalHtml || '<i class="fas fa-sync-alt"></i> Atualizar';
+        }
       }
     },
 

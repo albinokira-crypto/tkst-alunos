@@ -1784,9 +1784,53 @@
     }
   }
 
+  function mergeQuizScoresArrays(arrA, arrB) {
+    const combined = [
+      ...(Array.isArray(arrA) ? arrA : []),
+      ...(Array.isArray(arrB) ? arrB : [])
+    ].filter(Boolean);
+    if (combined.length === 0) return [];
+    const unique = [];
+    combined.forEach(item => {
+      const score = typeof item.score === 'number' ? item.score : 0;
+      const total = typeof item.total === 'number' ? item.total : 10;
+      const belt = normalizeBelt(item.beltLevel, item.beltKyu);
+      const t = new Date(item.date || 0).getTime();
+      const dup = unique.some(u => {
+        const uBelt = normalizeBelt(u.beltLevel, u.beltKyu);
+        const ut = new Date(u.date || 0).getTime();
+        return u.score === score && u.total === total && uBelt === belt && (!isNaN(t) && !isNaN(ut) ? Math.abs(t - ut) <= 60000 : t === ut);
+      });
+      if (!dup) unique.push(item);
+    });
+    return unique;
+  }
+
+  function mergeProgressMaps(localProg, cloudProg) {
+    const base = (localProg && typeof localProg === 'object') ? { ...localProg } : {};
+    if (!cloudProg || typeof cloudProg !== 'object') return base;
+    Object.keys(cloudProg).forEach(uid => {
+      const cEntry = cloudProg[uid];
+      if (!cEntry || typeof cEntry !== 'object') return;
+      const lEntry = base[uid];
+      if (!lEntry || typeof lEntry !== 'object') {
+        base[uid] = { ...cEntry };
+      } else {
+        base[uid] = {
+          ...lEntry,
+          ...cEntry,
+          masteredItems: { ...(lEntry.masteredItems || {}), ...(cEntry.masteredItems || {}) },
+          quizScores: mergeQuizScoresArrays(lEntry.quizScores, cEntry.quizScores)
+        };
+      }
+    });
+    return base;
+  }
+
   function applyCloudData(cloudData) {
     if (!cloudData || typeof cloudData !== 'object') return;
     let changed = false;
+    let submissionsChanged = false;
 
     // 0. Sync Kyu Ranking Reset At
     if (cloudData.kyu_ranking_reset_at) {
@@ -1892,17 +1936,23 @@
               }
             });
             if (Array.isArray(s.quizScores) && s.quizScores.length > 0) {
-              merged.quizScores = s.quizScores;
-              studentModified = true;
+              const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores);
+              if (combinedScores.length !== (merged.quizScores ? merged.quizScores.length : 0)) {
+                merged.quizScores = combinedScores;
+                studentModified = true;
+              }
             }
             if (s.password && !merged.password) {
               merged.password = s.password;
               studentModified = true;
             }
             merged.updatedAt = cloudUpdateTime;
-          } else if (Array.isArray(s.quizScores) && (!Array.isArray(merged.quizScores) || s.quizScores.length > merged.quizScores.length)) {
-            merged.quizScores = s.quizScores;
-            studentModified = true;
+          } else if (Array.isArray(s.quizScores) && s.quizScores.length > 0) {
+            const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores);
+            if (combinedScores.length !== (merged.quizScores ? merged.quizScores.length : 0)) {
+              merged.quizScores = combinedScores;
+              studentModified = true;
+            }
           }
 
           if (s.role && s.role !== merged.role) {
@@ -1998,9 +2048,12 @@
     }
 
     if (cloudData.progress && typeof cloudData.progress === 'object') {
-      const pStr = JSON.stringify(cloudData.progress);
+      let localProg = {};
+      try { localProg = JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS)) || {}; } catch(e) {}
+      const mergedProg = mergeProgressMaps(localProg, cloudData.progress);
+      const pStr = JSON.stringify(mergedProg);
       if (localStorage.getItem(STORAGE_KEY_PROGRESS) !== pStr) {
-        localStorage.setItem(STORAGE_KEY_PROGRESS, pStr);
+        safeLocalStorageSet(STORAGE_KEY_PROGRESS, pStr);
         changed = true;
       }
     }
@@ -2021,11 +2074,12 @@
           subMap.set(s.id, lightweight);
         }
       });
-      const mergedSubs = Array.from(subMap.values()).sort((a,b) => new Date(b.date || 0) - new Date(a.date || 0)).slice(0, 500);
+      const mergedSubs = deduplicateQuizSubmissions(Array.from(subMap.values())).slice(0, 500);
       const newSubsStr = JSON.stringify(mergedSubs);
       if (localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) !== newSubsStr) {
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, newSubsStr);
         changed = true;
+        submissionsChanged = true;
       }
     }
 
@@ -2323,23 +2377,25 @@
 
     if (changed) {
       window.dispatchEvent(new CustomEvent('tkst_cloud_synced', { detail: { type: 'pull', time: new Date() } }));
-      window.dispatchEvent(new CustomEvent('tkst_user_changed'));
-      window.dispatchEvent(new CustomEvent('tkst_videos_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_glossary_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_submissions_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_media_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_albums_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_subalbums_updated'));
-      window.dispatchEvent(new CustomEvent('tkst_curriculum_updated'));
+      if (submissionsChanged) {
+        if (window.TKST_AUTH) window.TKST_AUTH._cachedSubs = null;
+        window.dispatchEvent(new CustomEvent('tkst_submissions_updated'));
+      }
     }
   }
 
   let lastPullTime = 0;
+  let isPullingCloud = false;
   async function pullFromCloud(force = false) {
     const now = Date.now();
+    if (isPullingCloud) return;
     if (!force && (now - lastPullTime < 4000)) {
       return; // Já sincronizou recentemente; evita tempestade de rede e travamentos
     }
+    if (force && (now - lastPullTime < 1500)) {
+      return; // Debounce mínimo para evitar rajada simultânea de startup + focus + visibilitychange
+    }
+    isPullingCloud = true;
     lastPullTime = now;
     try {
       // 0. Hidrata provas geradas diretamente do arquivo JSON estático
@@ -2381,6 +2437,8 @@
       pullKataVideosFromCloud().catch(() => {});
       pullKumiteVideosFromCloud().catch(() => {});
 
+      let fetchedMainState = false;
+
       // 5b. Sincronização geral persistente via Google Firebase Realtime Database
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
@@ -2393,6 +2451,7 @@
             const fbSync = await fbRes.json();
             if (fbSync && typeof fbSync === 'object') {
               applyCloudData(fbSync);
+              fetchedMainState = true;
             }
           }
         } catch(e) {}
@@ -2405,6 +2464,7 @@
           const apiJson = await apiRes.json();
           if (apiJson && apiJson.success && apiJson.data) {
             applyCloudData(apiJson.data);
+            fetchedMainState = true;
           }
         }
       } catch(e) {}
@@ -2419,7 +2479,8 @@
           const text = await res.text();
           if (text && text.trim()) {
             const lines = text.trim().split('\n');
-            let appliedMainCloudData = false;
+            let appliedMainCloudData = fetchedMainState;
+            let addedAnyNtfySub = false;
             for (let i = lines.length - 1; i >= 0; i--) {
               try {
                 const item = JSON.parse(lines[i]);
@@ -2434,7 +2495,9 @@
                     continue;
                   }
                   if (cloudData.type === 'tkst_quiz_submission' && cloudData.submission) {
-                    handleIncomingQuizSubmission(cloudData.submission);
+                    if (handleIncomingQuizSubmission(cloudData.submission, true)) {
+                      addedAnyNtfySub = true;
+                    }
                     continue;
                   }
                   if (cloudData.type === 'tkst_quiz_edit_delta') {
@@ -2450,10 +2513,6 @@
                     continue;
                   }
                   if (cloudData.type === 'sync_notification') {
-                    if (!appliedMainCloudData) {
-                      pullFromCloud(true);
-                      appliedMainCloudData = true;
-                    }
                     continue;
                   }
                   if (!appliedMainCloudData) {
@@ -2463,6 +2522,9 @@
                 }
               } catch(e) {}
             }
+            if (addedAnyNtfySub) {
+              window.dispatchEvent(new CustomEvent('tkst_submissions_updated'));
+            }
           }
         }
       } catch(pollErr) {
@@ -2470,6 +2532,8 @@
       }
     } catch(err) {
       console.warn('Initial cloud pull notice:', err);
+    } finally {
+      isPullingCloud = false;
     }
   }
 
@@ -2491,11 +2555,11 @@
     } catch(e) {}
   }
 
-  function handleIncomingQuizSubmission(sub) {
-    if (!sub || !sub.id) return;
+  function handleIncomingQuizSubmission(sub, suppressEvent = false) {
+    if (!sub || !sub.id) return false;
     try {
       const deletedSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
-      if (deletedSubs.includes(sub.id)) return;
+      if (deletedSubs.includes(sub.id)) return false;
       let localSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || [];
       const exists = localSubs.some(s => s && (s.id === sub.id || (s.studentId === sub.studentId && s.beltLevel === sub.beltLevel && s.score === sub.score && s.total === sub.total && Math.abs(new Date(s.date || 0) - new Date(sub.date || 0)) <= 60000)));
       if (!exists) {
@@ -2525,9 +2589,15 @@
           }
         } catch(e) {}
 
-        window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: localSubs }));
+        if (!suppressEvent) {
+          window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: localSubs }));
+        }
+        return true;
       }
-    } catch(e) {}
+      return false;
+    } catch(e) {
+      return false;
+    }
   }
 
   function broadcastQuizSubmission(submission) {
@@ -4479,6 +4549,383 @@
 
       window.dispatchEvent(new CustomEvent('tkst_submissions_updated'));
       return true;
+    },
+
+    normalizeBelt: normalizeBelt,
+
+    scanAndSyncAllSimuladoScores: async function() {
+      const fetchJsonSafe = async (url, timeoutMs = 4500) => {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+          clearTimeout(tid);
+          if (!res.ok) return null;
+          return await res.json();
+        } catch(e) {
+          return null;
+        }
+      };
+
+      const fetchTextSafe = async (url, timeoutMs = 4500) => {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+          clearTimeout(tid);
+          if (!res.ok) return '';
+          return await res.text();
+        } catch(e) {
+          return '';
+        }
+      };
+
+      const normName = (v) => (v || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+      try {
+        const beforeSubsCount = (this.getAllQuizSubmissions() || []).length;
+        const fbUrl = getEffectiveFirebaseUrl();
+        const bust = Date.now();
+
+        const [
+          fbSyncState,
+          fbCorrected,
+          fbCorrectedDeleted,
+          apiSyncJson,
+          apiSubCommitJson,
+          apiStudentCommitJson,
+          ghRawSubs,
+          staticSubs,
+          ghRawStudents,
+          ntfyText
+        ] = await Promise.all([
+          fbUrl ? fetchJsonSafe(`${fbUrl}/sync_state.json?_=${bust}`, 5000) : Promise.resolve(null),
+          fbUrl ? fetchJsonSafe(`${fbUrl}/corrected_exams.json?_=${bust}`, 5000) : Promise.resolve(null),
+          fbUrl ? fetchJsonSafe(`${fbUrl}/corrected_exams_deleted.json?_=${bust}`, 4000) : Promise.resolve(null),
+          fetchJsonSafe(`/api/sync?_=${bust}`, 4500),
+          fetchJsonSafe(`/api/submission-commit?_=${bust}`, 4500),
+          fetchJsonSafe(`/api/student-commit?_=${bust}`, 4500),
+          fetchJsonSafe(`https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/submissions.json?_=${bust}`, 4500),
+          fetchJsonSafe(`./assets/data/submissions.json?_=${bust}`, 3500),
+          fetchJsonSafe(`https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/students.json?_=${bust}`, 4500),
+          fetchTextSafe(`${SYNC_URL}/json?poll=1&since=24h`, 4000)
+        ]);
+
+        // 1. Atualiza data de zeramento oficial e tombstones a partir de todas as fontes
+        const deletedSubIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]'));
+        const deletedStudentIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED) || '[]'));
+        const deletedCorrectedIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED) || '[]'));
+
+        let latestResetIso = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
+        let rankingResetTime = latestResetIso ? new Date(latestResetIso).getTime() : 0;
+
+        const considerResetIso = (iso) => {
+          if (!iso) return;
+          const t = new Date(iso).getTime();
+          if (!isNaN(t) && t > rankingResetTime) {
+            rankingResetTime = t;
+            latestResetIso = iso;
+          }
+        };
+
+        [
+          fbSyncState,
+          apiSyncJson && apiSyncJson.data,
+          apiSubCommitJson && apiSubCommitJson.data,
+          ghRawSubs,
+          staticSubs
+        ].forEach(src => {
+          if (!src || typeof src !== 'object') return;
+          considerResetIso(src.kyu_ranking_reset_at);
+          if (Array.isArray(src.deletedQuizSubIds)) src.deletedQuizSubIds.forEach(id => id && deletedSubIds.add(id));
+          if (Array.isArray(src.deletedStudentIds)) src.deletedStudentIds.forEach(id => id && deletedStudentIds.add(id));
+        });
+
+        if (fbCorrectedDeleted && typeof fbCorrectedDeleted === 'object') {
+          Object.keys(fbCorrectedDeleted).forEach(k => {
+            if (fbCorrectedDeleted[k]) deletedCorrectedIds.add(k);
+          });
+        }
+
+        if (latestResetIso) {
+          localStorage.setItem('tkst_kyu_ranking_reset_at', latestResetIso);
+        }
+        localStorage.setItem(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(Array.from(deletedSubIds)));
+        localStorage.setItem(STORAGE_KEY_DELETED, JSON.stringify(Array.from(deletedStudentIds)));
+        localStorage.setItem(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(Array.from(deletedCorrectedIds)));
+
+        // 2. Mescla lista completa de alunos preservando a união de quizScores
+        const studentMap = new Map();
+        const mergeStudentsSource = (arr) => {
+          if (!Array.isArray(arr)) return;
+          arr.forEach(s => {
+            if (!s || !s.id || deletedStudentIds.has(s.id)) return;
+            const prev = studentMap.get(s.id);
+            if (!prev) {
+              studentMap.set(s.id, { ...s, quizScores: Array.isArray(s.quizScores) ? [...s.quizScores] : [] });
+            } else {
+              const newer = (s.updatedAt || 0) >= (prev.updatedAt || 0) ? s : prev;
+              const older = newer === s ? prev : s;
+              const merged = { ...older, ...newer };
+              merged.quizScores = mergeQuizScoresArrays(prev.quizScores, s.quizScores);
+              studentMap.set(s.id, merged);
+            }
+          });
+        };
+
+        mergeStudentsSource(JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]'));
+        mergeStudentsSource(fbSyncState && fbSyncState.students);
+        mergeStudentsSource(apiSyncJson && apiSyncJson.data && apiSyncJson.data.students);
+        mergeStudentsSource(apiStudentCommitJson && apiStudentCommitJson.data && apiStudentCommitJson.data.students);
+        mergeStudentsSource(ghRawStudents && ghRawStudents.students);
+
+        const allStudents = Array.from(studentMap.values());
+        const findStudentMatch = (sid, suser, sname) => {
+          const uLow = (suser || '').toLowerCase().trim();
+          const nLow = normName(sname);
+          return allStudents.find(st =>
+            (sid && st.id === sid) ||
+            (uLow && uLow !== 'aluno' && (st.username || '').toLowerCase().trim() === uLow) ||
+            (nLow && nLow !== 'aluno' && nLow !== 'aluno tkst' && normName(st.name) === nLow)
+          ) || null;
+        };
+
+        // 3. Mescla progress locais e da nuvem (tkst_student_progress + tkst_progress_v2 + nuvem)
+        let mergedProgress = {};
+        try {
+          mergedProgress = mergeProgressMaps(
+            JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS) || '{}'),
+            JSON.parse(localStorage.getItem('tkst_progress_v2') || '{}')
+          );
+        } catch(e) { mergedProgress = {}; }
+        if (fbSyncState && fbSyncState.progress) {
+          mergedProgress = mergeProgressMaps(mergedProgress, fbSyncState.progress);
+        }
+        if (apiSyncJson && apiSyncJson.data && apiSyncJson.data.progress) {
+          mergedProgress = mergeProgressMaps(mergedProgress, apiSyncJson.data.progress);
+        }
+
+        // 4. Mescla todas as submissões de simulados conhecidas
+        const subMap = new Map();
+        const addSubIfValid = (s) => {
+          if (!s || !s.id || deletedSubIds.has(s.id)) return;
+          const dt = new Date(s.date || 0).getTime();
+          if (rankingResetTime > 0 && !isNaN(dt) && dt <= rankingResetTime && isKyuCandidate(s.studentBelt, s.studentKyu, '', s.studentUsername)) {
+            return;
+          }
+          const { details, ...lightweight } = s;
+          subMap.set(s.id, lightweight);
+        };
+
+        (JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]') || []).forEach(addSubIfValid);
+        [
+          fbSyncState && fbSyncState.quiz_submissions,
+          apiSyncJson && apiSyncJson.data && apiSyncJson.data.quiz_submissions,
+          apiSubCommitJson && apiSubCommitJson.data && apiSubCommitJson.data.quiz_submissions,
+          ghRawSubs && ghRawSubs.quiz_submissions,
+          staticSubs && staticSubs.quiz_submissions
+        ].forEach(arr => {
+          if (Array.isArray(arr)) arr.forEach(addSubIfValid);
+        });
+
+        // Processa submissões em tempo real vindas do ntfy
+        if (ntfyText && ntfyText.trim()) {
+          const lines = ntfyText.trim().split('\n');
+          for (let i = lines.length - 1; i >= 0; i--) {
+            try {
+              const item = JSON.parse(lines[i]);
+              const cloudData = await parseNtfyItem(item);
+              if (cloudData) {
+                if (cloudData.type === 'tkst_quiz_submission' && cloudData.submission) {
+                  addSubIfValid(cloudData.submission);
+                } else if (Array.isArray(cloudData.quiz_submissions)) {
+                  cloudData.quiz_submissions.forEach(addSubIfValid);
+                }
+              }
+            } catch(e) {}
+          }
+        }
+
+        // Índice rápido O(1) de equivalência para evitar duplicatas durante varredura
+        const existingIndex = new Set();
+        const indexSubmission = (sub) => {
+          if (!sub) return;
+          const belt = normalizeBelt(sub.beltLevel, sub.beltKyu);
+          const min = Math.floor(new Date(sub.date || 0).getTime() / 60000);
+          const keys = [
+            (sub.studentId || '').toString().trim().toLowerCase(),
+            (sub.studentUsername || '').toString().trim().toLowerCase(),
+            normName(sub.studentName)
+          ].filter(Boolean);
+          keys.forEach(k => {
+            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min}`);
+            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min - 1}`);
+            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min + 1}`);
+          });
+        };
+        subMap.forEach(indexSubmission);
+
+        const isAlreadyIndexed = (sid, suser, sname, belt, score, total, date) => {
+          const b = normalizeBelt(belt);
+          const min = Math.floor(new Date(date || 0).getTime() / 60000);
+          const keys = [
+            (sid || '').toString().trim().toLowerCase(),
+            (suser || '').toString().trim().toLowerCase(),
+            normName(sname)
+          ].filter(Boolean);
+          return keys.some(k => existingIndex.has(`${k}|${b}|${score}|${total}|${min}`));
+        };
+
+        let recoveredFromLocalOrCloud = 0;
+
+        const promoteScoreItem = (prefix, ownerKey, stObj, qs, idx) => {
+          if (!qs) return;
+          const score = typeof qs.score === 'number' ? qs.score : Number(qs.score);
+          const total = typeof qs.total === 'number' ? qs.total : (Number(qs.total) || 10);
+          if (isNaN(score)) return;
+          const date = qs.date || qs.correctedAt || new Date().toISOString();
+          const dt = new Date(date).getTime();
+          if (isNaN(dt) || (rankingResetTime > 0 && dt <= rankingResetTime)) return;
+
+          const sid = (stObj && stObj.id) || ownerKey;
+          const suser = (stObj && stObj.username) || ownerKey;
+          const sname = (stObj && stObj.name) || qs.studentName || ownerKey;
+          const sbelt = (stObj && stObj.currentBelt) || qs.beltLevel || 'Faixa Branca';
+          const skyu = (stObj && stObj.currentKyu !== undefined) ? stObj.currentKyu : (qs.beltKyu !== undefined ? qs.beltKyu : 7);
+          const belt = qs.beltLevel || sbelt;
+          const subId = `${prefix}_${sid}_${idx}_${dt}`;
+
+          if (deletedSubIds.has(subId) || subMap.has(subId)) return;
+          if (isAlreadyIndexed(sid, suser, sname, belt, score, total, date)) return;
+
+          const pct = typeof qs.percentage === 'number' ? qs.percentage : Math.round((score / (total || 10)) * 100);
+          const recSub = {
+            id: subId,
+            studentId: sid,
+            studentName: sname,
+            studentUsername: suser,
+            studentBelt: sbelt,
+            studentKyu: skyu,
+            beltLevel: belt,
+            beltKyu: qs.beltKyu !== undefined ? qs.beltKyu : skyu,
+            score: score,
+            total: total,
+            percentage: pct,
+            passed: pct >= 70,
+            perfect: score === total,
+            date: date,
+            details: []
+          };
+          subMap.set(subId, recSub);
+          indexSubmission(recSub);
+          recoveredFromLocalOrCloud++;
+
+          if (stObj) {
+            stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
+              date: date,
+              score: score,
+              total: total,
+              percentage: pct,
+              beltLevel: belt,
+              beltKyu: recSub.beltKyu
+            }]);
+          }
+        };
+
+        // 5a. Varre todas as pontuações em progress (tkst_student_progress + tkst_progress_v2 + nuvem)
+        Object.keys(mergedProgress).forEach(uid => {
+          const prog = mergedProgress[uid];
+          if (!prog || !Array.isArray(prog.quizScores)) return;
+          const stObj = findStudentMatch(uid, uid, '');
+          prog.quizScores.forEach((qs, idx) => promoteScoreItem('quiz_scanp', uid, stObj, qs, idx));
+        });
+
+        // 5b. Varre quizScores em cada ficha de aluno
+        allStudents.forEach(stObj => {
+          if (!stObj || !Array.isArray(stObj.quizScores)) return;
+          stObj.quizScores.forEach((qs, idx) => promoteScoreItem('quiz_scans', stObj.id, stObj, qs, idx));
+        });
+
+        // 5c. Varre provas corrigidas ativas (não excluídas) após a atualização
+        const correctedCandidates = [];
+        try {
+          const localCorr = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+          Object.keys(localCorr).forEach(k => localCorr[k] && correctedCandidates.push({ key: k, rec: localCorr[k] }));
+        } catch(e) {}
+        if (fbCorrected && typeof fbCorrected === 'object') {
+          Object.keys(fbCorrected).forEach(k => fbCorrected[k] && correctedCandidates.push({ key: k, rec: fbCorrected[k] }));
+        }
+        correctedCandidates.forEach(({ key, rec }, idx) => {
+          const rid = rec.recordId || key;
+          if (!rid || deletedCorrectedIds.has(rid)) return;
+          const cTs = new Date(rec.correctedAt || 0).getTime();
+          if (!cTs || isNaN(cTs) || cTs < CORRECTED_EXAMS_MIN_TS) return;
+          if (rankingResetTime > 0 && cTs <= rankingResetTime) return;
+          const stObj = findStudentMatch(rec.studentId, '', rec.studentName);
+          promoteScoreItem('quiz_scanc', rec.studentId || rid, stObj, {
+            score: rec.score,
+            total: rec.total || 10,
+            beltLevel: rec.beltLevel,
+            beltKyu: rec.kyu,
+            studentName: rec.studentName,
+            date: rec.correctedAt
+          }, idx);
+        });
+
+        // 6. Sincroniza também cada submissão válida de volta para quizScores do perfil correspondente
+        let updatedStudentProfiles = false;
+        subMap.forEach(sub => {
+          const stObj = findStudentMatch(sub.studentId, sub.studentUsername, sub.studentName);
+          if (!stObj) return;
+          const prevLen = Array.isArray(stObj.quizScores) ? stObj.quizScores.length : 0;
+          stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
+            date: sub.date,
+            score: sub.score,
+            total: sub.total,
+            percentage: sub.percentage,
+            beltLevel: sub.beltLevel,
+            beltKyu: sub.beltKyu
+          }]);
+          if (stObj.quizScores.length !== prevLen) {
+            updatedStudentProfiles = true;
+          }
+        });
+
+        const finalSubs = deduplicateQuizSubmissions(Array.from(subMap.values())).slice(0, 500);
+        const deletedArr = Array.from(deletedSubIds);
+
+        safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(finalSubs));
+        safeLocalStorageSet(STORAGE_KEY_PROGRESS, JSON.stringify(mergedProgress));
+        if (allStudents.length > 0) {
+          localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
+        }
+
+        this._cachedSubs = null;
+        this._cachedSubsRaw = null;
+        this._cachedSubsDelRaw = null;
+
+        const afterSubsCount = finalSubs.length;
+        const newlyComputedCount = Math.max(0, afterSubsCount - beforeSubsCount) || recoveredFromLocalOrCloud;
+
+        if (newlyComputedCount > 0 || updatedStudentProfiles) {
+          pushQuizSubmissionsToServer(finalSubs, deletedArr);
+          if (updatedStudentProfiles && allStudents.length > 0) {
+            pushStudentsToServer(allStudents, Array.from(deletedStudentIds));
+          }
+          pushToCloud();
+        }
+
+        window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: finalSubs }));
+
+        return {
+          success: true,
+          recoveredCount: newlyComputedCount,
+          totalSubmissions: afterSubsCount
+        };
+      } catch (err) {
+        console.warn('Deep ranking scan notice:', err);
+        return { success: false, recoveredCount: 0, error: err && err.message };
+      }
     },
 
     getCustomQuizBank: function() {
