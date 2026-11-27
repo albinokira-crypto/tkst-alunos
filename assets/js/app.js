@@ -67,10 +67,9 @@ function bootTkstApp() {
   let glossaryCategory = 'all';
   let glossarySearchQuery = '';
   let authMode = 'student-login';
-  let adminSubTab = 'students'; // 'students', 'pending', 'dojos', 'kata-videos', 'quizzes', 'files', 'questions', 'exam-generator'
+  let adminSubTab = null; // 'students', 'pending', 'dojos', 'kata-videos', 'quizzes', 'files', 'questions', 'exam-generator'
   try {
-    const savedSubTab = sessionStorage.getItem('tkst_admin_subtab');
-    if (savedSubTab) adminSubTab = savedSubTab;
+    sessionStorage.removeItem('tkst_admin_subtab');
   } catch (e) { }
   let adminQuizSelectedKyu = 6;
   try {
@@ -138,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.17';
+  const APP_DISPLAY_VERSION = 'V-3.19';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -325,6 +324,7 @@ function bootTkstApp() {
   });
   window.addEventListener('tkst_quiz_bank_updated', (e) => {
     console.log('[Sync Background] Banco de questões atualizado:', e?.detail);
+    if (typeof shouldSkipRerender === 'function' && shouldSkipRerender()) return;
     if (typeof currentTab !== 'undefined' && currentTab === 'admin') {
       if (typeof renderAdminMaster === 'function') {
         renderAdminMaster();
@@ -342,7 +342,7 @@ function bootTkstApp() {
   function getBeltBadgeClass(belt) {
     if (!belt) return 'badge-branca';
     const b = belt.toLowerCase();
-    if (b.includes('preta') || b.includes('dan') || b.includes('sensei') || b.includes('shodan') || b.includes('nidan') || b.includes('sandan')) return 'badge-preta';
+    if (b.includes('preta') || b.includes('dan') || b.includes('sensei') || b.includes('shodan') || b.includes('nidan') || b.includes('sandan') || b.includes('yondan') || b.includes('godan')) return 'badge-preta';
     if (b.includes('marrom')) return 'badge-marrom';
     if (b.includes('roxa')) return 'badge-roxa';
     if (b.includes('verde')) return 'badge-verde';
@@ -350,6 +350,39 @@ function bootTkstApp() {
     if (b.includes('vermelha')) return 'badge-vermelha';
     if (b.includes('amarela')) return 'badge-amarela';
     return 'badge-branca';
+  }
+
+  function formatStudentRankShort(belt, kyu) {
+    const raw = (belt || '').trim();
+    const low = raw.toLowerCase();
+
+    const danMatch = raw.match(/(\d+)\s*[º°]?\s*Dan/i);
+    if (danMatch) return `${danMatch[1]}º Dan`;
+
+    if (low.includes('godan')) return '5º Dan';
+    if (low.includes('yondan')) return '4º Dan';
+    if (low.includes('sandan')) return '3º Dan';
+    if (low.includes('nidan')) return '2º Dan';
+    if (low.includes('shodan')) return '1º Dan';
+    if (low.includes('preta') || low.includes('sensei') || low.includes('master') || low.includes('dan')) return 'Dan';
+
+    const kyuMatch = raw.match(/(\d+)\s*[º°]?\s*Kyu/i);
+    if (kyuMatch) return `${kyuMatch[1]}º Kyu`;
+
+    if (low.includes('marrom')) return '1º Kyu';
+    if (low.includes('roxa')) return '2º Kyu';
+    if (low.includes('verde')) return '3º Kyu';
+    if (low.includes('laranja')) return '4º Kyu';
+    if (low.includes('vermelha')) return '5º Kyu';
+    if (low.includes('amarela')) return '6º Kyu';
+    if (low.includes('branca')) return '7º Kyu';
+
+    const numKyu = parseInt(kyu, 10);
+    if (!isNaN(numKyu)) {
+      if (numKyu >= 1 && numKyu <= 7) return `${numKyu}º Kyu`;
+      if (numKyu <= 0) return 'Dan';
+    }
+    return '7º Kyu';
   }
 
   function getBeltNameFromKyu(kyu) {
@@ -1180,6 +1213,13 @@ function bootTkstApp() {
         e.preventDefault();
         const tab = link.getAttribute('data-tab');
         if (tab) {
+          if (tab === 'admin') {
+            adminSubTab = null;
+            try {
+              document.body.style.overflow = '';
+              sessionStorage.removeItem('tkst_admin_subtab');
+            } catch (err) { }
+          }
           switchTab(tab);
           closeSidebar();
         }
@@ -1340,11 +1380,15 @@ function bootTkstApp() {
   function openAdminPanel(subTab) {
     if (subTab) {
       adminSubTab = subTab;
-      try { sessionStorage.setItem('tkst_admin_subtab', subTab); } catch (e) { }
-    } else {
       try {
-        const savedSubTab = sessionStorage.getItem('tkst_admin_subtab');
-        if (savedSubTab) adminSubTab = savedSubTab;
+        document.body.style.overflow = 'hidden';
+        sessionStorage.setItem('tkst_admin_subtab', subTab);
+      } catch (e) { }
+    } else {
+      adminSubTab = null;
+      try {
+        document.body.style.overflow = '';
+        sessionStorage.removeItem('tkst_admin_subtab');
       } catch (e) { }
     }
     switchTab('admin');
@@ -1710,21 +1754,7 @@ function bootTkstApp() {
       </div>
     `;
 
-    const adminModalBody = document.querySelector('#adminTabModal .modal-body');
-    const savedModalScroll = adminModalBody ? adminModalBody.scrollTop : null;
-
     mainContent.innerHTML = html;
-
-    if (savedModalScroll !== null) {
-      const newAdminModalBody = document.querySelector('#adminTabModal .modal-body');
-      if (newAdminModalBody) {
-        newAdminModalBody.scrollTop = savedModalScroll;
-      }
-    }
-
-    if (adminSubTab === 'students' && window._adminStudentSearchQuery && window.TKST_APP && typeof window.TKST_APP.onAdminStudentSearchInput === 'function') {
-      window.TKST_APP.onAdminStudentSearchInput(window._adminStudentSearchQuery);
-    }
   }
 
   // =========================================================================
@@ -1807,21 +1837,7 @@ function bootTkstApp() {
       </div>
     `;
 
-    const adminModalBody = document.querySelector('#adminTabModal .modal-body');
-    const savedModalScroll = adminModalBody ? adminModalBody.scrollTop : null;
-
     mainContent.innerHTML = html;
-
-    if (savedModalScroll !== null && savedModalScroll > 0) {
-      const newAdminModalBody = document.querySelector('#adminTabModal .modal-body');
-      if (newAdminModalBody) {
-        newAdminModalBody.scrollTop = savedModalScroll;
-      }
-    }
-
-    if (adminSubTab === 'students' && window._adminStudentSearchQuery && window.TKST_APP && typeof window.TKST_APP.onAdminStudentSearchInput === 'function') {
-      window.TKST_APP.onAdminStudentSearchInput(window._adminStudentSearchQuery);
-    }
   }
 
   // =========================================================================
@@ -2123,7 +2139,7 @@ function bootTkstApp() {
             </div>
 
             <!-- Modal Body (Rolagem nativa suave e irrestrita) -->
-            <div class="modal-body" style="padding: 16px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch;">
+            <div class="modal-body" style="padding: 16px; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; overscroll-behavior: contain; touch-action: pan-y; overflow-anchor: none; -webkit-overflow-scrolling: touch;">
 
       ${adminSubTab === 'pending' ? `
         <!-- PENDING STUDENTS APPROVAL LIST -->
@@ -2324,184 +2340,53 @@ function bootTkstApp() {
                 Exibindo <span id="adminStudentCountSpan" style="color: var(--accent-gold); font-weight: 900;">${students.length}</span> praticantes
               </div>
             </div>
-            <!-- Tabela para Desktop / Telas Grandes -->
-            <table class="admin-table admin-table-desktop">
-              <thead>
-                <tr>
-                  <th>Aluno</th>
-                  <th>Login (Matrícula)</th>
-                  <th>Presença</th>
-                  <th>Credencial</th>
-                  <th>Status</th>
-                  <th>Faixa</th>
-                  <th>Dojo / Unidade</th>
-                  <th>Data de Cadastro</th>
-                  <th style="text-align: right;">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${students.map(s => {
-      const isMaster = s.username === 'irons365';
-      const isAdminRole = s.role === 'admin' || isMaster;
-      const online = window.TKST_AUTH.isOnline(s);
-      const lastSeen = window.TKST_AUTH.getLastSeenText(s);
-      const searchStr = escapeHtml(((s.name || '') + ' ' + (s.username || '') + ' ' + (s.currentBelt || '') + ' ' + (s.dojo || '')).toLowerCase());
-      return `
-                    <tr class="admin-student-row" data-student-search="${searchStr}">
-                      <td>
-                        <div style="display: flex; align-items: center; gap: 10px;">
-                          <div class="presence-avatar-wrapper">
-                            <img src="${s.avatar || 'assets/images/tigre.png'}" style="width: 36px; height: 36px; border-radius: var(--radius-full); object-fit: cover; border: 1px solid var(--border-color);">
-                            <span class="presence-avatar-dot ${online ? 'online' : 'offline'}" title="${online ? 'Online agora' : lastSeen}"></span>
-                          </div>
-                          <div>
-                            <div style="font-weight: 700; color: #FFF; display: flex; align-items: center; gap: 6px;">
-                              ${s.name} ${isMaster ? '<i class="fas fa-crown" style="color: var(--accent-gold); font-size: 0.8rem;"></i>' : ''}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <strong style="color: var(--accent-gold);">${s.username}</strong>
-                      </td>
-                      <td>
-                        ${online ? `
-                          <span class="presence-badge-online">
-                            <span class="presence-dot-online"></span>
-                            Online
-                          </span>
-                        ` : `
-                          <span class="presence-badge-offline" title="${s.lastActive ? new Date(s.lastActive).toLocaleString('pt-BR') : 'Sem histórico recente'}">
-                            <span class="presence-dot-offline"></span>
-                            ${lastSeen}
-                          </span>
-                        `}
-                      </td>
-                      <td>
-                        ${isMaster ? `
-                          <span class="badge" style="background: linear-gradient(135deg, #FFB703, #FB8500); color: #000; font-weight: 800; border: 1px solid #FFB703;">
-                            <i class="fas fa-crown"></i> Sensei Master
-                          </span>
-                        ` : isAdminRole ? `
-                          <span class="badge" style="background: rgba(255, 183, 3, 0.15); color: #FFB703; font-weight: 700; border: 1px solid rgba(255, 183, 3, 0.4);">
-                            <i class="fas fa-user-shield"></i> Administrador
-                          </span>
-                        ` : `
-                          <span class="badge badge-cinza" style="font-size: 0.72rem;">
-                            🥋 Aluno
-                          </span>
-                        `}
-                      </td>
-                      <td>
-                        <span class="badge ${s.status === 'approved' ? 'badge-status-approved' : s.status === 'pending' ? 'badge-status-pending' : 'badge-status-rejected'}">
-                          ${s.status === 'approved' ? 'Ativo' : s.status === 'pending' ? 'Pendente' : 'Recusado'}
-                        </span>
-                      </td>
-                      <td>
-                        <span class="badge ${getBeltBadgeClass(s.currentBelt)}">${s.currentBelt}</span>
-                      </td>
-                      <td>${s.dojo}</td>
-                      <td style="color: #94A3B8; font-size: 0.8rem; white-space: nowrap;">
-                        <i class="fas fa-calendar-alt" style="color: var(--accent-gold); margin-right: 4px;"></i>
-                        ${getStudentRegTime(s) ? new Date(getStudentRegTime(s)).toLocaleDateString('pt-BR') : (s.startDate || '-')}
-                      </td>
-                      <td style="text-align: right;">
-                        <div style="display: inline-flex; gap: 6px; justify-content: flex-end; align-items: center;">
-                          ${isMaster ? '' : `
-                            <button class="btn btn-sm ${isAdminRole ? 'btn-secondary' : 'btn-outline'}" onclick="window.TKST_APP.toggleAdminRole('${s.id}', '${isAdminRole ? 'aluno' : 'admin'}')" style="font-size: 0.74rem; padding: 6px 8px; font-weight: 700; ${isAdminRole ? 'color: #F87171; border-color: rgba(248,113,113,0.4);' : 'color: #FACC15; border-color: rgba(250,204,21,0.5);'}" title="${isAdminRole ? 'Remover privilégio de Administrador' : 'Conceder credencial de Administrador'}">
-                              <i class="fas ${isAdminRole ? 'fa-user-minus' : 'fa-user-shield'}"></i> ${isAdminRole ? 'Tirar Admin' : 'Tornar Admin'}
-                            </button>
-                          `}
-                          <button class="btn btn-sm btn-primary" onclick="window.TKST_APP.openEditStudentModal('${s.id}')" style="font-size: 0.78rem; padding: 6px 10px;" title="Editar Cadastro / Alterar Senha">
-                            <i class="fas fa-user-edit"></i> Editar
-                          </button>
-                          ${isMaster ? '' : `
-                            <button class="btn btn-sm btn-danger" onclick="window.TKST_APP.deleteStudent('${s.id}', '${(s.name || '').replace(/'/g, "\\'")}')" style="font-size: 0.78rem; padding: 6px 10px;" title="Excluir Aluno">
-                              <i class="fas fa-trash"></i>
-                            </button>
-                          `}
-                        </div>
-                      </td>
-                    </tr>
-                  `;
-    }).join('')}
-              </tbody>
-            </table>
-
-            <!-- Cards Responsivos para Celular (Sem Rolagem Lateral) -->
-            <div class="admin-cards-mobile">
+            <!-- Lista Unificada em Card Único por Aluno -->
+            <div class="admin-students-unified-list">
               ${students.map(s => {
       const isMaster = s.username === 'irons365';
       const isAdminRole = s.role === 'admin' || isMaster;
       const online = window.TKST_AUTH.isOnline(s);
       const lastSeen = window.TKST_AUTH.getLastSeenText(s);
+      const rankShort = formatStudentRankShort(s.currentBelt, s.currentKyu);
+      const isActive = s.status === 'approved';
+      const regTime = getStudentRegTime(s);
+      const regDateStr = regTime ? new Date(regTime).toLocaleDateString('pt-BR') : (s.startDate || '-');
+      const searchStr = escapeHtml(((s.name || '') + ' ' + (s.username || '') + ' ' + (s.currentBelt || '') + ' ' + rankShort + ' ' + (s.dojo || '') + ' ' + (isActive ? 'ativo' : 'inativo')).toLowerCase());
       return `
-                  <div class="admin-card-item">
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
-                      <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                        <div class="presence-avatar-wrapper" style="flex-shrink: 0;">
-                          <img src="${s.avatar || 'assets/images/tigre.png'}" style="width: 42px; height: 42px; border-radius: var(--radius-full); object-fit: cover; border: 1.5px solid var(--border-color);">
-                          <span class="presence-avatar-dot ${online ? 'online' : 'offline'}" title="${online ? 'Online agora' : lastSeen}"></span>
-                        </div>
-                        <div style="min-width: 0;">
-                          <div style="font-weight: 700; color: #FFF; font-size: 0.95rem; display: flex; align-items: center; gap: 6px; word-break: break-word;">
-                            ${s.name} ${isMaster ? '<i class="fas fa-crown" style="color: var(--accent-gold); font-size: 0.82rem;"></i>' : ''}
-                          </div>
-                          <div style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 600; margin-top: 1px;">
-                            @${s.username}
-                          </div>
-                        </div>
-                      </div>
-                      <div style="flex-shrink: 0;">
-                        ${online ? `
-                          <span class="presence-badge-online" style="font-size: 0.72rem; padding: 2px 7px;">
-                            <span class="presence-dot-online"></span> Online
-                          </span>
-                        ` : `
-                          <span class="presence-badge-offline" style="font-size: 0.72rem; padding: 2px 7px;">
-                            <span class="presence-dot-offline"></span> ${lastSeen}
-                          </span>
-                        `}
-                      </div>
-                    </div>
-
-                    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; background: rgba(0,0,0,0.22); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.06);">
+                  <div class="admin-card-item admin-student-card admin-unified-student-card" data-student-search="${searchStr}">
+                    <div class="student-card-photo-col">
+                      <img src="${s.avatar || 'assets/images/tigre.png'}" alt="${escapeHtml(s.name)}" class="student-card-avatar ${isMaster ? 'master' : (isAdminRole ? 'admin' : '')}">
                       ${isMaster ? `
-                        <span class="badge" style="background: linear-gradient(135deg, #FFB703, #FB8500); color: #000; font-weight: 800; font-size: 0.72rem;">
-                          <i class="fas fa-crown"></i> Master
-                        </span>
+                        <span class="student-role-under-photo master"><i class="fas fa-crown"></i> Master</span>
                       ` : isAdminRole ? `
-                        <span class="badge" style="background: rgba(255, 183, 3, 0.15); color: #FFB703; font-weight: 700; font-size: 0.72rem; border: 1px solid rgba(255, 183, 3, 0.4);">
-                          <i class="fas fa-user-shield"></i> Admin
+                        <span class="student-role-under-photo admin"><i class="fas fa-user-shield"></i> Admin</span>
+                      ` : ''}
+                    </div>
+                    <div class="student-card-info-col">
+                      <div class="student-card-row row-1">
+                        <span class="student-card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+                        <span class="badge ${getBeltBadgeClass(s.currentBelt)} student-rank-pill">${rankShort}</span>
+                        <span class="student-presence-chip ${online ? 'on' : 'off'}" title="${online ? 'Online agora' : escapeHtml(lastSeen)}">
+                          <span class="presence-dot"></span>${online ? 'On' : 'Off'}
                         </span>
-                      ` : `
-                        <span class="badge badge-cinza" style="font-size: 0.72rem;">🥋 Aluno</span>
-                      `}
-                      <span class="badge ${getBeltBadgeClass(s.currentBelt)}" style="font-size: 0.74rem;">${s.currentBelt}</span>
-                      <span class="badge ${s.status === 'approved' ? 'badge-status-approved' : s.status === 'pending' ? 'badge-status-pending' : 'badge-status-rejected'}" style="font-size: 0.72rem;">
-                        ${s.status === 'approved' ? 'Ativo' : s.status === 'pending' ? 'Pendente' : 'Recusado'}
-                      </span>
-                      <div style="font-size: 0.78rem; color: #CBD5E1; display: flex; align-items: center; gap: 4px; margin-left: auto;">
-                        <i class="fas fa-torii-gate" style="color: var(--accent-gold);"></i> ${s.dojo}
                       </div>
-                    </div>
-
-                    <div style="font-size: 0.74rem; color: #94A3B8; margin: -2px 0 6px 4px; display: flex; align-items: center; gap: 4px;">
-                      <i class="fas fa-calendar-alt" style="color: var(--accent-gold);"></i> Cadastrado em: <strong>${getStudentRegTime(s) ? new Date(getStudentRegTime(s)).toLocaleDateString('pt-BR') : (s.startDate || '-')}</strong>
-                    </div>
-
-                    <div style="display: grid; grid-template-columns: ${isMaster ? '1fr' : '1fr 1fr 1fr'}; gap: 6px; margin-top: 6px;">
-                      <button class="btn btn-sm btn-primary" onclick="window.TKST_APP.openEditStudentModal('${s.id}')" style="justify-content: center; font-size: 0.78rem; padding: 7px 8px; font-weight: 700;" title="Editar Cadastro / Alterar Senha">
-                        <i class="fas fa-user-edit"></i> Editar
-                      </button>
-                      ${isMaster ? '' : `
-                        <button class="btn btn-sm ${isAdminRole ? 'btn-secondary' : 'btn-outline'}" onclick="window.TKST_APP.toggleAdminRole('${s.id}', '${isAdminRole ? 'aluno' : 'admin'}')" style="justify-content: center; font-size: 0.75rem; padding: 7px 6px; font-weight: 700; ${isAdminRole ? 'color: #F87171;' : 'color: #FACC15;'}" title="${isAdminRole ? 'Remover Admin' : 'Tornar Admin'}">
-                          <i class="fas ${isAdminRole ? 'fa-user-minus' : 'fa-user-shield'}"></i> ${isAdminRole ? 'Revogar' : 'Admin'}
-                        </button>
-                        <button class="btn btn-sm btn-danger" onclick="window.TKST_APP.deleteStudent('${s.id}', '${(s.name || '').replace(/'/g, "\\'")}')" style="justify-content: center; font-size: 0.78rem; padding: 7px 8px;" title="Excluir Aluno">
-                          <i class="fas fa-trash"></i>
-                        </button>
-                      `}
+                      <div class="student-card-row row-2">
+                        <span class="student-card-dojo" title="${escapeHtml(s.dojo || 'TKST')}"><i class="fas fa-torii-gate"></i> ${escapeHtml(s.dojo || 'TKST')}</span>
+                        <span class="badge ${isActive ? 'badge-status-approved' : 'badge-status-rejected'} student-status-pill">${isActive ? 'Ativo' : 'Inativo'}</span>
+                      </div>
+                      <div class="student-card-row row-3">
+                        <span class="student-card-date"><i class="fas fa-calendar-alt"></i> ${regDateStr}</span>
+                        <div class="student-line3-actions">
+                          ${isMaster ? '' : `
+                            <button type="button" class="btn btn-sm student-promote-btn ${isAdminRole ? 'is-admin' : ''}" onclick="window.TKST_APP.toggleAdminRole('${s.id}', '${isAdminRole ? 'aluno' : 'admin'}')" title="${isAdminRole ? 'Remover privilégio de Administrador' : 'Promover a Administrador'}">
+                              <i class="fas ${isAdminRole ? 'fa-user-minus' : 'fa-user-shield'}"></i> ${isAdminRole ? 'Tirar Admin' : 'Promover Admin'}
+                            </button>
+                          `}
+                          <button type="button" class="btn btn-sm btn-primary student-edit-btn" onclick="window.TKST_APP.openEditStudentModal('${s.id}')" title="Editar Cadastro / Alterar Senha">
+                            <i class="fas fa-user-edit"></i> Editar
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 `;
@@ -3232,7 +3117,21 @@ function bootTkstApp() {
       `}
     `;
 
+    const adminModalBody = document.querySelector('#adminTabModal .modal-body');
+    const savedModalScroll = adminModalBody ? adminModalBody.scrollTop : null;
+
     mainContent.innerHTML = html;
+
+    if (savedModalScroll !== null && savedModalScroll > 0) {
+      const newAdminModalBody = document.querySelector('#adminTabModal .modal-body');
+      if (newAdminModalBody) {
+        newAdminModalBody.scrollTop = savedModalScroll;
+      }
+    }
+
+    if (adminSubTab === 'students' && window._adminStudentSearchQuery && window.TKST_APP && typeof window.TKST_APP.onAdminStudentSearchInput === 'function') {
+      window.TKST_APP.onAdminStudentSearchInput(window._adminStudentSearchQuery);
+    }
   }
 
   // =========================================================================
@@ -13713,6 +13612,11 @@ function bootTkstApp() {
         const res = await window.TKST_AUTH.login(idInput.value, passInput.value);
         if (res.success) {
           if (window.TKST_AUTH.isAdmin()) {
+            adminSubTab = null;
+            try {
+              document.body.style.overflow = '';
+              sessionStorage.removeItem('tkst_admin_subtab');
+            } catch (e) { }
             switchTab('admin');
           } else {
             switchTab('dashboard');
@@ -15869,8 +15773,22 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         'Faixa Preta (Shodan - 1º Dan)',
         'Faixa Preta (Nidan - 2º Dan)',
         'Faixa Preta (Sandan - 3º Dan)',
+        'Faixa Preta (Yondan - 4º Dan)',
+        'Faixa Preta (Godan - 5º Dan)',
         'Faixa Preta (Sensei Master)'
       ];
+
+      const isBeltOptionSelected = (opt) => {
+        const cur = (s.currentBelt || '').trim();
+        if (!cur) return opt === 'Faixa Branca (7º Kyu)';
+        if (cur.toLowerCase() === opt.toLowerCase()) return true;
+        if (!cur.includes('(') && opt.toLowerCase().startsWith(cur.toLowerCase())) {
+          return opt === 'Faixa Preta (Shodan - 1º Dan)' || !cur.toLowerCase().includes('preta');
+        }
+        return false;
+      };
+
+      const isStudentActive = s.status === 'approved';
 
       modalBody.innerHTML = `
         <form onsubmit="event.preventDefault(); window.TKST_APP.submitEditStudent('${s.id}');" style="display: flex; flex-direction: column; gap: 12px;">
@@ -15912,7 +15830,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
               </label>
               <select id="editStudentBelt" class="form-input" required style="font-size: 0.82rem;">
                 ${belts.map(b => `
-                  <option value="${b}" ${((s.currentBelt || '').toLowerCase().includes(b.split(' ')[1]?.toLowerCase() || 'xyz') || s.currentBelt === b) ? 'selected' : ''}>
+                  <option value="${b}" ${isBeltOptionSelected(b) ? 'selected' : ''}>
                     ${b}
                   </option>
                 `).join('')}
@@ -15954,12 +15872,27 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
           <div class="form-group" style="margin-bottom: 0;">
             <label class="form-label" style="font-size: 0.8rem; margin-bottom: 4px;">
+              <i class="fas fa-toggle-on" style="color: var(--accent-emerald); margin-right: 6px;"></i> Status do Cadastro:
+            </label>
+            <select id="editStudentStatus" class="form-input" style="font-size: 0.82rem; font-weight: 700;" ${isMaster ? 'disabled title="O status do Master permanece sempre ativo"' : ''}>
+              <option value="approved" ${isStudentActive ? 'selected' : ''}>✅ Ativo</option>
+              <option value="inactive" ${!isStudentActive ? 'selected' : ''}>⛔ Inativo</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 0.8rem; margin-bottom: 4px;">
               <i class="fas fa-sticky-note" style="color: var(--accent-gold); margin-right: 6px;"></i> Observações do Sensei (Opcional):
             </label>
             <textarea id="editStudentNotes" class="form-input" rows="2" placeholder="Observações do exame, notas técnicas..." style="resize: vertical; font-size: 0.82rem;">${(s.notes || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
           </div>
 
-          <div style="display: flex; gap: 10px; margin-top: 6px;">
+          <div style="display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
+            ${isMaster ? '' : `
+              <button type="button" class="btn btn-danger" onclick="window.TKST_APP.cancelModalEdit(); window.TKST_APP.deleteStudent('${s.id}', '${(s.name || '').replace(/'/g, "\\'")}');" style="padding: 11px 12px; font-size: 0.82rem;" title="Excluir Cadastro">
+                <i class="fas fa-trash"></i> Excluir
+              </button>
+            `}
             <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.cancelModalEdit()" style="flex: 1; padding: 11px; font-size: 0.85rem;">
               Cancelar
             </button>
@@ -16012,6 +15945,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const dojo = document.getElementById('editStudentDojo').value;
       const phone = document.getElementById('editStudentPhone').value.trim();
       const role = document.getElementById('editStudentRole') ? document.getElementById('editStudentRole').value : 'aluno';
+      const status = document.getElementById('editStudentStatus') ? document.getElementById('editStudentStatus').value : 'approved';
       const notes = document.getElementById('editStudentNotes').value.trim();
 
       if (!name || !username) {
@@ -16027,7 +15961,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         dojo,
         phone,
         role,
-        status: 'approved',
+        status,
         notes
       });
 

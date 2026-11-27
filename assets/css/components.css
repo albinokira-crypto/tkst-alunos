@@ -1276,7 +1276,8 @@ body.login-view-active .content-body {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: visible;
   box-shadow: var(--shadow-card);
   margin-bottom: 28px;
   width: 100%;
@@ -6982,16 +6983,283 @@ body.login-view-active .content-body {
 }
 
 #adminTabModal .modal-container {
-  max-height: 94dvh !important;
   max-height: 94vh !important;
+  max-height: 94dvh !important;
   height: 94vh !important;
+  height: 94dvh !important;
   display: flex !important;
   flex-direction: column !important;
 }
 
 #adminTabModal .modal-body {
   overflow-y: auto !important;
+  overflow-x: hidden !important;
+  flex: 1 !important;
+  min-height: 0 !important;
+  overscroll-behavior: contain !important;
+  touch-action: pan-y !important;
+  overflow-anchor: none !important;
   -webkit-overflow-scrolling: touch !important;
+}
+
+/* Lista Unificada em Card Único para Alunos Cadastrados */
+.admin-students-unified-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.admin-unified-student-card {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: stretch !important;
+  gap: 12px !important;
+  padding: 10px 12px !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.student-card-photo-col {
+  width: 58px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.student-card-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-full);
+  object-fit: cover;
+  border: 2px solid var(--border-color);
+  background: #0B0E14;
+}
+
+.student-card-avatar.master {
+  border-color: #FFB703;
+  box-shadow: 0 0 10px rgba(255, 183, 3, 0.35);
+}
+
+.student-card-avatar.admin {
+  border-color: rgba(255, 183, 3, 0.7);
+}
+
+.student-role-under-photo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.student-role-under-photo.master {
+  background: linear-gradient(135deg, #FFB703, #FB8500);
+  color: #000;
+  border: 1px solid #FFB703;
+}
+
+.student-role-under-photo.admin {
+  background: rgba(255, 183, 3, 0.16);
+  color: #FFB703;
+  border: 1px solid rgba(255, 183, 3, 0.45);
+}
+
+.student-card-info-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.student-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.student-card-row.row-1 {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.student-card-name {
+  font-weight: 700;
+  color: #FFF;
+  font-size: 0.92rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.student-rank-pill {
+  font-size: 0.68rem !important;
+  padding: 2px 7px !important;
+  font-weight: 800 !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.student-presence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.student-presence-chip.on {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34D399;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.student-presence-chip.off {
+  background: rgba(100, 116, 139, 0.16);
+  color: #94A3B8;
+  border: 1px solid rgba(100, 116, 139, 0.35);
+}
+
+.student-presence-chip .presence-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.student-presence-chip.on .presence-dot {
+  background: #10B981;
+  box-shadow: 0 0 6px #10B981;
+}
+
+.student-presence-chip.off .presence-dot {
+  background: #64748B;
+}
+
+.student-card-dojo {
+  font-size: 0.78rem;
+  color: #CBD5E1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.student-card-dojo i {
+  color: var(--accent-gold);
+  flex-shrink: 0;
+}
+
+.student-status-pill {
+  font-size: 0.68rem !important;
+  padding: 2px 8px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.student-card-row.row-3 {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.student-card-date {
+  font-size: 0.73rem;
+  color: #94A3B8;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.student-card-date i {
+  color: var(--accent-gold);
+}
+
+.student-line3-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.student-promote-btn {
+  font-size: 0.7rem !important;
+  padding: 4px 8px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  background: rgba(250, 204, 21, 0.12) !important;
+  color: #FACC15 !important;
+  border: 1px solid rgba(250, 204, 21, 0.45) !important;
+}
+
+.student-promote-btn.is-admin {
+  background: rgba(248, 113, 113, 0.12) !important;
+  color: #F87171 !important;
+  border-color: rgba(248, 113, 113, 0.4) !important;
+}
+
+.student-edit-btn {
+  font-size: 0.7rem !important;
+  padding: 4px 9px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .admin-students-unified-list {
+    padding: 8px;
+    gap: 8px;
+  }
+  .admin-unified-student-card {
+    gap: 9px !important;
+    padding: 9px 10px !important;
+  }
+  .student-card-photo-col {
+    width: 52px;
+  }
+  .student-card-avatar {
+    width: 48px;
+    height: 48px;
+  }
+  .student-card-name {
+    font-size: 0.85rem;
+  }
+  .student-card-date {
+    font-size: 0.69rem;
+  }
+  .student-promote-btn,
+  .student-edit-btn {
+    font-size: 0.66rem !important;
+    padding: 4px 7px !important;
+  }
 }
 
 #adminTabModal .stat-card {

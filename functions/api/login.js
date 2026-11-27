@@ -156,10 +156,12 @@ export async function onRequestPost(context) {
       }), { status: 401, headers });
     }
 
-    if (student.status === 'rejected') {
+    if (student.status === 'rejected' || student.status === 'inactive') {
       return new Response(JSON.stringify({
         success: false,
-        message: 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
+        message: student.status === 'inactive'
+          ? 'Seu cadastro está temporariamente inativo. Entre em contato com seu Sensei.'
+          : 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
       }), { status: 403, headers });
     }
 

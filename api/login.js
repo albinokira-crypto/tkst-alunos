@@ -90,11 +90,13 @@ module.exports = async function handler(req, res) {
       }));
     }
 
-    if (student.status === 'rejected') {
+    if (student.status === 'rejected' || student.status === 'inactive') {
       res.statusCode = 403;
       return res.end(JSON.stringify({
         success: false,
-        message: 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
+        message: student.status === 'inactive'
+          ? 'Seu cadastro está temporariamente inativo. Entre em contato com seu Sensei.'
+          : 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
       }));
     }
 

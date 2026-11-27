@@ -3538,10 +3538,12 @@
       // valida diretamente contra os alunos registrados no cofre local/CDN
       const localStudent = this.findStudentFlexible(cleanId);
       if (localStudent) {
-        if (localStudent.status === 'rejected') {
+        if (localStudent.status === 'rejected' || localStudent.status === 'inactive') {
           return {
             success: false,
-            message: 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
+            message: localStudent.status === 'inactive'
+              ? 'Seu cadastro está temporariamente inativo. Entre em contato com seu Sensei.'
+              : 'Seu cadastro não foi aprovado pela coordenação. Entre em contato com seu Sensei.'
           };
         }
 
