@@ -27,6 +27,7 @@
   const STORAGE_KEY_CURRICULUM = 'tkst_custom_curriculum';
   const STORAGE_KEY_CORRECTED_EXAMS = 'tkst_corrected_exams_v1';
   const STORAGE_KEY_DELETED_CORRECTED = 'tkst_deleted_corrected_exam_ids';
+  const STORAGE_KEY_ROLES = 'tkst_student_roles_v1';
   const CORRECTED_EXAMS_MIN_TS = new Date('2026-11-27T21:23:00.000Z').getTime();
   const AUTH_VERSION_KEY = 'tkst_auth_v3_nick';
   const DEFAULT_FIREBASE_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
@@ -40,6 +41,114 @@
       }
     } catch(e) {}
     return DEFAULT_FIREBASE_URL;
+  }
+
+  function applyStudentRolesMap(rolesObj) {
+    try {
+      let localRoles = {};
+      try { localRoles = JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {}; } catch(e) { localRoles = {}; }
+      let rolesStoreChanged = false;
+      if (rolesObj && typeof rolesObj === 'object') {
+        Object.keys(rolesObj).forEach(sid => {
+          const rec = rolesObj[sid];
+          if (!rec || !rec.role) return;
+          const inTime = Number(rec.roleUpdatedAt || 0);
+          const cur = localRoles[sid];
+          const curTime = cur ? Number(cur.roleUpdatedAt || 0) : -1;
+          if (!cur || inTime >= curTime) {
+            const normalized = rec.role === 'admin' ? 'admin' : 'aluno';
+            if (!cur || cur.role !== normalized || curTime !== inTime) {
+              localRoles[sid] = {
+                role: normalized,
+                roleUpdatedAt: inTime,
+                username: rec.username || (cur && cur.username) || ''
+              };
+              rolesStoreChanged = true;
+            }
+          }
+        });
+      }
+      if (rolesStoreChanged) {
+        safeLocalStorageSet(STORAGE_KEY_ROLES, JSON.stringify(localRoles));
+      }
+
+      let students = [];
+      try { students = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]') || []; } catch(e) { students = []; }
+      let studentsChanged = false;
+      if (Array.isArray(students) && Object.keys(localRoles).length > 0) {
+        students.forEach(s => {
+          if (!s || !s.id || s.username === 'irons365') return;
+          const rec = localRoles[s.id];
+          if (!rec || !rec.role) return;
+          const sRoleTime = Number(s.roleUpdatedAt || s.updatedAt || 0);
+          const recTime = Number(rec.roleUpdatedAt || 0);
+          if (recTime >= sRoleTime && (s.role !== rec.role || Number(s.roleUpdatedAt || 0) !== recTime)) {
+            s.role = rec.role === 'admin' ? 'admin' : 'aluno';
+            s.roleUpdatedAt = recTime;
+            studentsChanged = true;
+          }
+        });
+      }
+      if (studentsChanged) {
+        localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+        if (window.TKST_AUTH) {
+          window.TKST_AUTH._cachedStudents = null;
+          window.TKST_AUTH._cachedStudentsRaw = null;
+        }
+        const curUser = JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null');
+        if (curUser && curUser.username !== 'irons365') {
+          const match = students.find(st => st && (st.id === curUser.id || (st.username && st.username.toLowerCase() === (curUser.username || '').toLowerCase())));
+          if (match && match.role && match.role !== curUser.role) {
+            curUser.role = match.role;
+            if (match.roleUpdatedAt) curUser.roleUpdatedAt = match.roleUpdatedAt;
+            localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(curUser));
+            window.dispatchEvent(new CustomEvent('tkst_user_changed', { detail: curUser }));
+          }
+        }
+        window.dispatchEvent(new CustomEvent('tkst_cloud_synced', { detail: { type: 'roles_pull', time: new Date() } }));
+      }
+      return studentsChanged;
+    } catch(e) {
+      return false;
+    }
+  }
+
+  function pushStudentRoleToFirebase(studentId, role, roleUpdatedAt, username) {
+    if (!studentId || !role) return;
+    const normRole = role === 'admin' ? 'admin' : 'aluno';
+    const ts = Number(roleUpdatedAt || Date.now());
+    try {
+      const localRoles = JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {};
+      localRoles[studentId] = { role: normRole, roleUpdatedAt: ts, username: username || '' };
+      safeLocalStorageSet(STORAGE_KEY_ROLES, JSON.stringify(localRoles));
+    } catch(e) {}
+
+    const fbUrl = getEffectiveFirebaseUrl();
+    if (fbUrl) {
+      fetch(`${fbUrl}/student_roles/${encodeURIComponent(studentId)}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: normRole, roleUpdatedAt: ts, username: username || '' })
+      }).catch(() => {});
+    }
+  }
+
+  async function pullStudentRolesFromFirebase() {
+    try {
+      const fbUrl = getEffectiveFirebaseUrl();
+      if (!fbUrl) return false;
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 3500);
+      const res = await fetch(`${fbUrl}/student_roles.json?_=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(tid);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') {
+          return applyStudentRolesMap(data);
+        }
+      }
+    } catch(e) {}
+    return false;
   }
 
   const SYNC_TOPIC = 'tkst_karate_sync_v3_live';
@@ -957,66 +1066,70 @@
   // =========================================================================
   async function pullStudentsFromCloud() {
     try {
-      // 1. Tenta endpoint dedicado /api/student-commit (GitHub API)
       try {
-        const res = await fetch('/api/student-commit', { cache: 'no-store' });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.success && json.data && Array.isArray(json.data.students) && json.data.students.length > 0) {
-            applyCloudData({
-              students: json.data.students || [],
-              deletedStudentIds: json.data.deletedStudentIds || []
-            });
-            return;
+        // 1. Tenta endpoint dedicado /api/student-commit (GitHub API)
+        try {
+          const res = await fetch('/api/student-commit', { cache: 'no-store' });
+          if (res.ok) {
+            const json = await res.json();
+            if (json && json.success && json.data && Array.isArray(json.data.students) && json.data.students.length > 0) {
+              applyCloudData({
+                students: json.data.students || [],
+                deletedStudentIds: json.data.deletedStudentIds || []
+              });
+              return;
+            }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
 
-      // 2. Tenta endpoint /api/sync (Estado em memória serverless)
-      try {
-        const syncRes = await fetch('/api/sync', { cache: 'no-store' });
-        if (syncRes.ok) {
-          const syncJson = await syncRes.json();
-          if (syncJson && syncJson.success && syncJson.data && Array.isArray(syncJson.data.students) && syncJson.data.students.length > 0) {
-            applyCloudData({
-              students: syncJson.data.students || [],
-              deletedStudentIds: syncJson.data.deletedStudentIds || []
-            });
-            return;
+        // 2. Tenta endpoint /api/sync (Estado em memória serverless)
+        try {
+          const syncRes = await fetch('/api/sync', { cache: 'no-store' });
+          if (syncRes.ok) {
+            const syncJson = await syncRes.json();
+            if (syncJson && syncJson.success && syncJson.data && Array.isArray(syncJson.data.students) && syncJson.data.students.length > 0) {
+              applyCloudData({
+                students: syncJson.data.students || [],
+                deletedStudentIds: syncJson.data.deletedStudentIds || []
+              });
+              return;
+            }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
 
-      // 3. Tenta carregar diretamente do GitHub Raw (dados permanentes sem cache)
-      try {
-        const rawUrl = 'https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/students.json?_=' + Date.now();
-        const rawRes = await fetch(rawUrl, { cache: 'no-store' });
-        if (rawRes.ok) {
-          const rawJson = await rawRes.json();
-          if (rawJson && Array.isArray(rawJson.students) && rawJson.students.length > 0) {
-            applyCloudData({
-              students: rawJson.students,
-              deletedStudentIds: rawJson.deletedStudentIds || []
-            });
-            return;
+        // 3. Tenta carregar diretamente do GitHub Raw (dados permanentes sem cache)
+        try {
+          const rawUrl = 'https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/students.json?_=' + Date.now();
+          const rawRes = await fetch(rawUrl, { cache: 'no-store' });
+          if (rawRes.ok) {
+            const rawJson = await rawRes.json();
+            if (rawJson && Array.isArray(rawJson.students) && rawJson.students.length > 0) {
+              applyCloudData({
+                students: rawJson.students,
+                deletedStudentIds: rawJson.deletedStudentIds || []
+              });
+              return;
+            }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
 
-      // 4. Tenta carregar assets/data/students.json diretamente (CDN/Vercel)
-      try {
-        const res = await fetch('./assets/data/students.json?_=' + Date.now(), { cache: 'no-store' });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && Array.isArray(json.students)) {
-            applyCloudData({
-              students: json.students,
-              deletedStudentIds: json.deletedStudentIds || []
-            });
-            return;
+        // 4. Tenta carregar assets/data/students.json diretamente (CDN/Vercel)
+        try {
+          const res = await fetch('./assets/data/students.json?_=' + Date.now(), { cache: 'no-store' });
+          if (res.ok) {
+            const json = await res.json();
+            if (json && Array.isArray(json.students)) {
+              applyCloudData({
+                students: json.students,
+                deletedStudentIds: json.deletedStudentIds || []
+              });
+              return;
+            }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
+      } finally {
+        await pullStudentRolesFromFirebase().catch(() => {});
+      }
     } catch(err) {
       console.warn('Students pull notice:', err);
     }
@@ -1694,6 +1807,7 @@
       const payload = {
         dojos,
         students,
+        student_roles: JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}'),
         custom_videos: videos,
         custom_kumite_videos: kumite_videos,
         progress,
@@ -1877,6 +1991,19 @@
     // 4. Sync Students (Expunge deleted & merge active with conflict protection)
     if (Array.isArray(cloudData.students)) {
       let localStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
+      let localRoles = {};
+      try { localRoles = JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {}; } catch(e) { localRoles = {}; }
+      if (cloudData.student_roles && typeof cloudData.student_roles === 'object') {
+        Object.keys(cloudData.student_roles).forEach(sid => {
+          const rec = cloudData.student_roles[sid];
+          if (!rec || !rec.role) return;
+          const cur = localRoles[sid];
+          if (!cur || Number(rec.roleUpdatedAt || 0) >= Number(cur.roleUpdatedAt || 0)) {
+            localRoles[sid] = rec;
+          }
+        });
+        safeLocalStorageSet(STORAGE_KEY_ROLES, JSON.stringify(localRoles));
+      }
       const studentMap = new Map();
 
       // Keep local students not deleted
@@ -1891,7 +2018,17 @@
         if (!s || !s.id || localDeleted.includes(s.id)) return;
         const existing = studentMap.get(s.id);
         if (!existing) {
-          studentMap.set(s.id, { ...s });
+          const added = { ...s };
+          const roleRec = localRoles[s.id];
+          if (roleRec && roleRec.role && s.username !== 'irons365') {
+            const rTime = Number(roleRec.roleUpdatedAt || 0);
+            const sRoleTime = Number(s.roleUpdatedAt || s.updatedAt || 0);
+            if (rTime >= sRoleTime) {
+              added.role = roleRec.role === 'admin' ? 'admin' : 'aluno';
+              added.roleUpdatedAt = rTime;
+            }
+          }
+          studentMap.set(s.id, added);
           changed = true;
         } else {
           let studentModified = false;
@@ -1929,7 +2066,7 @@
           const localUpdateTime = existing.updatedAt || 0;
           const cloudUpdateTime = s.updatedAt || 0;
           if (cloudUpdateTime > localUpdateTime) {
-            ['name', 'phone', 'role', 'currentBelt', 'currentKyu', 'targetBelt', 'dojo', 'notes', 'avatar', 'startDate'].forEach(f => {
+            ['name', 'phone', 'currentBelt', 'currentKyu', 'targetBelt', 'dojo', 'notes', 'avatar', 'startDate'].forEach(f => {
               if (s[f] !== undefined && s[f] !== null && s[f] !== '' && s[f] !== merged[f]) {
                 merged[f] = s[f];
                 studentModified = true;
@@ -1955,9 +2092,37 @@
             }
           }
 
-          if (s.role && s.role !== merged.role) {
-            merged.role = s.role;
-            studentModified = true;
+          // Role conflict resolution: timestamp-protected via roleUpdatedAt/updatedAt (never let legacy static snapshots revert)
+          if (merged.username === 'irons365') {
+            if (merged.role !== 'admin') {
+              merged.role = 'admin';
+              studentModified = true;
+            }
+          } else if (s.role) {
+            const localRoleTime = Number(merged.roleUpdatedAt || merged.updatedAt || 0);
+            const cloudRoleTime = Number(s.roleUpdatedAt || s.updatedAt || 0);
+            if (cloudRoleTime > localRoleTime) {
+              const nextRole = s.role === 'admin' ? 'admin' : 'aluno';
+              if (merged.role !== nextRole || Number(merged.roleUpdatedAt || 0) !== cloudRoleTime) {
+                merged.role = nextRole;
+                merged.roleUpdatedAt = cloudRoleTime;
+                studentModified = true;
+              }
+            }
+          }
+
+          const roleRec = localRoles[merged.id];
+          if (roleRec && roleRec.role && merged.username !== 'irons365') {
+            const recTime = Number(roleRec.roleUpdatedAt || 0);
+            const curRoleTime = Number(merged.roleUpdatedAt || merged.updatedAt || 0);
+            if (recTime >= curRoleTime) {
+              const nextRole = roleRec.role === 'admin' ? 'admin' : 'aluno';
+              if (merged.role !== nextRole || Number(merged.roleUpdatedAt || 0) !== recTime) {
+                merged.role = nextRole;
+                merged.roleUpdatedAt = recTime;
+                studentModified = true;
+              }
+            }
           }
 
           // Presence / Last Active (always take newer)
@@ -1992,6 +2157,10 @@
           window.dispatchEvent(new CustomEvent('tkst_user_changed', { detail: freshUser }));
           changed = true;
         }
+      }
+    } else if (cloudData.student_roles && typeof cloudData.student_roles === 'object') {
+      if (applyStudentRolesMap(cloudData.student_roles)) {
+        changed = true;
       }
     }
 
@@ -2417,8 +2586,9 @@
       // 1. Endpoint dedicado do quiz bank (mais confiável — dados nunca são sobrescritos)
       pullQuizBankFromCloud().catch(() => {});
 
-      // 2. Endpoint dedicado de alunos permanentes no GitHub
+      // 2. Endpoint dedicado de alunos permanentes no GitHub e cargos no Firebase
       pullStudentsFromCloud().catch(() => {});
+      pullStudentRolesFromFirebase().catch(() => {});
 
       // 3. Endpoint dedicado de simulados permanentes no GitHub
       pullQuizSubmissionsFromCloud().catch(() => {});
@@ -3604,9 +3774,28 @@
               localStorage.setItem('tkst_session_token', data.token);
             } catch(e) {}
           }
+          try {
+            const storedRoles = JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {};
+            const storedStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]') || [];
+            const matchedStd = storedStudents.find(st => st && (st.id === data.user.id || (st.username && st.username.toLowerCase() === (data.user.username || '').toLowerCase())));
+            const roleRec = storedRoles[data.user.id];
+            const apiRoleTime = Number(data.user.roleUpdatedAt || data.user.updatedAt || 0);
+            const stdRoleTime = matchedStd ? Number(matchedStd.roleUpdatedAt || matchedStd.updatedAt || 0) : -1;
+            const recRoleTime = roleRec ? Number(roleRec.roleUpdatedAt || 0) : -1;
+            if (data.user.username === 'irons365') {
+              data.user.role = 'admin';
+            } else if (recRoleTime >= Math.max(apiRoleTime, stdRoleTime) && roleRec && roleRec.role) {
+              data.user.role = roleRec.role === 'admin' ? 'admin' : 'aluno';
+              data.user.roleUpdatedAt = recRoleTime;
+            } else if (stdRoleTime >= apiRoleTime && matchedStd && matchedStd.role) {
+              data.user.role = matchedStd.role === 'admin' ? 'admin' : 'aluno';
+              if (matchedStd.roleUpdatedAt) data.user.roleUpdatedAt = matchedStd.roleUpdatedAt;
+            }
+          } catch(e) {}
           data.user.lastActive = Date.now();
           data.user.status = 'approved';
           this.setCurrentUser(data.user);
+          pullStudentRolesFromFirebase().catch(() => {});
           return { success: true, user: data.user };
         }
       } catch (networkErr) {
@@ -4116,11 +4305,14 @@
         if (!this.canManageCredentials()) {
           return { success: false, message: 'Apenas o Administrador Master pode conceder ou alterar credenciais.' };
         }
+        const nowRoleTs = Date.now();
         if (existing.username === 'irons365') {
           existing.role = 'admin';
         } else {
           existing.role = updatedData.role === 'admin' ? 'admin' : 'aluno';
         }
+        existing.roleUpdatedAt = nowRoleTs;
+        pushStudentRoleToFirebase(studentId, existing.role, nowRoleTs, existing.username);
       }
 
       if (updatedData.notes !== undefined) {
@@ -4131,6 +4323,8 @@
       students[idx] = existing;
 
       localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+      this._cachedStudents = null;
+      this._cachedStudentsRaw = null;
       const deleted = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
       pushStudentsToServer(students, deleted);
       pushToCloud();
@@ -4646,7 +4840,10 @@
         localStorage.setItem(STORAGE_KEY_DELETED, JSON.stringify(Array.from(deletedStudentIds)));
         localStorage.setItem(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(Array.from(deletedCorrectedIds)));
 
-        // 2. Mescla lista completa de alunos preservando a união de quizScores
+        // 2. Mescla lista completa de alunos preservando a união de quizScores e o cargo mais recente
+        const storedRolesMap = (() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {}; } catch(e) { return {}; }
+        })();
         const studentMap = new Map();
         const mergeStudentsSource = (arr) => {
           if (!Array.isArray(arr)) return;
@@ -4659,6 +4856,11 @@
               const newer = (s.updatedAt || 0) >= (prev.updatedAt || 0) ? s : prev;
               const older = newer === s ? prev : s;
               const merged = { ...older, ...newer };
+              const rNewer = Number(s.roleUpdatedAt || s.updatedAt || 0) >= Number(prev.roleUpdatedAt || prev.updatedAt || 0) ? s : prev;
+              if (rNewer && rNewer.role) {
+                merged.role = rNewer.username === 'irons365' ? 'admin' : rNewer.role;
+                if (rNewer.roleUpdatedAt) merged.roleUpdatedAt = rNewer.roleUpdatedAt;
+              }
               merged.quizScores = mergeQuizScoresArrays(prev.quizScores, s.quizScores);
               studentMap.set(s.id, merged);
             }
@@ -4670,6 +4872,18 @@
         mergeStudentsSource(apiSyncJson && apiSyncJson.data && apiSyncJson.data.students);
         mergeStudentsSource(apiStudentCommitJson && apiStudentCommitJson.data && apiStudentCommitJson.data.students);
         mergeStudentsSource(ghRawStudents && ghRawStudents.students);
+
+        studentMap.forEach((st, sid) => {
+          const rec = storedRolesMap[sid];
+          if (rec && rec.role && st.username !== 'irons365') {
+            const recTime = Number(rec.roleUpdatedAt || 0);
+            const curTime = Number(st.roleUpdatedAt || st.updatedAt || 0);
+            if (recTime >= curTime) {
+              st.role = rec.role === 'admin' ? 'admin' : 'aluno';
+              st.roleUpdatedAt = recTime;
+            }
+          }
+        });
 
         const allStudents = Array.from(studentMap.values());
         const findStudentMatch = (sid, suser, sname) => {
