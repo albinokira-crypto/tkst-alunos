@@ -1330,8 +1330,15 @@
       if (kStr === 'all' || kStr === 'geral') return 'all';
       const num = parseInt(kStr, 10);
       if (!isNaN(num) && num >= 1 && num <= 7) return 'kyu_' + num;
+      if (!isNaN(num) && num <= 0) return 'dan';
     }
-    const bStr = String(belt || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const raw = String(belt || '').toLowerCase();
+    const kyuMatch = raw.match(/([1-7])\s*[ºo°]?\s*kyu/i);
+    if (kyuMatch) return 'kyu_' + kyuMatch[1];
+    if (raw.includes('preta') || raw.includes('dan') || raw.includes('shodan')) return 'dan';
+    const paraMatch = raw.match(/para\s+(branca|amarela|vermelha|laranja|verde|roxa|marrom|preta)/i);
+    const targetStr = paraMatch ? paraMatch[1] : raw;
+    const bStr = targetStr.replace(/[^a-z0-9]/g, '');
     if (bStr.includes('branca') || bStr.includes('7')) return 'kyu_7';
     if (bStr.includes('amarela') || bStr.includes('6')) return 'kyu_6';
     if (bStr.includes('vermelha') || bStr.includes('5')) return 'kyu_5';
@@ -4769,7 +4776,8 @@
       const normName = (v) => (v || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
       try {
-        const beforeSubsCount = (this.getAllQuizSubmissions() || []).length;
+        const beforeSubsRaw = localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]';
+        const beforeSubsList = deduplicateQuizSubmissions(JSON.parse(beforeSubsRaw) || []);
         const fbUrl = getEffectiveFirebaseUrl();
         const bust = Date.now();
 
@@ -4953,39 +4961,45 @@
         }
 
         // Índice rápido O(1) de equivalência para evitar duplicatas durante varredura
-        const existingIndex = new Set();
-        const indexSubmission = (sub) => {
+        const addSubKeysToSet = (targetSet, sub, includeId = false) => {
           if (!sub) return;
-          const belt = normalizeBelt(sub.beltLevel, sub.beltKyu);
+          const b = normalizeBelt(sub.beltLevel, sub.beltKyu);
           const min = Math.floor(new Date(sub.date || 0).getTime() / 60000);
-          const keys = [
-            (sub.studentId || '').toString().trim().toLowerCase(),
-            (sub.studentUsername || '').toString().trim().toLowerCase(),
+          [
+            sub.studentId,
+            sub.studentUsername,
             normName(sub.studentName)
-          ].filter(Boolean);
-          keys.forEach(k => {
-            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min}`);
-            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min - 1}`);
-            existingIndex.add(`${k}|${belt}|${sub.score}|${sub.total}|${min + 1}`);
+          ].filter(Boolean).forEach(k => {
+            const kl = String(k).trim().toLowerCase();
+            targetSet.add(`${kl}|${b}|${sub.score}|${sub.total}|${min}`);
+            targetSet.add(`${kl}|${b}|${sub.score}|${sub.total}|${min - 1}`);
+            targetSet.add(`${kl}|${b}|${sub.score}|${sub.total}|${min + 1}`);
+          });
+          if (includeId && sub.id) targetSet.add(`id:${sub.id}`);
+        };
+
+        const isSubInSet = (targetSet, sid, suser, sname, belt, beltKyu, score, total, date) => {
+          const b = normalizeBelt(belt, beltKyu);
+          const min = Math.floor(new Date(date || 0).getTime() / 60000);
+          return [sid, suser, normName(sname)].filter(Boolean).some(k => {
+            const kl = String(k).trim().toLowerCase();
+            return targetSet.has(`${kl}|${b}|${score}|${total}|${min}`);
           });
         };
-        subMap.forEach(indexSubmission);
 
-        const isAlreadyIndexed = (sid, suser, sname, belt, score, total, date) => {
-          const b = normalizeBelt(belt);
-          const min = Math.floor(new Date(date || 0).getTime() / 60000);
-          const keys = [
-            (sid || '').toString().trim().toLowerCase(),
-            (suser || '').toString().trim().toLowerCase(),
-            normName(sname)
-          ].filter(Boolean);
-          return keys.some(k => existingIndex.has(`${k}|${b}|${score}|${total}|${min}`));
+        const existingIndex = new Set();
+        subMap.forEach(s => addSubKeysToSet(existingIndex, s));
+
+        const isEligibleKyuStudent = (stObj, fallbackBelt, fallbackKyu, fallbackUser) => {
+          const role = stObj ? stObj.role : '';
+          const user = stObj ? stObj.username : fallbackUser;
+          const belt = stObj ? stObj.currentBelt : fallbackBelt;
+          const kyu = stObj ? stObj.currentKyu : fallbackKyu;
+          return isKyuCandidate(belt, kyu, role, user);
         };
 
-        let recoveredFromLocalOrCloud = 0;
-
         const promoteScoreItem = (prefix, ownerKey, stObj, qs, idx) => {
-          if (!qs) return;
+          if (!qs || (!stObj && deletedStudentIds.has(ownerKey))) return;
           const score = typeof qs.score === 'number' ? qs.score : Number(qs.score);
           const total = typeof qs.total === 'number' ? qs.total : (Number(qs.total) || 10);
           if (isNaN(score)) return;
@@ -4998,11 +5012,14 @@
           const sname = (stObj && stObj.name) || qs.studentName || ownerKey;
           const sbelt = (stObj && stObj.currentBelt) || qs.beltLevel || 'Faixa Branca';
           const skyu = (stObj && stObj.currentKyu !== undefined) ? stObj.currentKyu : (qs.beltKyu !== undefined ? qs.beltKyu : 7);
+
+          if (!isEligibleKyuStudent(stObj, sbelt, skyu, suser)) return;
+
           const belt = qs.beltLevel || sbelt;
           const subId = `${prefix}_${sid}_${idx}_${dt}`;
 
           if (deletedSubIds.has(subId) || subMap.has(subId)) return;
-          if (isAlreadyIndexed(sid, suser, sname, belt, score, total, date)) return;
+          if (isSubInSet(existingIndex, sid, suser, sname, belt, qs.beltKyu, score, total, date)) return;
 
           const pct = typeof qs.percentage === 'number' ? qs.percentage : Math.round((score / (total || 10)) * 100);
           const recSub = {
@@ -5023,8 +5040,7 @@
             details: []
           };
           subMap.set(subId, recSub);
-          indexSubmission(recSub);
-          recoveredFromLocalOrCloud++;
+          addSubKeysToSet(existingIndex, recSub);
 
           if (stObj) {
             stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
@@ -5078,11 +5094,11 @@
           }, idx);
         });
 
-        // 6. Sincroniza também cada submissão válida de volta para quizScores do perfil correspondente
+        // 6. Sincroniza submissões Kyu válidas de volta para quizScores do perfil correspondente
         let updatedStudentProfiles = false;
         subMap.forEach(sub => {
           const stObj = findStudentMatch(sub.studentId, sub.studentUsername, sub.studentName);
-          if (!stObj) return;
+          if (!stObj || !isEligibleKyuStudent(stObj, sub.studentBelt, sub.studentKyu, sub.studentUsername)) return;
           const prevLen = Array.isArray(stObj.quizScores) ? stObj.quizScores.length : 0;
           stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
             date: sub.date,
@@ -5100,18 +5116,39 @@
         const finalSubs = deduplicateQuizSubmissions(Array.from(subMap.values())).slice(0, 500);
         const deletedArr = Array.from(deletedSubIds);
 
+        // Compara somente submissões Kyu elegíveis válidas após a deduplicação final
+        const beforeIndexSet = new Set();
+        beforeSubsList.forEach(s => {
+          if (!s || deletedSubIds.has(s.id)) return;
+          const dt = new Date(s.date || 0).getTime();
+          if (rankingResetTime > 0 && !isNaN(dt) && dt <= rankingResetTime) return;
+          addSubKeysToSet(beforeIndexSet, s, true);
+        });
+
+        let newlyComputedCount = 0;
+        finalSubs.forEach(s => {
+          if (!s || deletedSubIds.has(s.id)) return;
+          const stMatch = findStudentMatch(s.studentId, s.studentUsername, s.studentName);
+          if (!isEligibleKyuStudent(stMatch, s.studentBelt, s.studentKyu, s.studentUsername)) return;
+          const dt = new Date(s.date || 0).getTime();
+          if (rankingResetTime > 0 && !isNaN(dt) && dt <= rankingResetTime) return;
+          if (s.id && beforeIndexSet.has(`id:${s.id}`)) return;
+          if (!isSubInSet(beforeIndexSet, s.studentId, s.studentUsername, s.studentName, s.beltLevel, s.beltKyu, s.score, s.total, s.date)) {
+            newlyComputedCount++;
+          }
+        });
+
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(finalSubs));
         safeLocalStorageSet(STORAGE_KEY_PROGRESS, JSON.stringify(mergedProgress));
-        if (allStudents.length > 0) {
+        if (allStudents.length > 0 && (newlyComputedCount > 0 || updatedStudentProfiles)) {
           localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
+          this._cachedStudents = null;
+          this._cachedStudentsRaw = null;
         }
 
         this._cachedSubs = null;
         this._cachedSubsRaw = null;
         this._cachedSubsDelRaw = null;
-
-        const afterSubsCount = finalSubs.length;
-        const newlyComputedCount = Math.max(0, afterSubsCount - beforeSubsCount) || recoveredFromLocalOrCloud;
 
         if (newlyComputedCount > 0 || updatedStudentProfiles) {
           pushQuizSubmissionsToServer(finalSubs, deletedArr);
@@ -5126,7 +5163,7 @@
         return {
           success: true,
           recoveredCount: newlyComputedCount,
-          totalSubmissions: afterSubsCount
+          totalSubmissions: finalSubs.length
         };
       } catch (err) {
         console.warn('Deep ranking scan notice:', err);
