@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.35';
+  const APP_DISPLAY_VERSION = 'V-3.36';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1583,6 +1583,8 @@ function bootTkstApp() {
     window.addEventListener('tkst_kumite_videos_updated', () => {
       if (currentTab === 'kumite') {
         scheduleRerender(() => renderKumiteGuide());
+      } else if (currentTab === 'my-exam') {
+        scheduleRerender(() => renderMyExam());
       }
     });
 
@@ -5158,14 +5160,19 @@ function bootTkstApp() {
           </p>
 
           <div class="gohon-series-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));">
-            <div class="gohon-series-card" style="border-left: 4px solid #3B82F6;">
-              <div class="gohon-series-title">
-                <strong style="color: #FFF; font-size: 0.95rem;">Jiyu Ippon Kumite (3 Formas)</strong>
-                <span class="shodan-arrow-badge mae">Semi-Livre</span>
+            <div class="gohon-series-card" style="border-left: 4px solid #3B82F6; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
+              <div>
+                <div class="gohon-series-title">
+                  <strong style="color: #FFF; font-size: 0.95rem;">Jiyu Ippon Kumite (3 Formas)</strong>
+                  <span class="shodan-arrow-badge mae">Semi-Livre</span>
+                </div>
+                <p style="font-size: 0.84rem; color: #CBD5E1; line-height: 1.6; margin-top: 6px;">
+                  Aplicação de 3 formas de ataque pré-determinado com movimentação livre e resposta técnica imediata e decisiva no tempo exato (<em>De-ai</em>).
+                </p>
               </div>
-              <p style="font-size: 0.84rem; color: #CBD5E1; line-height: 1.6; margin-top: 6px;">
-                Aplicação de 3 formas de ataque pré-determinado com movimentação livre e resposta técnica imediata e decisiva no tempo exato (<em>De-ai</em>).
-              </p>
+              <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); window.TKST_APP.openKumiteSection('jiyuIppon')" style="width: 100%; justify-content: center; display: inline-flex; align-items: center; gap: 6px; background: rgba(59, 130, 246, 0.16); border: 1px solid rgba(59, 130, 246, 0.45); color: #93C5FD; padding: 7px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;">
+                <i class="fas fa-external-link-alt"></i> Abrir Jiyu Ippon no Guia de Kumite
+              </button>
             </div>
 
             <div class="gohon-series-card" style="border-left: 4px solid #10B981;">
@@ -5198,22 +5205,37 @@ function bootTkstApp() {
           </p>
 
           <div class="gohon-series-grid" style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));">
-            <div class="gohon-series-card" style="border-left: 4px solid #3B82F6;">
-              <div class="gohon-series-title">
-                <strong style="color: #FFF; font-size: 0.9rem;">Sanbon & Kihon Ippon</strong>
+            <div class="gohon-series-card" style="border-left: 4px solid #3B82F6; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
+              <div>
+                <div class="gohon-series-title">
+                  <strong style="color: #FFF; font-size: 0.9rem;">Sanbon & Kihon Ippon</strong>
+                </div>
+                <p style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.5; margin-top: 6px;">
+                  3 formas de Sanbon e 3 formas de Kihon Ippon executadas com rigor absoluto de postura e base.
+                </p>
               </div>
-              <p style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.5; margin-top: 6px;">
-                3 formas de Sanbon e 3 formas de Kihon Ippon executadas com rigor absoluto de postura e base.
-              </p>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); window.TKST_APP.openKumiteSection('sanbon')" style="flex: 1; min-width: 110px; justify-content: center; display: inline-flex; align-items: center; gap: 5px; background: rgba(59, 130, 246, 0.16); border: 1px solid rgba(59, 130, 246, 0.45); color: #93C5FD; padding: 6px 8px; border-radius: 6px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">
+                  <i class="fas fa-external-link-alt"></i> Sanbon Kumite
+                </button>
+                <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); window.TKST_APP.openKumiteSection('kihonIppon')" style="flex: 1; min-width: 110px; justify-content: center; display: inline-flex; align-items: center; gap: 5px; background: rgba(59, 130, 246, 0.16); border: 1px solid rgba(59, 130, 246, 0.45); color: #93C5FD; padding: 6px 8px; border-radius: 6px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">
+                  <i class="fas fa-external-link-alt"></i> Kihon Ippon
+                </button>
+              </div>
             </div>
 
-            <div class="gohon-series-card" style="border-left: 4px solid #10B981;">
-              <div class="gohon-series-title">
-                <strong style="color: #FFF; font-size: 0.9rem;">Jiyu Ippon Kumite</strong>
+            <div class="gohon-series-card" style="border-left: 4px solid #10B981; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
+              <div>
+                <div class="gohon-series-title">
+                  <strong style="color: #FFF; font-size: 0.9rem;">Jiyu Ippon Kumite</strong>
+                </div>
+                <p style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.5; margin-top: 6px;">
+                  3 formas em movimentação de combate real com distância de aplicação perfeita (<em>Ma-ai</em>).
+                </p>
               </div>
-              <p style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.5; margin-top: 6px;">
-                3 formas em movimentação de combate real com distância de aplicação perfeita (<em>Ma-ai</em>).
-              </p>
+              <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); window.TKST_APP.openKumiteSection('jiyuIppon')" style="width: 100%; justify-content: center; display: inline-flex; align-items: center; gap: 6px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.45); color: #6EE7B7; padding: 7px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">
+                <i class="fas fa-external-link-alt"></i> Abrir Jiyu Ippon Kumite
+              </button>
             </div>
 
             <div class="gohon-series-card" style="border-left: 4px solid #F5BE00;">
@@ -5424,12 +5446,69 @@ function bootTkstApp() {
     return matches;
   }
 
+  function renderStudyGlossaryMatchCards(matches, isAdmin, catMap, escJs) {
+    if (!matches || matches.length === 0) {
+      return `
+        <div class="technique-media-card" style="padding: 10px 12px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
+          <div class="technique-image-container" style="background: #080c14; border: 1px dashed var(--border-color); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 120px; padding: 16px; text-align: center; gap: 8px;">
+            <i class="fas fa-image" style="font-size: 1.9rem; color: #64748B; opacity: 0.5;"></i>
+            <span style="font-size: 0.84rem; color: #94A3B8; font-weight: 600;">Ainda sem imagem correspondente</span>
+          </div>
+        </div>
+      `;
+    }
+
+    return matches.map(m => `
+      <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <div>
+            <span class="badge badge-amarela" style="font-size: 0.66rem; margin-bottom: 4px; display: inline-block;">${catMap[m.cat] || 'Técnica'}</span>
+            <div style="font-family: var(--font-heading); font-size: 1.05rem; color: #FFF; font-weight: 700;">
+              ${escapeHtml(m.term.japanese)} ${m.term.kanji ? `<span style="font-family: var(--font-kanji); color: rgba(255,183,3,0.85);">(${escapeHtml(m.term.kanji)})</span>` : ''}
+            </div>
+            <div style="font-size: 0.8rem; color: #CBD5E1;">${escapeHtml(m.term.meaning || '')}</div>
+          </div>
+          <div style="display: inline-flex; gap: 6px; flex-shrink: 0;">
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.speakJapanese('${escJs(m.term.japanese)}')" style="background: rgba(255,183,3,0.15); border: 1px solid var(--accent-gold); color: #FFB703; font-size: 0.72rem; padding: 5px 8px;">
+              <i class="fas fa-volume-up"></i>
+            </button>
+            ${isAdmin ? `
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openEditGlossaryTermModal('${m.cat}', '${escJs(m.term.japanese)}', true)" style="background: rgba(59,130,246,0.2); border: 1px solid var(--accent-blue); color: #60A5FA; font-size: 0.72rem; padding: 5px 8px;">
+                <i class="fas fa-photo-video"></i>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+        <div style="background: #080c14; border: 1px solid var(--border-color); border-radius: var(--radius-sm); overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 120px;">
+          ${m.term.image ? `
+            <img src="${m.term.image}" alt="${escapeHtml(m.term.japanese)}" style="max-height: 165px; width: 100%; object-fit: contain; padding: 4px;" onerror="this.onerror=null; this.src='assets/images/logo-tkst.png';">
+          ` : `
+            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100px; color: #94A3B8; padding: 14px; text-align: center; gap: 6px;">
+              <i class="fas fa-image" style="font-size: 1.6rem; color: #64748B; opacity: 0.5;"></i>
+              <span style="font-size: 0.8rem; color: #94A3B8;">Ainda sem imagem correspondente</span>
+            </div>
+          `}
+        </div>
+      </div>
+    `).join('');
+  }
+
   function renderMyExam() {
     const user = window.TKST_AUTH.getCurrentUser();
     const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
     const curr = allCurriculums.find(c => c.kyuNumber === selectedBeltKyu) || allCurriculums[0];
     const progress = window.TKST_AUTH.getProgress();
     const isAdmin = window.TKST_AUTH && typeof window.TKST_AUTH.isAdmin === 'function' ? window.TKST_AUTH.isAdmin() : false;
+    const customStudyVideos = (window.TKST_AUTH && window.TKST_AUTH.getCustomKumiteVideos)
+      ? window.TKST_AUTH.getCustomKumiteVideos()
+      : {};
+    const isKihonKataSequence = curr.kyuNumber < 0;
+    const escJsStudyArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const renderStudyVideoVerBtn = (onClickJs, hasVideo, titleAttr) => `
+      <button type="button" class="btn-ver-tecnica" onclick="event.stopPropagation(); ${onClickJs}" title="${titleAttr}" style="flex-shrink: 0; ${hasVideo ? 'border-color: rgba(16, 185, 129, 0.55); color: #34D399; background: rgba(16, 185, 129, 0.12);' : ''}">
+        <i class="fas ${hasVideo ? 'fa-play-circle' : 'fa-eye'}"></i> Ver técnica
+      </button>
+    `;
 
     const transMap = {
       6: { label: "Branca para Amarela", fullLabel: "Faixa Branca ➔ Faixa Amarela", kyuLabel: "6º Kyu", fromColor: "#FFFFFF", toColor: "#F5BE00", textColor: "#000000", isDark: true },
@@ -5580,18 +5659,38 @@ function bootTkstApp() {
         
         <!-- 1. KIHON / TABELA OFICIAL -->
         <div class="study-accordion-card" id="studyCard_kihon">
+          ${isKihonKataSequence ? (() => {
+            const kihonVidKey = `study_kihon_${curr.kyuNumber}`;
+            const hasKihonVid = !!(customStudyVideos[kihonVidKey] && customStudyVideos[kihonVidKey].url);
+            return `
+          <div role="button" tabindex="0" class="study-accordion-header ${isKihonOpen ? 'active' : ''}" id="studyHeader_kihon" onclick="window.TKST_APP.toggleStudyAccordion('kihon')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.TKST_APP.toggleStudyAccordion('kihon');}" style="width: 100%; text-align: left;">
+            <div class="study-accordion-title">
+              <i class="fas fa-fist-raised" style="color: var(--accent-crimson); font-size: 1.25rem;"></i>
+              <div>
+                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
+                  <h3 style="margin: 0;">1. Kihon (Técnicas Fundamentais • 3x Cada)</h3>
+                  ${renderStudyVideoVerBtn(`window.TKST_APP.openStudyKihonVideo(${curr.kyuNumber})`, hasKihonVid, 'Ver ou adicionar vídeo completo do Kihon')}
+                </div>
+                <div style="font-size: 0.78rem; color: #94A3B8; margin-top: 2px;">
+                  ${curr.kihon.length} técnicas em sequência contínua (estilo Kata) • Toque para abrir/fechar
+                </div>
+              </div>
+            </div>
+            <i class="fas fa-chevron-down study-accordion-icon" id="studyIcon_kihon" style="transform: ${isKihonOpen ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
+          </div>`;
+          })() : `
           <button type="button" class="study-accordion-header ${isKihonOpen ? 'active' : ''}" id="studyHeader_kihon" onclick="window.TKST_APP.toggleStudyAccordion('kihon')">
             <div class="study-accordion-title">
               <i class="fas fa-fist-raised" style="color: var(--accent-crimson); font-size: 1.25rem;"></i>
               <div>
-                <h3>1. Kihon (Técnicas Fundamentais${curr.kyuNumber === 0 ? ' • Tabela Oficial' : (curr.kyuNumber < 0 ? ' • 3x Cada' : '')})</h3>
+                <h3>1. Kihon (Técnicas Fundamentais${curr.kyuNumber === 0 ? ' • Tabela Oficial' : ''})</h3>
                 <div style="font-size: 0.78rem; color: #94A3B8;">
                   ${curr.kyuNumber === 0 ? '86 técnicas e bases oficiais divididas em 4 pilares • Toque para abrir/fechar' : `${curr.kihon.length} técnicas exigidas em avanço (Mae) e recuo (Sagate) • Toque para abrir/fechar`}
                 </div>
               </div>
             </div>
             <i class="fas fa-chevron-down study-accordion-icon" id="studyIcon_kihon" style="transform: ${isKihonOpen ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-          </button>
+          </button>`}
 
           <div class="study-accordion-body ${isKihonOpen ? 'active' : ''}" id="studyBody_kihon">
             ${curr.shodanProgram ? `
@@ -5681,7 +5780,7 @@ function bootTkstApp() {
                 ${curr.kihon.map((k, idx) => {
                   const markKey = `kihon:${idx}`;
                   const isMarked = getSelectedKihonMark(curr.kyuNumber) === markKey;
-                  const safeTech = String(k.technique || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                  const safeTech = escJsStudyArg(k.technique);
                   return `
                   <div class="technique-item ${isMarked ? 'kihon-selected' : ''}" data-kihon-mark="${markKey}" onclick="window.TKST_APP.toggleKihonMark(${curr.kyuNumber}, '${markKey}', this)" style="display: flex; align-items: center; gap: 10px; padding: 10px 12px;">
                     <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent-crimson); flex-shrink: 0;"></div>
@@ -5704,9 +5803,11 @@ function bootTkstApp() {
                         ${k.focus ? `<span style="color: #475569;">•</span><span style="color: var(--accent-gold); font-size: 0.76rem; white-space: nowrap;">${k.focus}</span>` : ''}
                       </div>
                     </div>
-                    <button type="button" class="btn-ver-tecnica" onclick="event.stopPropagation(); window.TKST_APP.openTechniqueDetailFromCurriculum('${safeTech}')" title="Ver imagem e detalhes da técnica">
-                      <i class="fas fa-eye"></i> Ver técnica
-                    </button>
+                    ${!isKihonKataSequence ? `
+                      <button type="button" class="btn-ver-tecnica" onclick="event.stopPropagation(); window.TKST_APP.openTechniqueDetailFromCurriculum('${safeTech}')" title="Ver imagem e detalhes da técnica">
+                        <i class="fas fa-eye"></i> Ver técnica
+                      </button>
+                    ` : ''}
                   </div>
                   `;
                 }).join('')}
@@ -5738,7 +5839,12 @@ function bootTkstApp() {
                 </div>
               ` : ''}
               <div class="technique-list">
-                ${curr.geri.map((g, idx) => `
+                ${curr.geri.map((g, idx) => {
+                  const geriVidKey = `study_geri_${curr.kyuNumber}_${idx}`;
+                  const hasGeriVid = !!(customStudyVideos[geriVidKey] && customStudyVideos[geriVidKey].url);
+                  const safeGeriName = escJsStudyArg(g.name);
+                  const safeGeriDetail = escJsStudyArg(g.detail);
+                  return `
                   <div class="technique-item" style="border-left: 3px solid #F5BE00; display: flex; align-items: center; gap: 10px; padding: 10px 12px;">
                     <div style="width: 8px; height: 8px; border-radius: 50%; background: #F5BE00; flex-shrink: 0;"></div>
                     <div style="flex: 1; min-width: 0;">
@@ -5755,8 +5861,10 @@ function bootTkstApp() {
                         <i class="fas fa-info-circle" style="color: var(--accent-gold); font-size: 0.75rem;"></i> ${g.detail}
                       </div>
                     </div>
+                    ${renderStudyVideoVerBtn(`window.TKST_APP.openStudyTechModal('${geriVidKey}', '${safeGeriName}', '${safeGeriDetail}', 'chutes')`, hasGeriVid, 'Ver detalhes e vídeo da técnica')}
                   </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             </div>
           </div>
@@ -5785,20 +5893,29 @@ function bootTkstApp() {
                 </div>
               ` : ''}
               <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px;">
-                ${curr.ukemi.map((u, idx) => `
-                  <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-left: 3px solid #10B981; border-radius: var(--radius-sm); padding: 10px 12px;">
-                    <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 3px;">
-                      ${isAdmin ? `
-                        <span style="display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;">
-                          <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'ukemi', ${idx})" title="Editar" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 4px; font-size: 0.75rem;"><i class="fas fa-edit"></i></button>
-                          <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'ukemi', ${idx})" title="Excluir" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 4px; font-size: 0.75rem;"><i class="fas fa-trash"></i></button>
-                        </span>
-                      ` : ''}
-                      <span style="font-weight: 700; color: #FFF; font-size: 0.92rem;">🥋 ${u.name}</span>
+                ${curr.ukemi.map((u, idx) => {
+                  const ukemiVidKey = `study_ukemi_${curr.kyuNumber}_${idx}`;
+                  const hasUkemiVid = !!(customStudyVideos[ukemiVidKey] && customStudyVideos[ukemiVidKey].url);
+                  const safeUkemiName = escJsStudyArg(u.name);
+                  const safeUkemiDetail = escJsStudyArg(u.detail);
+                  return `
+                  <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-left: 3px solid #10B981; border-radius: var(--radius-sm); padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                    <div style="flex: 1; min-width: 0;">
+                      <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 3px;">
+                        ${isAdmin ? `
+                          <span style="display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;">
+                            <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'ukemi', ${idx})" title="Editar" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 4px; font-size: 0.75rem;"><i class="fas fa-edit"></i></button>
+                            <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'ukemi', ${idx})" title="Excluir" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 4px; font-size: 0.75rem;"><i class="fas fa-trash"></i></button>
+                          </span>
+                        ` : ''}
+                        <span style="font-weight: 700; color: #FFF; font-size: 0.92rem;">🥋 ${u.name}</span>
+                      </div>
+                      <div style="font-size: 0.8rem; color: #94A3B8; white-space: nowrap; overflow-x: auto; scrollbar-width: none;">${u.detail}</div>
                     </div>
-                    <div style="font-size: 0.8rem; color: #94A3B8; white-space: nowrap; overflow-x: auto; scrollbar-width: none;">${u.detail}</div>
+                    ${renderStudyVideoVerBtn(`window.TKST_APP.openStudyTechModal('${ukemiVidKey}', '${safeUkemiName}', '${safeUkemiDetail}', 'comandosEContagem')`, hasUkemiVid, 'Ver detalhes e vídeo do Ukemi')}
                   </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             </div>
           </div>
@@ -11246,7 +11363,11 @@ function bootTkstApp() {
         resetKumiteFileState();
         setControlsLocked(false);
         window.TKST_APP.closeDetailModal();
-        renderKumiteGuide();
+        if (currentTab === 'my-exam') {
+          renderMyExam();
+        } else {
+          renderKumiteGuide();
+        }
 
         if (typeof showToast === 'function') {
           showToast(`✅ Vídeo salvo no servidor${compressionSummary} e liberado para todos!`, 'success', 4500);
@@ -11271,7 +11392,11 @@ function bootTkstApp() {
       }
       resetKumiteFileState();
       window.TKST_APP.closeDetailModal();
-      renderKumiteGuide();
+      if (currentTab === 'my-exam') {
+        renderMyExam();
+      } else {
+        renderKumiteGuide();
+      }
       if (typeof showToast === 'function') {
         showToast('Vídeo removido.', 'info');
       }
@@ -17952,6 +18077,134 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
+    openKumiteSection: (sectionKey) => {
+      const key = String(sectionKey || '').trim();
+      if (!key) return;
+      openKumiteSections.clear();
+      openKumiteSections.add(key);
+      switchTab('kumite');
+      setTimeout(() => {
+        const card = document.getElementById(`kumiteCard_${key}`);
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 120);
+    },
+
+    openStudyKihonVideo: (kyuNumber) => {
+      const numKyu = Number(kyuNumber);
+      const modalTitle = document.getElementById('detailModalTitle');
+      const modalBody = document.getElementById('detailModalBody');
+      if (!modalTitle || !modalBody) return;
+
+      const currs = (window.TKST_AUTH && window.TKST_AUTH.getCustomCurriculum)
+        ? window.TKST_AUTH.getCustomCurriculum()
+        : (window.TKST_CURRICULUM || []);
+      const belt = currs.find(c => c.kyuNumber === numKyu);
+      const beltTitle = belt ? belt.beltName : (numKyu === -1 ? 'Nidan (2º Dan)' : 'Sandan (3º Dan)');
+      const seqCount = belt && Array.isArray(belt.kihon) ? belt.kihon.length : 0;
+      const videoKey = `study_kihon_${numKyu}`;
+      const videoTitle = `1. Kihon • ${beltTitle}`;
+      const videoDesc = `Sequência oficial completa de Kihon (${seqCount} movimentos em forma contínua).`;
+
+      modalTitle.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="badge badge-amarela" style="font-size: 0.72rem;">1. Kihon • Forma Completa</span>
+          <span style="color: #FFF; font-weight: 700;">${escapeHtml(beltTitle)}</span>
+        </div>
+      `;
+      modalBody.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px;">
+            <div style="font-size: 0.88rem; color: #FFF; font-weight: 700; margin-bottom: 4px;">
+              Sequência Oficial do Kihon (estilo Kata)
+            </div>
+            <div style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.55;">
+              Neste exame de <strong>${escapeHtml(beltTitle)}</strong>, o Kihon é executado como uma forma contínua (${seqCount} sequências oficiais encadeadas). Utilize o vídeo abaixo para visualizar o ritmo e a execução completa.
+            </div>
+          </div>
+
+          <div style="background: rgba(0,0,0,0.28); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px;">
+            <div style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;">
+              <i class="fas fa-film" style="margin-right: 6px;"></i> Vídeo Demonstrativo do Kihon
+            </div>
+            ${renderKumiteVideoAction(videoKey, videoTitle, videoDesc)}
+          </div>
+
+          <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
+            Fechar
+          </button>
+        </div>
+      `;
+      document.getElementById('detailModal').classList.add('active');
+    },
+
+    openStudyTechModal: (videoKey, techName, techDetail, preferredCat) => {
+      const rawName = String(techName || '').trim();
+      if (!rawName) return;
+
+      const modalTitle = document.getElementById('detailModalTitle');
+      const modalBody = document.getElementById('detailModalBody');
+      if (!modalTitle || !modalBody) return;
+
+      const isAdmin = window.TKST_AUTH ? window.TKST_AUTH.isAdmin() : false;
+      const catMap = {
+        bases: 'Base (Dachi)',
+        defesas: 'Defesa (Uke)',
+        socosGolpes: 'Soco / Golpe (Tsuki/Uchi)',
+        chutes: 'Chute (Geri)',
+        comandosEContagem: 'Ukemi / Comando'
+      };
+      const escJs = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const matches = findGlossaryMatchesForTechnique(rawName, preferredCat);
+      const fallbackCat = preferredCat || inferGlossaryCategory(rawName, preferredCat);
+      const detailText = String(techDetail || '').trim();
+      const catBadgeLabel = preferredCat === 'chutes' ? '2. Geri Waza' : (preferredCat === 'comandosEContagem' ? 'Ukemi Waza' : (catMap[fallbackCat] || 'Técnica'));
+
+      const glossaryCardsHtml = renderStudyGlossaryMatchCards(matches, isAdmin, catMap, escJs, fallbackCat);
+
+      modalTitle.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="badge badge-amarela" style="font-size: 0.72rem;">${catBadgeLabel}</span>
+          <span style="color: #FFF; font-weight: 700;">${escapeHtml(rawName)}</span>
+        </div>
+      `;
+      modalBody.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px;">
+            <h2 style="font-family: var(--font-heading); font-size: 1.15rem; color: #FFF; margin: 0 0 4px 0;">
+              ${escapeHtml(rawName)}
+            </h2>
+            ${detailText ? `<div style="font-size: 0.84rem; color: #CBD5E1; line-height: 1.5;">${escapeHtml(detailText)}</div>` : ''}
+            <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.speakJapanese('${escJs(rawName)}')" style="background: rgba(255, 183, 3, 0.15); border: 1px solid var(--accent-gold); color: #FFB703; font-size: 0.76rem; padding: 6px 10px; border-radius: var(--radius-sm);">
+                <i class="fas fa-volume-up"></i> Ouvir Pronúncia
+              </button>
+              ${matches.length === 0 && isAdmin ? `
+                <button type="button" class="btn btn-sm btn-primary" onclick="window.TKST_APP.openAddGlossaryTermModal('${fallbackCat}'); setTimeout(() => { const jp = document.getElementById('newGlossaryJapanese'); if(jp) jp.value = '${escJs(rawName)}'; }, 100);" style="font-size: 0.76rem; padding: 6px 10px;">
+                  <i class="fas fa-camera"></i> Cadastrar Foto da Técnica
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <div style="background: rgba(0,0,0,0.28); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px;">
+            <div style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;">
+              <i class="fas fa-film" style="margin-right: 6px;"></i> Vídeo da Técnica
+            </div>
+            ${renderKumiteVideoAction(videoKey, rawName, detailText)}
+          </div>
+
+          ${glossaryCardsHtml}
+
+          <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
+            Fechar
+          </button>
+        </div>
+      `;
+      document.getElementById('detailModal').classList.add('active');
+    },
+
     openTechniqueDetailFromCurriculum: (techName, preferredCat) => {
       const rawName = String(techName || '').trim();
       if (!rawName) return;
@@ -17985,39 +18238,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         `;
         modalBody.innerHTML = `
           <div style="display: flex; flex-direction: column; gap: 12px;">
-            ${matches.map(m => `
-              <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <div>
-                    <span class="badge badge-amarela" style="font-size: 0.66rem; margin-bottom: 4px; display: inline-block;">${catMap[m.cat] || 'Técnica'}</span>
-                    <div style="font-family: var(--font-heading); font-size: 1.05rem; color: #FFF; font-weight: 700;">
-                      ${escapeHtml(m.term.japanese)} ${m.term.kanji ? `<span style="font-family: var(--font-kanji); color: rgba(255,183,3,0.85);">(${escapeHtml(m.term.kanji)})</span>` : ''}
-                    </div>
-                    <div style="font-size: 0.8rem; color: #CBD5E1;">${escapeHtml(m.term.meaning || '')}</div>
-                  </div>
-                  <div style="display: inline-flex; gap: 6px; flex-shrink: 0;">
-                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.speakJapanese('${escJs(m.term.japanese)}')" style="background: rgba(255,183,3,0.15); border: 1px solid var(--accent-gold); color: #FFB703; font-size: 0.72rem; padding: 5px 8px;">
-                      <i class="fas fa-volume-up"></i>
-                    </button>
-                    ${isAdmin ? `
-                      <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openEditGlossaryTermModal('${m.cat}', '${escJs(m.term.japanese)}', true)" style="background: rgba(59,130,246,0.2); border: 1px solid var(--accent-blue); color: #60A5FA; font-size: 0.72rem; padding: 5px 8px;">
-                        <i class="fas fa-photo-video"></i>
-                      </button>
-                    ` : ''}
-                  </div>
-                </div>
-                <div style="background: #080c14; border: 1px solid var(--border-color); border-radius: var(--radius-sm); overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 120px;">
-                  ${m.term.image ? `
-                    <img src="${m.term.image}" alt="${escapeHtml(m.term.japanese)}" style="max-height: 165px; width: 100%; object-fit: contain; padding: 4px;" onerror="this.onerror=null; this.src='assets/images/logo-tkst.png';">
-                  ` : `
-                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 110px; color: #94A3B8; padding: 14px; text-align: center; gap: 6px;">
-                      <i class="fas fa-image" style="font-size: 1.6rem; color: #64748B; opacity: 0.5;"></i>
-                      <span style="font-size: 0.8rem; color: #94A3B8;">Ainda sem imagem correspondente</span>
-                    </div>
-                  `}
-                </div>
-              </div>
-            `).join('')}
+            ${renderStudyGlossaryMatchCards(matches, isAdmin, catMap, escJs, 'defesas')}
             <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
               Fechar
             </button>
@@ -18055,12 +18276,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             </div>
           </div>
 
-          <div class="technique-media-card" style="padding: 10px 12px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
-            <div class="technique-image-container" style="background: #080c14; border: 1px dashed var(--border-color); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; padding: 20px; text-align: center; gap: 8px;">
-              <i class="fas fa-image" style="font-size: 2.2rem; color: #64748B; opacity: 0.5;"></i>
-              <span style="font-size: 0.88rem; color: #94A3B8; font-weight: 600;">Ainda sem imagem correspondente</span>
-            </div>
-          </div>
+          ${renderStudyGlossaryMatchCards([], isAdmin, catMap, escJs, fallbackCat)}
 
           <div style="width: 100%;">
             <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
