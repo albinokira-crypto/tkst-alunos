@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.31';
+  const APP_DISPLAY_VERSION = 'V-3.32';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1016,6 +1016,21 @@ function bootTkstApp() {
         .replace(/\.(webm|mov|avi|mkv|ogg|m4v)(\?.*)?$/i, '.mp4$2');
     }
     return url;
+  }
+
+  function getVideoThumbnailUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const ytId = extractYouTubeId(url);
+    if (ytId) {
+      return `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
+    }
+    if (url.includes('res.cloudinary.com') && url.includes('/video/upload/')) {
+      const stripped = url.replace(/\/video\/upload\/[^/]*(?:vc_|q_auto|w_|f_|so_)[^/]*\//, '/video/upload/');
+      return stripped
+        .replace('/video/upload/', '/video/upload/so_1,w_400,h_225,c_fill,q_auto:good,f_jpg/')
+        .replace(/\.(mp4|mov|webm|avi|mkv|ogg|m4v)(\?.*)?$/i, '.jpg$2');
+    }
+    return '';
   }
 
   function getEmbedUrl(rawUrl) {
@@ -6226,17 +6241,32 @@ function bootTkstApp() {
     const hasVideo = !!(item && item.url && item.url.trim());
     const isAdmin = canManageKumiteVideos();
 
-    const safeTitle = (item?.title || defaultTitle || 'Vídeo Demonstrativo de Kumite').replace(/'/g, "\\'");
-    const safeDesc = (item?.description || defaultDesc || '').replace(/'/g, "\\'");
+    const displayTitle = item?.title || defaultTitle || 'Vídeo Demonstrativo de Kumite';
+    const escJsArg = (val) => String(val || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const safeTitle = escJsArg(displayTitle);
+    const safeDesc = escJsArg(item?.description || defaultDesc || '');
+    const thumbUrl = hasVideo ? getVideoThumbnailUrl(item.url) : '';
 
-    let html = `
-      <div class="kumite-video-action-bar" style="margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-sm); padding: 8px 12px;">
-    `;
+    let html = `<div class="kumite-video-action-bar">`;
 
     if (hasVideo) {
       html += `
-        <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); window.TKST_APP.playKumiteVideo('${partKey}', '${safeTitle}', '${safeDesc}')" style="background: linear-gradient(135deg, #E63946, #D90429); color: #FFF; font-size: 0.8rem; font-weight: 700; padding: 6px 14px; border-radius: var(--radius-sm); border: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(230,57,70,0.35); cursor: pointer;">
-          <i class="fas fa-play-circle" style="color: #FFD166;"></i> Assistir Vídeo Demonstrativo
+        <button type="button" class="kumite-video-thumb-card" onclick="event.stopPropagation(); window.TKST_APP.playKumiteVideo('${partKey}', '${safeTitle}', '${safeDesc}')" title="Assistir vídeo individualmente">
+          <div class="kumite-video-thumb-box">
+            ${thumbUrl ? `
+              <img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(displayTitle)}" class="kumite-video-thumb-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+              <div class="kumite-video-thumb-fallback" style="display: none;"><i class="fas fa-film"></i></div>
+            ` : `
+              <div class="kumite-video-thumb-fallback"><i class="fas fa-film"></i></div>
+            `}
+            <div class="kumite-video-play-overlay">
+              <span class="kumite-video-play-circle"><i class="fas fa-play"></i></span>
+            </div>
+          </div>
+          <div class="kumite-video-thumb-meta">
+            <span class="kumite-video-thumb-title">${escapeHtml(displayTitle)}</span>
+            <span class="kumite-video-thumb-cta"><i class="fas fa-play-circle"></i> Toque para assistir</span>
+          </div>
         </button>
       `;
     } else {
