@@ -472,6 +472,9 @@ body::before {
     z-index: 999;
     opacity: 0;
     pointer-events: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
     transition: opacity 0.25s ease;
   }
 

@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.27';
+  const APP_DISPLAY_VERSION = 'V-3.28';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1232,28 +1232,38 @@ function bootTkstApp() {
       });
     }
 
+    const isOutsideSidebar = (target) => {
+      if (!sidebar || !sidebar.classList.contains('open')) return false;
+      const el = target && target.nodeType === 3 ? target.parentElement : target;
+      if (!el) return true;
+      return !sidebar.contains(el) && (!menuBtn || !menuBtn.contains(el));
+    };
+
     if (sidebarBackdrop) {
-      sidebarBackdrop.addEventListener('click', () => {
+      const handleBackdropDismiss = (e) => {
+        if (!sidebar || !sidebar.classList.contains('open')) return;
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
         closeSidebar();
-      });
+      };
+      sidebarBackdrop.addEventListener('click', handleBackdropDismiss);
+      sidebarBackdrop.addEventListener('touchend', handleBackdropDismiss, { passive: false });
     }
 
-    // Fechar a aba lateral ao tocar/clicar em qualquer lugar fora dela
-    document.addEventListener('click', (e) => {
-      if (sidebar && sidebar.classList.contains('open')) {
-        if (!sidebar.contains(e.target) && (!menuBtn || !menuBtn.contains(e.target))) {
-          closeSidebar();
-        }
+    // Fechar a aba lateral ao tocar/clicar fora dela (fase de captura evita bloqueio por stopPropagation e ghost-click)
+    const handleOutsideSidebarEvent = (e) => {
+      if (!isOutsideSidebar(e.target)) return;
+      if (e.type === 'touchend' && e.cancelable) e.preventDefault();
+      closeSidebar();
+    };
+
+    document.addEventListener('click', handleOutsideSidebarEvent, true);
+    document.addEventListener('touchend', handleOutsideSidebarEvent, { capture: true, passive: false });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sidebar && sidebar.classList.contains('open')) {
+        closeSidebar();
       }
     });
-
-    document.addEventListener('touchstart', (e) => {
-      if (sidebar && sidebar.classList.contains('open')) {
-        if (!sidebar.contains(e.target) && (!menuBtn || !menuBtn.contains(e.target))) {
-          closeSidebar();
-        }
-      }
-    }, { passive: true });
   }
 
   function switchTab(tabName) {
