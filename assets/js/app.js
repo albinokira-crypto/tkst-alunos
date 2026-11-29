@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.29';
+  const APP_DISPLAY_VERSION = 'V-3.30';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -10871,10 +10871,10 @@ function bootTkstApp() {
           </div>
 
           <div id="kumiteSourceFileGroup" style="display: none; flex-direction: column; gap: 10px;">
-            <input type="file" id="modalKumiteVideoFileInput" accept="video/*" style="display: none;" onchange="window.TKST_APP.handleKumiteVideoFileSelected(this)">
+            <input type="file" id="modalKumiteVideoFileInput" style="display: none;" onchange="window.TKST_APP.handleKumiteVideoFileSelected(this)">
             <button type="button" onclick="document.getElementById('modalKumiteVideoFileInput').click()" style="width: 100%; padding: 14px 12px; border-radius: var(--radius-sm); border: 1.5px dashed rgba(255,183,3,0.45); background: rgba(255,183,3,0.07); color: #FFF; font-size: 0.86rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
-              <i class="fas fa-cloud-upload-alt" style="color: var(--accent-gold); font-size: 1.1rem;"></i>
-              <span>${isCloudFile ? 'Trocar Vídeo do Celular' : 'Selecionar Vídeo do Celular'}</span>
+              <i class="fas fa-folder-open" style="color: var(--accent-gold); font-size: 1.1rem;"></i>
+              <span>${isCloudFile ? 'Trocar Vídeo (Gerenciador de Arquivos)' : 'Abrir Gerenciador de Arquivos (Ver Nomes)'}</span>
             </button>
 
             ${isCloudFile ? `
