@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.33';
+  const APP_DISPLAY_VERSION = 'V-3.34';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -5271,6 +5271,146 @@ function bootTkstApp() {
     return null;
   }
 
+  let selectedKihonMarkByKyu = {};
+  try {
+    const savedMarks = sessionStorage.getItem('tkst_kihon_marks_v1');
+    if (savedMarks) {
+      const parsedMarks = JSON.parse(savedMarks);
+      if (parsedMarks && typeof parsedMarks === 'object') selectedKihonMarkByKyu = parsedMarks;
+    }
+  } catch (e) { }
+
+  function getSelectedKihonMark(kyuNumber) {
+    return selectedKihonMarkByKyu[String(kyuNumber)] || '';
+  }
+
+  function setSelectedKihonMark(kyuNumber, markKey) {
+    const kyuStr = String(kyuNumber);
+    if (!markKey || selectedKihonMarkByKyu[kyuStr] === markKey) {
+      delete selectedKihonMarkByKyu[kyuStr];
+    } else {
+      selectedKihonMarkByKyu[kyuStr] = markKey;
+    }
+    try {
+      sessionStorage.setItem('tkst_kihon_marks_v1', JSON.stringify(selectedKihonMarkByKyu));
+    } catch (e) { }
+    return selectedKihonMarkByKyu[kyuStr] || '';
+  }
+
+  function normalizeKarateTerm(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/^\d+[\.\-\)]\s*/, '')
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/\bgyako\b/g, 'gyaku')
+      .replace(/\bkizame\b/g, 'kizami')
+      .replace(/\btettsui\b/g, 'tetsui')
+      .replace(/\bzuki\b/g, 'tsuki')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function inferGlossaryCategory(techName, preferredCat) {
+    if (preferredCat) return preferredCat;
+    const s = normalizeKarateTerm(techName);
+    if (/\b(dachi|tachi)\b/.test(s)) return 'bases';
+    if (/\bgeri\b/.test(s)) return 'chutes';
+    if (/\b(uke|barai)\b/.test(s)) return 'defesas';
+    return 'socosGolpes';
+  }
+
+  function findSingleGlossaryMatch(rawFragment, preferredCat) {
+    const glossary = window.TKST_AUTH ? window.TKST_AUTH.getCustomGlossary() : window.TKST_GLOSSARY;
+    if (!glossary) return null;
+
+    const cleanFull = normalizeKarateTerm(rawFragment);
+    if (!cleanFull || cleanFull.length < 3) return null;
+    const cleanNoHeight = cleanFull.replace(/\b(jodan|chudan|gedan|migi|hidari|mawari|zenkutsu dachi|kokutsu dachi|kiba dachi)\b/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const allCats = ['bases', 'defesas', 'socosGolpes', 'chutes', 'comandosEContagem'];
+    const catOrder = preferredCat ? [preferredCat, ...allCats.filter(c => c !== preferredCat)] : allCats;
+
+    const candidates = [];
+    catOrder.forEach((cat, catPriority) => {
+      (glossary[cat] || []).forEach(term => {
+        if (!term || !term.japanese) return;
+        const tFull = normalizeKarateTerm(term.japanese);
+        const parts = String(term.japanese).split('/').map(p => normalizeKarateTerm(p)).filter(Boolean);
+        const variants = [tFull, ...parts].filter(v => v.length >= 3);
+        candidates.push({ cat, catPriority, term, tFull, variants });
+      });
+    });
+
+    // 1. Correspondência exata completa
+    for (const c of candidates) {
+      if (c.variants.some(v => v === cleanFull || (cleanNoHeight && v === cleanNoHeight))) {
+        return { cat: c.cat, term: c.term };
+      }
+    }
+
+    // 2. Correspondência mais longa contida na descrição da técnica (ex.: Gyaku Mawashi Geri > Mawashi Geri)
+    let best = null;
+    let bestScore = -1;
+    const queries = [cleanFull, cleanNoHeight].filter(q => q && q.length >= 3);
+
+    for (const c of candidates) {
+      for (const v of c.variants) {
+        const vNoHeight = v.replace(/\b(jodan|chudan|gedan)\b/g, ' ').replace(/\s+/g, ' ').trim();
+        for (const q of queries) {
+          if (q.includes(v) || (vNoHeight.length >= 5 && q.includes(vNoHeight))) {
+            const lenScore = v.length * 10 + (c.term.image ? 5 : 0) - c.catPriority;
+            if (lenScore > bestScore) {
+              bestScore = lenScore;
+              best = { cat: c.cat, term: c.term };
+            }
+          }
+        }
+      }
+    }
+    if (best) return best;
+
+    // 3. Fallback quando o dicionário tem título composto (ex.: "Mae Geri Keage / Kekomi")
+    for (const c of candidates) {
+      if (c.tFull.includes(cleanFull) || (cleanNoHeight && cleanNoHeight.length >= 5 && c.tFull.includes(cleanNoHeight))) {
+        return { cat: c.cat, term: c.term };
+      }
+    }
+    return null;
+  }
+
+  function findGlossaryMatchesForTechnique(rawTechName, preferredCat) {
+    const raw = String(rawTechName || '').trim();
+    if (!raw) return [];
+
+    // Combinações separadas por "/", "+" ou "➔"
+    const segments = raw.split(/[\/\+➔]|,\s+/).map(s => s.trim()).filter(Boolean);
+    if (segments.length <= 1) {
+      const single = findSingleGlossaryMatch(raw, preferredCat);
+      return single ? [single] : [];
+    }
+
+    const matches = [];
+    const seen = new Set();
+    segments.forEach(seg => {
+      const m = findSingleGlossaryMatch(seg, preferredCat);
+      if (m) {
+        const key = `${m.cat}:${m.term.japanese}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          matches.push(m);
+        }
+      }
+    });
+
+    if (matches.length === 0) {
+      const fallback = findSingleGlossaryMatch(raw, preferredCat);
+      if (fallback) matches.push(fallback);
+    }
+    return matches;
+  }
+
   function renderMyExam() {
     const user = window.TKST_AUTH.getCurrentUser();
     const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
@@ -5461,167 +5601,60 @@ function bootTkstApp() {
 
               <!-- AS 4 COLUNAS OFICIAIS DO EXAME DE SHODAN -->
               <div class="shodan-program-grid">
-                <!-- Coluna 1: Te Waza (28 Técnicas) -->
-                <div class="shodan-col-card" id="shodanCard_teWaza" style="border-top: 3px solid #3B82F6;">
-                  <button type="button" class="shodan-col-header" id="shodanHeader_teWaza" onclick="window.TKST_APP.toggleShodanCol('teWaza')" aria-expanded="false">
+                ${[
+                  { key: 'teWaza', glossaryCat: 'socosGolpes', title: 'Te Waza (Técnicas de Mãos)', color: '#3B82F6', icon: 'fas fa-hand-paper', badgeClass: 'mae', badgeText: 'Mae / Sagate', addLabel: 'Adicionar Técnica Te Waza', items: curr.shodanProgram.teWaza || [] },
+                  { key: 'ukeWaza', glossaryCat: 'defesas', title: 'Uke Waza (Defesas)', color: '#10B981', icon: 'fas fa-shield-alt', badgeClass: 'sagate', badgeText: 'Mae / Sagate', addLabel: 'Adicionar Técnica Uke Waza', items: curr.shodanProgram.ukeWaza || [] },
+                  { key: 'ashiWaza', glossaryCat: 'chutes', title: 'Ashi Waza (Chutes)', color: '#F5BE00', icon: 'fas fa-shoe-prints', badgeClass: 'mawate', badgeText: '🔄 Giro', addLabel: 'Adicionar Técnica Ashi Waza', items: curr.shodanProgram.ashiWaza || [] },
+                  { key: 'dachiWaza', glossaryCat: 'bases', title: 'Dachi Waza (Bases & Movimentação)', color: '#8B5CF6', icon: 'fas fa-layer-group', badgeClass: 'dachi', badgeText: 'Mae / Sagate', addLabel: 'Adicionar Base Dachi Waza', items: curr.shodanProgram.dachiWaza || [] }
+                ].map(col => `
+                <div class="shodan-col-card" id="shodanCard_${col.key}" style="border-top: 3px solid ${col.color};">
+                  <button type="button" class="shodan-col-header" id="shodanHeader_${col.key}" onclick="window.TKST_APP.toggleShodanCol('${col.key}')" aria-expanded="false">
                     <div class="shodan-col-title">
-                      <i class="fas fa-hand-paper" style="color: #3B82F6; font-size: 1.15rem;"></i>
+                      <i class="${col.icon}" style="color: ${col.color}; font-size: 1.15rem;"></i>
                       <div>
-                        <span>Te Waza (Técnicas de Mãos)</span>
-                        <div class="shodan-col-subtitle">${curr.shodanProgram.teWaza.length} Técnicas • Toque para ver técnicas</div>
+                        <span>${col.title}</span>
+                        <div class="shodan-col-subtitle">${col.items.length} Técnicas • Toque para ver técnicas</div>
                       </div>
                     </div>
                     <div class="shodan-col-actions">
-                      <span class="shodan-arrow-badge mae" style="font-size: 0.7rem;">Mae / Sagate</span>
-                      <i class="fas fa-chevron-down shodan-col-chevron" id="shodanIcon_teWaza"></i>
+                      <span class="shodan-arrow-badge ${col.badgeClass}" style="font-size: 0.7rem;">${col.badgeText}</span>
+                      <i class="fas fa-chevron-down shodan-col-chevron" id="shodanIcon_${col.key}"></i>
                     </div>
                   </button>
-                  <div class="shodan-item-list" id="shodanBody_teWaza">
-                    ${curr.shodanProgram.teWaza.map((t, idx) => `
-                      <div class="shodan-tech-item" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                  <div class="shodan-item-list" id="shodanBody_${col.key}">
+                    ${col.items.map((t, idx) => {
+                      const markKey = `${col.key}:${idx}`;
+                      const isMarked = getSelectedKihonMark(curr.kyuNumber) === markKey;
+                      const safeName = String(t.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                      const arrowClass = col.key === 'ashiWaza' ? 'mawate' : (t.direction === 'Mae' ? 'mae' : (t.direction === 'Sagate' ? 'sagate' : 'mawate'));
+                      return `
+                      <div class="shodan-tech-item ${isMarked ? 'kihon-selected' : ''}" data-kihon-mark="${markKey}" onclick="window.TKST_APP.toggleKihonMark(${curr.kyuNumber}, '${markKey}', this)" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
                           ${isAdmin ? `
                             <span style="display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;">
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'teWaza', ${idx})" title="Editar técnica" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-edit"></i></button>
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'teWaza', ${idx})" title="Excluir técnica" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-trash"></i></button>
+                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, '${col.key}', ${idx})" title="Editar técnica" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-edit"></i></button>
+                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, '${col.key}', ${idx})" title="Excluir técnica" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-trash"></i></button>
                             </span>
                           ` : ''}
-                          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${idx + 1}.</strong> ${t.name}</span>
+                          <span style="line-height: 1.3; word-break: break-word;"><strong>${idx + 1}.</strong> ${t.name}</span>
                         </div>
-                        <span class="shodan-arrow-badge ${t.direction === 'Mae' ? 'mae' : (t.direction === 'Sagate' ? 'sagate' : 'mawate')}">${t.arrow}</span>
-                      </div>
-                    `).join('')}
-                    ${isAdmin ? `
-                      <div style="padding: 8px; text-align: center;">
-                        <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openAddCurriculumTechniqueModal(${curr.kyuNumber}, 'teWaza')" style="font-size: 0.74rem; padding: 4px 10px; color: #3B82F6; border-color: rgba(59,130,246,0.4);"><i class="fas fa-plus"></i> Adicionar Técnica Te Waza</button>
-                      </div>
-                    ` : ''}
-                  </div>
-                </div>
-
-                <!-- Coluna 2: Uke Waza (25 Técnicas) -->
-                <div class="shodan-col-card" id="shodanCard_ukeWaza" style="border-top: 3px solid #10B981;">
-                  <button type="button" class="shodan-col-header" id="shodanHeader_ukeWaza" onclick="window.TKST_APP.toggleShodanCol('ukeWaza')" aria-expanded="false">
-                    <div class="shodan-col-title">
-                      <i class="fas fa-shield-alt" style="color: #10B981; font-size: 1.15rem;"></i>
-                      <div>
-                        <span>Uke Waza (Defesas)</span>
-                        <div class="shodan-col-subtitle">${curr.shodanProgram.ukeWaza.length} Técnicas • Toque para ver técnicas</div>
-                      </div>
-                    </div>
-                    <div class="shodan-col-actions">
-                      <span class="shodan-arrow-badge sagate" style="font-size: 0.7rem;">Mae / Sagate</span>
-                      <i class="fas fa-chevron-down shodan-col-chevron" id="shodanIcon_ukeWaza"></i>
-                    </div>
-                  </button>
-                  <div class="shodan-item-list" id="shodanBody_ukeWaza">
-                    ${curr.shodanProgram.ukeWaza.map((t, idx) => `
-                      <div class="shodan-tech-item" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                        <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                          ${isAdmin ? `
-                            <span style="display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;">
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'ukeWaza', ${idx})" title="Editar técnica" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-edit"></i></button>
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'ukeWaza', ${idx})" title="Excluir técnica" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-trash"></i></button>
-                            </span>
-                          ` : ''}
-                          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${idx + 1}.</strong> ${t.name}</span>
-                        </div>
-                        <span class="shodan-arrow-badge ${t.direction === 'Mae' ? 'mae' : (t.direction === 'Sagate' ? 'sagate' : 'mawate')}">${t.arrow}</span>
-                      </div>
-                    `).join('')}
-                    ${isAdmin ? `
-                      <div style="padding: 8px; text-align: center;">
-                        <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openAddCurriculumTechniqueModal(${curr.kyuNumber}, 'ukeWaza')" style="font-size: 0.74rem; padding: 4px 10px; color: #10B981; border-color: rgba(16,185,129,0.4);"><i class="fas fa-plus"></i> Adicionar Técnica Uke Waza</button>
-                      </div>
-                    ` : ''}
-                  </div>
-                </div>
-
-                <!-- Coluna 3: Ashi Waza (15 Técnicas) -->
-                <div class="shodan-col-card" id="shodanCard_ashiWaza" style="border-top: 3px solid #F5BE00;">
-                  <button type="button" class="shodan-col-header" id="shodanHeader_ashiWaza" onclick="window.TKST_APP.toggleShodanCol('ashiWaza')" aria-expanded="false">
-                    <div class="shodan-col-title">
-                      <i class="fas fa-shoe-prints" style="color: #F5BE00; font-size: 1.15rem;"></i>
-                      <div>
-                        <span>Ashi Waza (Chutes)</span>
-                        <div class="shodan-col-subtitle">${curr.shodanProgram.ashiWaza.length} Técnicas • Toque para ver técnicas</div>
-                      </div>
-                    </div>
-                    <div class="shodan-col-actions">
-                      <span class="shodan-arrow-badge mawate" style="font-size: 0.7rem;">🔄 Giro</span>
-                      <i class="fas fa-chevron-down shodan-col-chevron" id="shodanIcon_ashiWaza"></i>
-                    </div>
-                  </button>
-                  <div class="shodan-item-list" id="shodanBody_ashiWaza">
-                    ${curr.shodanProgram.ashiWaza.map((t, idx) => `
-                      <div class="shodan-tech-item" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                        <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                          ${isAdmin ? `
-                            <span style="display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;">
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'ashiWaza', ${idx})" title="Editar técnica" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-edit"></i></button>
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'ashiWaza', ${idx})" title="Excluir técnica" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-trash"></i></button>
-                            </span>
-                          ` : ''}
-                          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${idx + 1}.</strong> ${t.name}</span>
-                        </div>
-                        <span class="shodan-arrow-badge mawate">${t.arrow}</span>
-                      </div>
-                    `).join('')}
-                    ${isAdmin ? `
-                      <div style="padding: 8px; text-align: center;">
-                        <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openAddCurriculumTechniqueModal(${curr.kyuNumber}, 'ashiWaza')" style="font-size: 0.74rem; padding: 4px 10px; color: #F5BE00; border-color: rgba(245,190,0,0.4);"><i class="fas fa-plus"></i> Adicionar Técnica Ashi Waza</button>
-                      </div>
-                    ` : ''}
-                  </div>
-                </div>
-
-                <!-- Coluna 4: Dachi Waza (18 Bases) -->
-                <div class="shodan-col-card" id="shodanCard_dachiWaza" style="border-top: 3px solid #8B5CF6;">
-                  <button type="button" class="shodan-col-header" id="shodanHeader_dachiWaza" onclick="window.TKST_APP.toggleShodanCol('dachiWaza')" aria-expanded="false">
-                    <div class="shodan-col-title">
-                      <i class="fas fa-layer-group" style="color: #8B5CF6; font-size: 1.15rem;"></i>
-                      <div>
-                        <span>Dachi Waza (Bases & Movimentação)</span>
-                        <div class="shodan-col-subtitle">${curr.shodanProgram.dachiWaza.length} Técnicas • Toque para ver técnicas</div>
-                      </div>
-                    </div>
-                    <div class="shodan-col-actions">
-                      <span class="shodan-arrow-badge dachi" style="font-size: 0.7rem;">Mae / Sagate</span>
-                      <i class="fas fa-chevron-down shodan-col-chevron" id="shodanIcon_dachiWaza"></i>
-                    </div>
-                  </button>
-                  <div class="shodan-item-list" id="shodanBody_dachiWaza">
-                    ${curr.shodanProgram.dachiWaza.map((t, idx) => {
-      const baseName = t.name;
-      return `
-                      <div class="shodan-tech-item" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                        <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                          ${isAdmin ? `
-                            <span style="display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;">
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openEditCurriculumTechniqueModal(${curr.kyuNumber}, 'dachiWaza', ${idx})" title="Editar técnica" style="background: none; border: none; color: #FFB703; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-edit"></i></button>
-                              <button type="button" onclick="event.stopPropagation(); window.TKST_APP.deleteCurriculumTechnique(${curr.kyuNumber}, 'dachiWaza', ${idx})" title="Excluir técnica" style="background: none; border: none; color: #F87171; cursor: pointer; padding: 2px 3px; font-size: 0.72rem;"><i class="fas fa-trash"></i></button>
-                            </span>
-                          ` : ''}
-                          <button 
-                            type="button" 
-                            onclick="window.TKST_APP.openDachiDetailFromCurriculum('${baseName.replace(/'/g, "\\'")}')" 
-                            style="background: none; border: none; color: #FFF; font-size: 0.88rem; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; text-align: left; padding: 0; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
-                            title="Toque para ver a base no dicionário"
-                          >
-                            <span><strong>${idx + 1}.</strong> ${baseName}</span>
+                        <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                          <button type="button" class="btn-ver-tecnica" onclick="event.stopPropagation(); window.TKST_APP.openTechniqueDetailFromCurriculum('${safeName}', '${col.glossaryCat}')" title="Ver imagem e detalhes da técnica">
+                            <i class="fas fa-eye"></i> Ver técnica
                           </button>
+                          <span class="shodan-arrow-badge ${arrowClass}">${t.arrow}</span>
                         </div>
-                        <span class="shodan-arrow-badge ${t.direction === 'Mae' ? 'mae' : 'sagate'}">${t.arrow}</span>
                       </div>
-                    `;
-    }).join('')}
+                      `;
+                    }).join('')}
                     ${isAdmin ? `
                       <div style="padding: 8px; text-align: center;">
-                        <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openAddCurriculumTechniqueModal(${curr.kyuNumber}, 'dachiWaza')" style="font-size: 0.74rem; padding: 4px 10px; color: #8B5CF6; border-color: rgba(139,92,246,0.4);"><i class="fas fa-plus"></i> Adicionar Base Dachi Waza</button>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openAddCurriculumTechniqueModal(${curr.kyuNumber}, '${col.key}')" style="font-size: 0.74rem; padding: 4px 10px; color: ${col.color}; border-color: ${col.color}66;"><i class="fas fa-plus"></i> ${col.addLabel}</button>
                       </div>
                     ` : ''}
                   </div>
                 </div>
+                `).join('')}
               </div>
             ` : `
               <div class="technique-list">
@@ -5632,8 +5665,12 @@ function bootTkstApp() {
                     </button>
                   </div>
                 ` : ''}
-                ${curr.kihon.map((k, idx) => `
-                  <div class="technique-item" style="display: flex; align-items: center; gap: 10px; padding: 10px 12px;">
+                ${curr.kihon.map((k, idx) => {
+                  const markKey = `kihon:${idx}`;
+                  const isMarked = getSelectedKihonMark(curr.kyuNumber) === markKey;
+                  const safeTech = String(k.technique || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                  return `
+                  <div class="technique-item ${isMarked ? 'kihon-selected' : ''}" data-kihon-mark="${markKey}" onclick="window.TKST_APP.toggleKihonMark(${curr.kyuNumber}, '${markKey}', this)" style="display: flex; align-items: center; gap: 10px; padding: 10px 12px;">
                     <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent-crimson); flex-shrink: 0;"></div>
                     <div style="flex: 1; min-width: 0;">
                       <div class="technique-name" style="display: flex; align-items: center; gap: 6px;">
@@ -5654,8 +5691,12 @@ function bootTkstApp() {
                         ${k.focus ? `<span style="color: #475569;">•</span><span style="color: var(--accent-gold); font-size: 0.76rem; white-space: nowrap;">${k.focus}</span>` : ''}
                       </div>
                     </div>
+                    <button type="button" class="btn-ver-tecnica" onclick="event.stopPropagation(); window.TKST_APP.openTechniqueDetailFromCurriculum('${safeTech}')" title="Ver imagem e detalhes da técnica">
+                      <i class="fas fa-eye"></i> Ver técnica
+                    </button>
                   </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             `}
           </div>
@@ -17882,6 +17923,140 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       } else {
         alert((res && res.error) || 'Erro ao restaurar faixa.');
       }
+    },
+
+    toggleKihonMark: (kyuNumber, markKey, rowEl) => {
+      const activeKey = setSelectedKihonMark(kyuNumber, markKey);
+      const root = document.getElementById('studyBody_kihon') || document;
+      root.querySelectorAll('[data-kihon-mark].kihon-selected').forEach(el => {
+        el.classList.remove('kihon-selected');
+      });
+      if (activeKey && rowEl) {
+        rowEl.classList.add('kihon-selected');
+      } else if (activeKey) {
+        const target = root.querySelector(`[data-kihon-mark="${activeKey}"]`);
+        if (target) target.classList.add('kihon-selected');
+      }
+    },
+
+    openTechniqueDetailFromCurriculum: (techName, preferredCat) => {
+      const rawName = String(techName || '').trim();
+      if (!rawName) return;
+
+      const matches = findGlossaryMatchesForTechnique(rawName, preferredCat);
+      if (matches.length === 1) {
+        window.TKST_APP.openGlossaryDetailModal(matches[0].cat, matches[0].term.japanese);
+        return;
+      }
+
+      const modalTitle = document.getElementById('detailModalTitle');
+      const modalBody = document.getElementById('detailModalBody');
+      if (!modalTitle || !modalBody) return;
+
+      const isAdmin = window.TKST_AUTH ? window.TKST_AUTH.isAdmin() : false;
+      const catMap = {
+        bases: 'Base (Dachi)',
+        defesas: 'Defesa (Uke)',
+        socosGolpes: 'Soco / Golpe (Tsuki/Uchi)',
+        chutes: 'Chute (Geri)',
+        comandosEContagem: 'Comando / Conceito'
+      };
+      const escJs = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+      if (matches.length > 1) {
+        modalTitle.innerHTML = `
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span class="badge badge-amarela" style="font-size: 0.72rem;">Combinação Kihon</span>
+            <span style="color: #FFF; font-weight: 700;">${escapeHtml(rawName)}</span>
+          </div>
+        `;
+        modalBody.innerHTML = `
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            ${matches.map(m => `
+              <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <div>
+                    <span class="badge badge-amarela" style="font-size: 0.66rem; margin-bottom: 4px; display: inline-block;">${catMap[m.cat] || 'Técnica'}</span>
+                    <div style="font-family: var(--font-heading); font-size: 1.05rem; color: #FFF; font-weight: 700;">
+                      ${escapeHtml(m.term.japanese)} ${m.term.kanji ? `<span style="font-family: var(--font-kanji); color: rgba(255,183,3,0.85);">(${escapeHtml(m.term.kanji)})</span>` : ''}
+                    </div>
+                    <div style="font-size: 0.8rem; color: #CBD5E1;">${escapeHtml(m.term.meaning || '')}</div>
+                  </div>
+                  <div style="display: inline-flex; gap: 6px; flex-shrink: 0;">
+                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.speakJapanese('${escJs(m.term.japanese)}')" style="background: rgba(255,183,3,0.15); border: 1px solid var(--accent-gold); color: #FFB703; font-size: 0.72rem; padding: 5px 8px;">
+                      <i class="fas fa-volume-up"></i>
+                    </button>
+                    ${isAdmin ? `
+                      <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openEditGlossaryTermModal('${m.cat}', '${escJs(m.term.japanese)}', true)" style="background: rgba(59,130,246,0.2); border: 1px solid var(--accent-blue); color: #60A5FA; font-size: 0.72rem; padding: 5px 8px;">
+                        <i class="fas fa-photo-video"></i>
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+                <div style="background: #080c14; border: 1px solid var(--border-color); border-radius: var(--radius-sm); overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 120px;">
+                  ${m.term.image ? `
+                    <img src="${m.term.image}" alt="${escapeHtml(m.term.japanese)}" style="max-height: 165px; width: 100%; object-fit: contain; padding: 4px;" onerror="this.onerror=null; this.src='assets/images/logo-tkst.png';">
+                  ` : `
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 110px; color: #94A3B8; padding: 14px; text-align: center; gap: 6px;">
+                      <i class="fas fa-image" style="font-size: 1.6rem; color: #64748B; opacity: 0.5;"></i>
+                      <span style="font-size: 0.8rem; color: #94A3B8;">Ainda sem imagem correspondente</span>
+                    </div>
+                  `}
+                </div>
+              </div>
+            `).join('')}
+            <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
+              Fechar
+            </button>
+          </div>
+        `;
+        document.getElementById('detailModal').classList.add('active');
+        return;
+      }
+
+      const fallbackCat = inferGlossaryCategory(rawName, preferredCat);
+      modalTitle.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="badge badge-amarela" style="font-size: 0.72rem;">${catMap[fallbackCat] || 'Técnica'}</span>
+          <span style="color: #FFF; font-weight: 700;">${escapeHtml(rawName)}</span>
+        </div>
+      `;
+      modalBody.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px;">
+            <h2 style="font-family: var(--font-heading); font-size: 1.2rem; color: #FFF; margin: 0 0 4px 0;">
+              ${escapeHtml(rawName)}
+            </h2>
+            <div style="font-size: 0.84rem; color: #E2E8F0;">
+              <strong>Técnica Shotokan:</strong> ${escapeHtml(rawName)}.
+            </div>
+            <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.speakJapanese('${escJs(rawName)}')" style="background: rgba(255, 183, 3, 0.15); border: 1px solid var(--accent-gold); color: #FFB703; font-size: 0.76rem; padding: 6px 10px; border-radius: var(--radius-sm);">
+                <i class="fas fa-volume-up"></i> Ouvir Pronúncia
+              </button>
+              ${isAdmin ? `
+                <button type="button" class="btn btn-sm btn-primary" onclick="window.TKST_APP.openAddGlossaryTermModal('${fallbackCat}'); setTimeout(() => { const jp = document.getElementById('newGlossaryJapanese'); if(jp) jp.value = '${escJs(rawName)}'; }, 100);" style="font-size: 0.76rem; padding: 6px 10px;">
+                  <i class="fas fa-camera"></i> Cadastrar Foto da Técnica
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="technique-media-card" style="padding: 10px 12px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
+            <div class="technique-image-container" style="background: #080c14; border: 1px dashed var(--border-color); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; padding: 20px; text-align: center; gap: 8px;">
+              <i class="fas fa-image" style="font-size: 2.2rem; color: #64748B; opacity: 0.5;"></i>
+              <span style="font-size: 0.88rem; color: #94A3B8; font-weight: 600;">Ainda sem imagem correspondente</span>
+            </div>
+          </div>
+
+          <div style="width: 100%;">
+            <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="width: 100%; padding: 10px; font-weight: 600; font-size: 0.84rem;">
+              Fechar
+            </button>
+          </div>
+        </div>
+      `;
+      document.getElementById('detailModal').classList.add('active');
     },
 
     openDachiDetailFromCurriculum: (baseName) => {
