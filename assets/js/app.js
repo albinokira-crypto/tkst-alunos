@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.26';
+  const APP_DISPLAY_VERSION = 'V-3.27';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -180,19 +180,18 @@ function bootTkstApp() {
     }, { passive: true });
   });
 
-  // Verificação periódica de nova versão no servidor (auto-upgrade seguro, silencioso e NÃO-DISRUPTIVO)
+  // Verificação periódica de nova versão no servidor (auto-upgrade rápido e seguro sem interromper provas/modais)
   async function checkAppVersionUpdate() {
     try {
-      // 1. NUNCA recarrega se o usuário estiver em qualquer modal, aba de estudo ou teste
       const omrModal = document.getElementById('examOmrScannerModal');
       const isOmrActive = !!omrModal && (omrModal.classList.contains('active') || omrModal.style.display !== 'none');
       const isAnyModalActive = !!document.querySelector('.modal-overlay.active, .modal-backdrop.active, .modal.active');
-      const isStudying = typeof currentTab !== 'undefined' && currentTab && currentTab !== 'dashboard';
-      if (isOmrActive || isAnyModalActive || isStudying || examPreviewGenerated || (typeof shouldSkipRerender === 'function' && shouldSkipRerender())) {
-        return;
-      }
+      const activeTab = typeof currentTab !== 'undefined' ? currentTab : '';
+      const isSafeTab = !activeTab || activeTab === 'dashboard' || activeTab === 'login';
+      const skipRerender = typeof shouldSkipRerender === 'function' && shouldSkipRerender();
+      const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender;
 
-      // Anti-loop guard: impede qualquer checagem repetitiva em menos de 180 segundos
+      // Anti-loop guard: impede recarregamentos repetitivos em menos de 180 segundos
       const lastReloadKey = 'tkst_last_ver_reload_ts';
       const lastReloadTime = Number(sessionStorage.getItem(lastReloadKey) || 0);
       if (Date.now() - lastReloadTime < 180000) {
@@ -210,11 +209,7 @@ function bootTkstApp() {
             appVersionBadgeEl.title = `Nova versão ${vData.version} disponível! Toque para atualizar.`;
           }
 
-          // Se estiver na tela inicial inativo por mais de 5 minutos, atualiza silenciosamente
-          const lastUserAction = Number(sessionStorage.getItem('tkst_last_user_action_ts') || 0);
-          const isIdleOnDashboard = currentTab === 'dashboard' && (Date.now() - lastUserAction > 300000);
-
-          if (isIdleOnDashboard) {
+          if (isSafeToAutoReload) {
             sessionStorage.setItem(lastReloadKey, String(Date.now()));
             if ('caches' in window) {
               try {
@@ -225,12 +220,12 @@ function bootTkstApp() {
             if ('serviceWorker' in navigator) {
               try {
                 const regs = await navigator.serviceWorker.getRegistrations();
-                regs.forEach(r => r.unregister());
+                await Promise.all(regs.map(r => r.unregister()));
               } catch (e) { }
             }
             window.location.reload(true);
           } else {
-            // Apenas notifica suavemente sem fechar telas nem interromper o usuário
+            // Se estiver em estudo, modal ou digitando, apenas atualiza o badge e notifica sem fechar a tela
             if (typeof showToast === 'function' && !sessionStorage.getItem('tkst_ver_toast_shown_' + vData.version)) {
               sessionStorage.setItem('tkst_ver_toast_shown_' + vData.version, '1');
               showToast(`✨ Nova versão ${vData.version} disponível! Toque na versão no menu lateral para atualizar quando terminar.`, 'info', 6000);
@@ -241,9 +236,9 @@ function bootTkstApp() {
     } catch (e) { }
   }
 
-  // Executa checagem suave após 60 segundos e depois a cada 180 segundos
-  setTimeout(checkAppVersionUpdate, 60000);
-  setInterval(checkAppVersionUpdate, 180000);
+  // Executa checagem rápida após 3.5 segundos e depois a cada 90 segundos
+  setTimeout(checkAppVersionUpdate, 3500);
+  setInterval(checkAppVersionUpdate, 90000);
 
   // =========================================================================
   // SISTEMA DE NOTIFICAÇÃO VISUAL (TOAST)
