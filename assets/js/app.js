@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.30';
+  const APP_DISPLAY_VERSION = 'V-3.31';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -10872,7 +10872,7 @@ function bootTkstApp() {
 
           <div id="kumiteSourceFileGroup" style="display: none; flex-direction: column; gap: 10px;">
             <input type="file" id="modalKumiteVideoFileInput" style="display: none;" onchange="window.TKST_APP.handleKumiteVideoFileSelected(this)">
-            <button type="button" onclick="document.getElementById('modalKumiteVideoFileInput').click()" style="width: 100%; padding: 14px 12px; border-radius: var(--radius-sm); border: 1.5px dashed rgba(255,183,3,0.45); background: rgba(255,183,3,0.07); color: #FFF; font-size: 0.86rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+            <button type="button" onclick="window.TKST_APP.pickKumiteVideoFile()" style="width: 100%; padding: 14px 12px; border-radius: var(--radius-sm); border: 1.5px dashed rgba(255,183,3,0.45); background: rgba(255,183,3,0.07); color: #FFF; font-size: 0.86rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
               <i class="fas fa-folder-open" style="color: var(--accent-gold); font-size: 1.1rem;"></i>
               <span>${isCloudFile ? 'Trocar Vídeo (Gerenciador de Arquivos)' : 'Abrir Gerenciador de Arquivos (Ver Nomes)'}</span>
             </button>
@@ -10982,12 +10982,39 @@ function bootTkstApp() {
         }
       }
     },
+    pickKumiteVideoFile: async () => {
+      const inputEl = document.getElementById('modalKumiteVideoFileInput');
+      if (typeof window.showOpenFilePicker === 'function') {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            id: 'tkst-kumite-videos',
+            startIn: 'videos',
+            multiple: false,
+            types: [{
+              description: 'Vídeos',
+              accept: {
+                'video/*': ['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.3gp', '.avi']
+              }
+            }]
+          });
+          if (handle) {
+            const file = await handle.getFile();
+            window.TKST_APP.handleKumiteVideoFileSelected({ files: [file] });
+          }
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      if (inputEl) inputEl.click();
+    },
     handleKumiteVideoFileSelected: (input) => {
       const file = input && input.files ? input.files[0] : null;
       if (!file) return;
 
       const isVideoFile = (file.type && file.type.startsWith('video/')) || /\.(mp4|webm|mov|m4v|3gp|mkv|avi)$/i.test(file.name || '');
       if (!isVideoFile) {
+        if (typeof input.value === 'string') input.value = '';
         alert('Selecione um arquivo de vídeo válido (MP4, MOV, WEBM).');
         return;
       }
