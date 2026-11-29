@@ -248,31 +248,48 @@ window.TKST_KUMITE = {
         ]
       },
       {
-        "attackName": "Yoko Geri Kekomi Chudan & Mawashi Geri Jodan",
+        "attackName": "Yoko Geri Kekomi (Chute Lateral Penetrante)",
         "variations": [
           {
             "number": 1,
-            "defense": "Haiwan Uke Jodan 90°",
-            "counter": "Gyaku Tsuki Chudan",
+            "defense": "Soto Uke",
+            "counter": "Gyaku Tsuki",
+            "stance": "Zenkutsu Dachi"
+          },
+          {
+            "number": 2,
+            "defense": "Haiwan Uke",
+            "counter": "Haito Uchi",
+            "stance": "Zenkutsu Dachi"
+          },
+          {
+            "number": 3,
+            "defense": "Ushiro Gedan Barai 90°",
+            "counter": "Kizame Yoko Geri + Yoko Empi (Kiba Dachi)",
+            "stance": "Kiba Dachi"
+          }
+        ]
+      },
+      {
+        "attackName": "Mawashi Geri Jodan (Chute Semicircular Alto)",
+        "variations": [
+          {
+            "number": 1,
+            "defense": "Jodan Uchi Uke 90°",
+            "counter": "Gyaku Tsuki",
             "stance": "Zenkutsu Dachi"
           },
           {
             "number": 2,
             "defense": "Heiko Shuto (Kiba Dachi) 135°",
-            "counter": "Yoko Empi Chudan (Kiba Dachi)",
+            "counter": "Yoko Empi (Kiba Dachi)",
             "stance": "Kiba Dachi"
           },
           {
             "number": 3,
-            "defense": "Soto Uke Chudan 135°",
-            "counter": "Kizame Mae Geri Chudan + Gyaku Tsuki Chudan",
+            "defense": "Soto Uke 135°",
+            "counter": "Kizame Mae Geri + Gyaku Tsuki",
             "stance": "Zenkutsu Dachi"
-          },
-          {
-            "number": 4,
-            "defense": "Ushiro Gedan Barai 90°",
-            "counter": "Kizame Yoko Geri Chudan + Yoko Empi Chudan (Kiba Dachi)",
-            "stance": "Kiba Dachi"
           }
         ]
       }
