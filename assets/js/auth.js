@@ -2375,17 +2375,21 @@
         }
         (cloudData.custom_glossary[cat] || []).forEach(t => {
           if (t && t.japanese && !localDeletedTerms.includes(t.japanese.toLowerCase().trim())) {
-            const existing = termMap.get(t.japanese.toLowerCase().trim());
+            const key = t.japanese.toLowerCase().trim();
+            const existing = termMap.get(key);
             if (!existing || !existing.updatedAt || (t.updatedAt && t.updatedAt >= existing.updatedAt)) {
-              termMap.set(t.japanese.toLowerCase().trim(), t);
+              const merged = (!t.image && existing && existing.image) ? { ...t, image: existing.image } : t;
+              termMap.set(key, merged);
             }
           }
         });
         (localGlossary[cat] || []).forEach(t => {
           if (t && t.japanese && !localDeletedTerms.includes(t.japanese.toLowerCase().trim())) {
-            const existing = termMap.get(t.japanese.toLowerCase().trim());
+            const key = t.japanese.toLowerCase().trim();
+            const existing = termMap.get(key);
             if (!existing || !existing.updatedAt || (t.updatedAt && t.updatedAt >= existing.updatedAt) || t._edited) {
-              termMap.set(t.japanese.toLowerCase().trim(), t);
+              const merged = (!t.image && existing && existing.image) ? { ...t, image: existing.image } : t;
+              termMap.set(key, merged);
             }
           }
         });
@@ -5385,13 +5389,15 @@
             });
           }
 
-          // 3. Termos salvos localmente
+          // 3. Termos salvos localmente (preserva imagens padrão caso o item salvo ainda não possua imagem)
           if (saved && Array.isArray(saved[cat])) {
             saved[cat].forEach(t => {
               if (t && t.japanese && !deletedTerms.includes(t.japanese.toLowerCase().trim())) {
-                const existing = termMap.get(t.japanese.toLowerCase().trim());
+                const key = t.japanese.toLowerCase().trim();
+                const existing = termMap.get(key);
                 if (!existing || !existing.updatedAt || (t.updatedAt && t.updatedAt >= existing.updatedAt) || t._edited) {
-                  termMap.set(t.japanese.toLowerCase().trim(), t);
+                  const merged = (!t.image && existing && existing.image) ? { ...t, image: existing.image } : t;
+                  termMap.set(key, merged);
                 }
               }
             });

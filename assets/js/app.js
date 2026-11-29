@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.34';
+  const APP_DISPLAY_VERSION = 'V-3.35';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -5343,14 +5343,27 @@ function bootTkstApp() {
       });
     });
 
-    // 1. Correspondência exata completa
+    const hasWordMatch = (haystack, needle) => {
+      if (!haystack || !needle) return false;
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp('(^|\\s)' + escaped + '(\\s|$)').test(haystack);
+    };
+
+    // 1. Correspondência exata completa (prioridade para o termo completo antes de remover altura)
     for (const c of candidates) {
-      if (c.variants.some(v => v === cleanFull || (cleanNoHeight && v === cleanNoHeight))) {
+      if (c.variants.some(v => v === cleanFull)) {
         return { cat: c.cat, term: c.term };
       }
     }
+    if (cleanNoHeight) {
+      for (const c of candidates) {
+        if (c.variants.some(v => v === cleanNoHeight)) {
+          return { cat: c.cat, term: c.term };
+        }
+      }
+    }
 
-    // 2. Correspondência mais longa contida na descrição da técnica (ex.: Gyaku Mawashi Geri > Mawashi Geri)
+    // 2. Correspondência por palavra mais longa contida na descrição da técnica (ex.: Gyaku Mawashi Geri > Mawashi Geri)
     let best = null;
     let bestScore = -1;
     const queries = [cleanFull, cleanNoHeight].filter(q => q && q.length >= 3);
@@ -5359,7 +5372,7 @@ function bootTkstApp() {
       for (const v of c.variants) {
         const vNoHeight = v.replace(/\b(jodan|chudan|gedan)\b/g, ' ').replace(/\s+/g, ' ').trim();
         for (const q of queries) {
-          if (q.includes(v) || (vNoHeight.length >= 5 && q.includes(vNoHeight))) {
+          if (hasWordMatch(q, v) || (vNoHeight.length >= 5 && hasWordMatch(q, vNoHeight))) {
             const lenScore = v.length * 10 + (c.term.image ? 5 : 0) - c.catPriority;
             if (lenScore > bestScore) {
               bestScore = lenScore;
@@ -5373,7 +5386,7 @@ function bootTkstApp() {
 
     // 3. Fallback quando o dicionário tem título composto (ex.: "Mae Geri Keage / Kekomi")
     for (const c of candidates) {
-      if (c.tFull.includes(cleanFull) || (cleanNoHeight && cleanNoHeight.length >= 5 && c.tFull.includes(cleanNoHeight))) {
+      if (hasWordMatch(c.tFull, cleanFull) || (cleanNoHeight && cleanNoHeight.length >= 5 && hasWordMatch(c.tFull, cleanNoHeight))) {
         return { cat: c.cat, term: c.term };
       }
     }

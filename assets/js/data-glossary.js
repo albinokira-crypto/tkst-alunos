@@ -171,6 +171,7 @@ window.TKST_GLOSSARY = {
       "hikite": "A mão de apoio se posiciona espalmada rente ao plexo solar (Suigetsu) com a palma para cima.",
       "breathing": "Respiração controlada com foco nos dedos e borda da mão (Ulnar).",
       "technicalTips": "A mão defensora bloqueia com a faca da mão formando um ângulo de 90° no cotovelo.",
+      "image": "assets/images/tecnicas/shodan/chudan-shuto-uke.jpg",
       "videoUrl": "https://www.youtube.com/embed/cM3O9D_m8dY"
     },
     {
@@ -181,87 +182,128 @@ window.TKST_GLOSSARY = {
     {
       "japanese": "Juji Uke (Jodan / Gedan)",
       "kanji": "十字受け",
-      "meaning": "Defesa em cruz com os punhos cruzados no nível alto (Jodan) ou baixo (Gedan)"
+      "meaning": "Defesa em cruz com os punhos cruzados no nível alto (Jodan) ou baixo (Gedan)",
+      "image": "assets/images/tecnicas/shodan/juji-uke-jodan.jpg"
+    },
+    {
+      "japanese": "Juji Uke Jodan",
+      "kanji": "上段十字受け",
+      "meaning": "Defesa em cruz no nível alto (Jodan) interceptando ataques ascendentes ou descendentes na cabeça",
+      "image": "assets/images/tecnicas/shodan/juji-uke-jodan.jpg"
+    },
+    {
+      "japanese": "Juji Uke Gedan",
+      "kanji": "下段十字受け",
+      "meaning": "Defesa em cruz no nível baixo (Gedan) interceptando chutes frontais com os punhos cruzados",
+      "image": "assets/images/tecnicas/shodan/juji-uke-gedan.jpg"
     },
     {
       "japanese": "Manji Uke",
       "kanji": "卍受け",
-      "meaning": "Defesa em formato de suástica/redemoinho (Jodan Uchi Uke superior + Gedan Barai posterior)"
+      "meaning": "Defesa em formato de suástica/redemoinho (Jodan Uchi Uke superior + Gedan Barai posterior)",
+      "image": "assets/images/tecnicas/shodan/manji-uke.jpg"
     },
     {
       "japanese": "Mawashi Uke",
       "kanji": "回し受け",
-      "meaning": "Defesa circular dupla em Sanchin Dachi (Migi e Hidari) unindo deflexão e respiração Ibuki"
+      "meaning": "Defesa circular dupla em Sanchin Dachi (Migi e Hidari) unindo deflexão e respiração Ibuki",
+      "image": "assets/images/tecnicas/shodan/mawashi-uke.jpg"
     },
     {
       "japanese": "Sochin Uke",
       "kanji": "壮鎮受け",
-      "meaning": "Defesa combinada em Fudo Dachi unindo Soto Uke no nível médio e Gedan Barai lateral"
+      "meaning": "Defesa combinada em Fudo Dachi unindo Soto Uke no nível médio e Gedan Barai lateral",
+      "image": "assets/images/tecnicas/shodan/sochin-uke.jpg"
     },
     {
-      "japanese": "Kakiwake Uke / Kake Wake",
+      "japanese": "Kakiwake Uke / Kake Wake Uke",
       "kanji": "掻き分け受け",
-      "meaning": "Defesa de abertura em cunha para desvencilhar agarrões duplos no colarinho"
+      "meaning": "Defesa de abertura em cunha para desvencilhar agarrões duplos no colarinho",
+      "image": "assets/images/tecnicas/shodan/kake-wake-uke.jpg"
     },
     {
       "japanese": "Haiwan Uke (Jodan / Chudan)",
       "kanji": "背腕受け",
-      "meaning": "Defesa com as costas e dorso do antebraço desviando a linha de ataque"
+      "meaning": "Defesa com as costas e dorso do antebraço desviando a linha de ataque",
+      "image": "assets/images/tecnicas/shodan/haiwan-uke-jodan.jpg"
+    },
+    {
+      "japanese": "Haiwan Uke Jodan",
+      "kanji": "上段背腕受け",
+      "meaning": "Defesa no nível alto (Jodan) utilizando o dorso do antebraço",
+      "image": "assets/images/tecnicas/shodan/haiwan-uke-jodan.jpg"
+    },
+    {
+      "japanese": "Haiwan Uke Chudan",
+      "kanji": "中段背腕受け",
+      "meaning": "Defesa no nível médio (Chudan) utilizando o dorso do antebraço",
+      "image": "assets/images/tecnicas/shodan/haiwan-uke-chudan.jpg"
     },
     {
       "japanese": "Haiwan Sokumen Jodan Age Uke",
       "kanji": "背腕側面受け",
-      "meaning": "Defesa lateral ascendente com o dorso do antebraço protegendo o flanco da cabeça"
+      "meaning": "Defesa lateral ascendente com o dorso do antebraço protegendo o flanco da cabeça",
+      "image": "assets/images/tecnicas/shodan/haiwan-sokumen-jodan-age-uke.jpg"
     },
     {
       "japanese": "Haiwan Sokumen Jodan Shuto Uke",
       "kanji": "背腕側面手刀受け",
-      "meaning": "Defesa lateral com a faca da mão protegendo a linha lateral superior"
+      "meaning": "Defesa lateral com a faca da mão protegendo a linha lateral superior",
+      "image": "assets/images/tecnicas/shodan/haiwan-sokumen-jodan-shuto-uke.jpg"
     },
     {
       "japanese": "Haishu Uke",
       "kanji": "背手受け",
-      "meaning": "Defesa com o dorso (costas) da mão aberta"
+      "meaning": "Defesa com o dorso (costas) da mão aberta",
+      "image": "assets/images/tecnicas/shodan/haishu-uke.jpg"
     },
     {
       "japanese": "Teisho Uke",
       "kanji": "手掌受け",
-      "meaning": "Defesa amortecedora com o calcanhar da palma da mão"
+      "meaning": "Defesa amortecedora com o calcanhar da palma da mão",
+      "image": "assets/images/tecnicas/shodan/teisho-uke.jpg"
     },
     {
       "japanese": "Sukui Uke",
       "kanji": "掬い受け",
-      "meaning": "Defesa em concha / colher (captura e elevação de chute do adversário)"
+      "meaning": "Defesa em concha / colher (captura e elevação de chute do adversário)",
+      "image": "assets/images/tecnicas/shodan/sukui-uke.jpg"
     },
     {
       "japanese": "Nagashi Uke",
       "kanji": "流し受け",
-      "meaning": "Defesa deslizante e fluida que conduz e dissipa a energia do golpe adversário"
+      "meaning": "Defesa deslizante e fluida que conduz e dissipa a energia do golpe adversário",
+      "image": "assets/images/tecnicas/shodan/nagashi-uke.jpg"
     },
     {
       "japanese": "Osae Uke",
       "kanji": "押さえ受け",
-      "meaning": "Defesa pressionante de contenção para baixo controlando o membro do oponente"
+      "meaning": "Defesa pressionante de contenção para baixo controlando o membro do oponente",
+      "image": "assets/images/tecnicas/shodan/osae-uke.jpg"
     },
     {
       "japanese": "Gedan Uke",
       "kanji": "下段受け",
-      "meaning": "Defesa direta com o antebraço no nível baixo"
+      "meaning": "Defesa direta com o antebraço no nível baixo",
+      "image": "assets/images/tecnicas/shodan/gedan-uke.jpg"
     },
     {
       "japanese": "Harai Uke",
       "kanji": "払い受け",
-      "meaning": "Defesa em varredura circular contínua"
+      "meaning": "Defesa em varredura circular contínua",
+      "image": "assets/images/tecnicas/shodan/harai-uke.jpg"
     },
     {
       "japanese": "Seiryuto Uke",
       "kanji": "青竜刀受け",
-      "meaning": "Defesa com a base do bordo inferior da palma (mandíbula do boi)"
+      "meaning": "Defesa com a base do bordo inferior da palma (mandíbula do boi)",
+      "image": "assets/images/tecnicas/shodan/seiryuto-uke.jpg"
     },
     {
       "japanese": "Hirate Uke",
       "kanji": "平手受け",
-      "meaning": "Defesa suave com a mão espalmada amortecendo o impacto"
+      "meaning": "Defesa suave com a mão espalmada amortecendo o impacto",
+      "image": "assets/images/tecnicas/shodan/hirate-uke.jpg"
     }
   ],
   "socosGolpes": [
@@ -307,19 +349,33 @@ window.TKST_GLOSSARY = {
       "meaning": "Sequência clássica de três socos potentes (Oi Tsuki + 2 Gyaku Tsuki)"
     },
     {
+      "japanese": "Gyaku Sanbon Tsuki",
+      "kanji": "逆三本突き",
+      "meaning": "Sequência tripla iniciada com soco contrário seguido de mais dois socos contínuos"
+    },
+    {
       "japanese": "Tate Tsuki",
       "kanji": "縦突き",
-      "meaning": "Soco com o punho na vertical (polegar posicionado para cima)"
+      "meaning": "Soco com o punho na vertical (polegar posicionado para cima)",
+      "image": "assets/images/tecnicas/shodan/tate-tsuki.jpg"
     },
     {
       "japanese": "Ura Tsuki",
       "kanji": "裏突き",
-      "meaning": "Soco curto ascendente com a palma do punho voltada para cima (gancho corporal curto)"
+      "meaning": "Soco curto ascendente com a palma do punho voltada para cima (gancho corporal curto)",
+      "image": "assets/images/tecnicas/shodan/ura-tsuki.jpg"
     },
     {
       "japanese": "Mawashi Tsuki",
       "kanji": "回し突き",
-      "meaning": "Soco circular em trajetória curva contornando a guarda do adversário"
+      "meaning": "Soco circular em trajetória curva contornando a guarda do adversário",
+      "image": "assets/images/tecnicas/shodan/mawashi-tsuki.jpg"
+    },
+    {
+      "japanese": "Age Tsuki",
+      "kanji": "揚げ突き",
+      "meaning": "Soco ascendente de baixo para cima direcionado ao queixo ou plexo",
+      "image": "assets/images/tecnicas/shodan/age-tsuki.jpg"
     },
     {
       "japanese": "Kage Tsuki",
@@ -329,47 +385,56 @@ window.TKST_GLOSSARY = {
     {
       "japanese": "Yama Tsuki",
       "kanji": "山突き",
-      "meaning": "Soco duplo em formato da letra U / montanha (um punho em Jodan e outro em Gedan/Chudan)"
+      "meaning": "Soco duplo em formato da letra U / montanha (um punho em Jodan e outro em Gedan/Chudan)",
+      "image": "assets/images/tecnicas/shodan/yama-tsuki.jpg"
     },
     {
       "japanese": "Awase Tsuki",
       "kanji": "合わせ突き",
-      "meaning": "Soco duplo paralelo simultâneo combinando os dois punhos"
+      "meaning": "Soco duplo paralelo simultâneo combinando os dois punhos",
+      "image": "assets/images/tecnicas/shodan/awase-tsuki.jpg"
     },
     {
       "japanese": "Morote Tsuki",
       "kanji": "諸手突き",
-      "meaning": "Soco duplo frontal desferido simultaneamente com os dois punhos fechados"
+      "meaning": "Soco duplo frontal desferido simultaneamente com os dois punhos fechados",
+      "image": "assets/images/tecnicas/shodan/morote-tsuki.jpg"
     },
     {
       "japanese": "Yumi Tsuki",
       "kanji": "弓突き",
-      "meaning": "Soco disparado com puxada em arco retesado"
+      "meaning": "Soco disparado com puxada em arco retesado",
+      "image": "assets/images/tecnicas/shodan/yumi-tsuki.jpg"
     },
     {
       "japanese": "Otoshi Tsuki",
       "kanji": "落とし突き",
-      "meaning": "Soco vertical descendente de cima para baixo"
+      "meaning": "Soco vertical descendente de cima para baixo",
+      "image": "assets/images/tecnicas/shodan/otoshi-tsuki.jpg"
     },
     {
       "japanese": "Shihon Nukite",
       "kanji": "四本貫手",
-      "meaning": "Estocada penetrante com as pontas de quatro dedos retos e unidos"
+      "meaning": "Estocada penetrante com as pontas de quatro dedos retos e unidos",
+      "image": "assets/images/tecnicas/shodan/shihon-nukite.jpg"
     },
     {
       "japanese": "Nihon Nukite",
       "kanji": "二本貫手",
-      "meaning": "Estocada de dois dedos em forquilha direcionada aos olhos ou garganta"
+      "meaning": "Estocada de dois dedos em forquilha direcionada aos olhos ou garganta",
+      "image": "assets/images/tecnicas/shodan/nihon-nukite.jpg"
     },
     {
       "japanese": "Ippon Nukite",
       "kanji": "一本貫手",
-      "meaning": "Estocada precisa com o dedo indicador reforçado nos pontos vitais (Kyusho)"
+      "meaning": "Estocada precisa com o dedo indicador reforçado nos pontos vitais (Kyusho)",
+      "image": "assets/images/tecnicas/shodan/ippon-nukite.jpg"
     },
     {
       "japanese": "Hiraken",
       "kanji": "平拳",
-      "meaning": "Golpe com as primeiras articulações dos dedos dobrados na horizontal"
+      "meaning": "Golpe com as primeiras articulações dos dedos dobrados na horizontal",
+      "image": "assets/images/tecnicas/shodan/hiraken.jpg"
     },
     {
       "japanese": "Uraken Uchi",
@@ -379,7 +444,8 @@ window.TKST_GLOSSARY = {
     {
       "japanese": "Tetsui Uchi (Tettsui)",
       "kanji": "鉄槌打ち",
-      "meaning": "Golpe com a base do punho fechado (martelo de ferro)"
+      "meaning": "Golpe com a base do punho fechado (martelo de ferro)",
+      "image": "assets/images/tecnicas/shodan/tettsui-uchi.jpg"
     },
     {
       "japanese": "Shuto Uchi",
@@ -389,32 +455,50 @@ window.TKST_GLOSSARY = {
     {
       "japanese": "Haito Uchi",
       "kanji": "背刀打ち",
-      "meaning": "Golpe com a borda interna da mão aberta (lado do polegar / dorso da espada)"
+      "meaning": "Golpe com a borda interna da mão aberta (lado do polegar / dorso da espada)",
+      "image": "assets/images/tecnicas/shodan/haito-uchi.jpg"
     },
     {
       "japanese": "Ura Haito Uchi",
       "kanji": "裏背刀打ち",
-      "meaning": "Golpe reverso com a borda interna da mão aberta em arco invertido"
+      "meaning": "Golpe reverso com a borda interna da mão aberta em arco invertido",
+      "image": "assets/images/tecnicas/shodan/ura-haito-uchi.jpg"
     },
     {
       "japanese": "Teisho Uchi (Jodan / Chudan)",
       "kanji": "手掌打ち",
-      "meaning": "Golpe de percussão com o calcanhar da palma da mão"
+      "meaning": "Golpe de percussão com o calcanhar da palma da mão",
+      "image": "assets/images/tecnicas/shodan/teisho-uchi-jodan.jpg"
+    },
+    {
+      "japanese": "Teisho Uchi Jodan",
+      "kanji": "上段手掌打ち",
+      "meaning": "Golpe de percussão com a base da palma direcionado ao nível alto (rosto/queixo)",
+      "image": "assets/images/tecnicas/shodan/teisho-uchi-jodan.jpg"
+    },
+    {
+      "japanese": "Teisho Uchi Chudan",
+      "kanji": "中段手掌打ち",
+      "meaning": "Golpe de percussão com a base da palma direcionado ao nível médio (tronco/plexo)",
+      "image": "assets/images/tecnicas/shodan/teisho-uchi-chudan.jpg"
     },
     {
       "japanese": "Haishu Uchi",
       "kanji": "背手打ち",
-      "meaning": "Golpe com o dorso da mão aberta"
+      "meaning": "Golpe com o dorso da mão aberta",
+      "image": "assets/images/tecnicas/shodan/haishu-uchi.jpg"
     },
     {
       "japanese": "Washide",
       "kanji": "鷲手",
-      "meaning": "Golpe com os cinco dedos unidos em bico de águia"
+      "meaning": "Golpe com os cinco dedos unidos em bico de águia",
+      "image": "assets/images/tecnicas/shodan/washide.jpg"
     },
     {
       "japanese": "Keito Uchi",
       "kanji": "鶏頭打ち",
-      "meaning": "Golpe com a articulação da base do polegar (cabeça de galo)"
+      "meaning": "Golpe com a articulação da base do polegar (cabeça de galo)",
+      "image": "assets/images/tecnicas/shodan/keito-uchi.jpg"
     },
     {
       "japanese": "Yoko Empi Uchi",
@@ -490,62 +574,74 @@ window.TKST_GLOSSARY = {
     {
       "japanese": "Ushiro Geri",
       "kanji": "後ろ蹴り",
-      "meaning": "Chute reto penetrante para trás atingindo com o calcanhar (Kakato)"
+      "meaning": "Chute reto penetrante para trás atingindo com o calcanhar (Kakato)",
+      "image": "assets/images/tecnicas/shodan/ushiro-geri.jpg"
     },
     {
       "japanese": "Ura Mawashi Geri",
       "kanji": "裏回し蹴り",
-      "meaning": "Chute circular em gancho reverso atingindo com a sola ou calcanhar"
+      "meaning": "Chute circular em gancho reverso atingindo com a sola ou calcanhar",
+      "image": "assets/images/tecnicas/shodan/ura-mawashi-geri.jpg"
     },
     {
       "japanese": "Ushiro Ura Mawashi Geri",
       "kanji": "後ろ裏回し蹴り",
-      "meaning": "Chute giratório de 360 graus com rotação completa e impacto de calcanhar"
+      "meaning": "Chute giratório de 360 graus com rotação completa e impacto de calcanhar",
+      "image": "assets/images/tecnicas/shodan/ushiro-ura-mawashi.jpg"
     },
     {
       "japanese": "Mikazuki Geri",
       "kanji": "三日月蹴り",
-      "meaning": "Chute em arco crescente em meia-lua com a planta do pé (Teisoku)"
+      "meaning": "Chute em arco crescente em meia-lua com a planta do pé (Teisoku)",
+      "image": "assets/images/tecnicas/shodan/mikazuki-geri.jpg"
     },
     {
       "japanese": "Kakuto Geri (Axe Kick)",
       "kanji": "踵落とし蹴り",
-      "meaning": "Chute em machado descendente esmagando o alvo com o calcanhar"
+      "meaning": "Chute em machado descendente esmagando o alvo com o calcanhar",
+      "image": "assets/images/tecnicas/shodan/kakuto-geri.jpg"
     },
     {
       "japanese": "Mae Tobi Geri",
       "kanji": "前飛び蹴り",
-      "meaning": "Chute frontal voador/saltado em impulsão aérea"
+      "meaning": "Chute frontal voador/saltado em impulsão aérea",
+      "image": "assets/images/tecnicas/shodan/mae-tobi-geri.jpg"
     },
     {
       "japanese": "Yoko Tobi Geri",
       "kanji": "横飛び蹴り",
-      "meaning": "Chute lateral voador executado em pleno ar com a faca do pé"
+      "meaning": "Chute lateral voador executado em pleno ar com a faca do pé",
+      "image": "assets/images/tecnicas/shodan/yoko-tobi-geri.jpg"
     },
     {
       "japanese": "Tobi Mawashi Geri",
       "kanji": "飛び回し蹴り",
-      "meaning": "Chute circular saltado / voador"
+      "meaning": "Chute circular saltado / voador",
+      "image": "assets/images/tecnicas/shodan/tobi-mawashi-geri.jpg"
     },
     {
       "japanese": "Nidan Geri",
       "kanji": "二段蹴り",
-      "meaning": "Dois chutes frontais aéreos sucessivos no mesmo salto (Chudan seguido de Jodan)"
+      "meaning": "Dois chutes frontais aéreos sucessivos no mesmo salto (Chudan seguido de Jodan)",
+      "image": "assets/images/tecnicas/shodan/nidan-geri.jpg"
     },
     {
       "japanese": "Fumikomi Geri",
       "kanji": "踏み込み蹴り",
-      "meaning": "Chute pisante / esmagador contra joelho, tíbia ou peito do pé do oponente"
+      "meaning": "Chute pisante / esmagador contra joelho, tíbia ou peito do pé do oponente",
+      "image": "assets/images/tecnicas/shodan/fumikomi-geri.jpg"
     },
     {
       "japanese": "Kin Geri",
       "kanji": "金的蹴り",
-      "meaning": "Chute chicoteado fulminante nos genitais com o peito do pé"
+      "meaning": "Chute chicoteado fulminante nos genitais com o peito do pé",
+      "image": "assets/images/tecnicas/shodan/kin-geri.jpg"
     },
     {
       "japanese": "Hiza Geri",
       "kanji": "膝蹴り",
-      "meaning": "Golpe potente com a ponta do joelho em elevação ou projeção frontal"
+      "meaning": "Golpe potente com a ponta do joelho em elevação ou projeção frontal",
+      "image": "assets/images/tecnicas/shodan/hiza-geri.jpg"
     },
     {
       "japanese": "Kizami Geri",
