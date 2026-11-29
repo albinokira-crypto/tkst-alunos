@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.28';
+  const APP_DISPLAY_VERSION = 'V-3.29';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -998,6 +998,26 @@ function bootTkstApp() {
     return match ? match[1] : null;
   }
 
+  function canManageKumiteVideos() {
+    return !!(window.TKST_AUTH && (
+      (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
+      (typeof window.TKST_AUTH.isMasterAdmin === 'function' && window.TKST_AUTH.isMasterAdmin())
+    ));
+  }
+
+  function getOptimizedVideoUrl(url) {
+    if (!url || typeof url !== 'string') return url;
+    if (url.includes('res.cloudinary.com') && url.includes('/video/upload/')) {
+      if (/\/video\/upload\/[^/]*(vc_|q_auto|w_|f_)/.test(url)) {
+        return url;
+      }
+      return url
+        .replace('/video/upload/', '/video/upload/f_mp4,vc_auto,q_auto:good,w_720,c_limit/')
+        .replace(/\.(webm|mov|avi|mkv|ogg|m4v)(\?.*)?$/i, '.mp4$2');
+    }
+    return url;
+  }
+
   function getEmbedUrl(rawUrl) {
     if (!rawUrl) return { type: 'none', url: '', rawUrl: '' };
     let url = rawUrl.trim();
@@ -1042,12 +1062,13 @@ function bootTkstApp() {
       };
     }
 
-    // 4. Direct Video Files (.mp4, .webm, .ogg, .mov, .m4v, blob:, local)
-    if (url.match(/\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i) || url.startsWith('blob:') || url.startsWith('data:video/') || url.startsWith('videos/')) {
+    // 4. Direct Video Files (.mp4, .webm, .ogg, .mov, .m4v, .3gp, .mkv, blob:, local, Cloudinary)
+    if (url.match(/\.(mp4|webm|ogg|mov|m4v|3gp|mkv)(\?.*)?$/i) || url.startsWith('blob:') || url.startsWith('data:video/') || url.startsWith('videos/') || (url.includes('res.cloudinary.com') && url.includes('/video/'))) {
+      const optimizedUrl = getOptimizedVideoUrl(url);
       return {
         type: 'video',
-        url: url,
-        rawUrl: url
+        url: optimizedUrl,
+        rawUrl: optimizedUrl
       };
     }
 
@@ -1073,8 +1094,7 @@ function bootTkstApp() {
     const embed = getEmbedUrl(rawUrl);
     if (embed.type === 'video') {
       container.innerHTML = `
-        <video controls autoplay playsinline style="width: 100%; max-height: 70vh; background: #000; display: block; border-radius: var(--radius-sm);">
-          <source src="${embed.url}" type="video/mp4">
+        <video controls autoplay playsinline preload="metadata" src="${embed.url}" style="width: 100%; max-height: 70vh; background: #000; display: block; border-radius: var(--radius-sm);">
           Seu navegador não suporta a reprodução direta deste vídeo.
         </video>
       `;
@@ -6186,6 +6206,17 @@ function bootTkstApp() {
   // =========================================================================
   const openKumiteSections = new Set();
   const openKumiteSubSections = new Set();
+  let activeKumiteSourceMode = 'url';
+  let activeKumiteVideoFile = null;
+  let activeKumiteVideoPreviewUrl = null;
+
+  function resetKumiteFileState() {
+    activeKumiteVideoFile = null;
+    if (activeKumiteVideoPreviewUrl) {
+      try { URL.revokeObjectURL(activeKumiteVideoPreviewUrl); } catch (e) { }
+      activeKumiteVideoPreviewUrl = null;
+    }
+  }
 
   function renderKumiteVideoAction(partKey, defaultTitle, defaultDesc = '') {
     const videos = (window.TKST_AUTH && window.TKST_AUTH.getCustomKumiteVideos)
@@ -6193,7 +6224,7 @@ function bootTkstApp() {
       : {};
     const item = videos[partKey];
     const hasVideo = !!(item && item.url && item.url.trim());
-    const isAdmin = window.TKST_AUTH && window.TKST_AUTH.isAdmin && window.TKST_AUTH.isAdmin();
+    const isAdmin = canManageKumiteVideos();
 
     const safeTitle = (item?.title || defaultTitle || 'Vídeo Demonstrativo de Kumite').replace(/'/g, "\\'");
     const safeDesc = (item?.description || defaultDesc || '').replace(/'/g, "\\'");
@@ -6217,26 +6248,28 @@ function bootTkstApp() {
       `;
     }
 
-    html += `<div style="display: inline-flex; align-items: center; gap: 6px; margin-left: auto;">`;
-    if (hasVideo) {
-      html += `
-        <button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); window.TKST_APP.openKumiteVideoModal('${partKey}', '${safeTitle}', '${safeDesc}')" title="Alterar Link do Vídeo" style="font-size: 0.75rem; padding: 5px 10px; color: var(--accent-gold); border-color: rgba(245,190,0,0.35); background: rgba(245,190,0,0.08);">
-          <i class="fas fa-link"></i> ${isAdmin ? 'Editar Link' : 'Configurar Link'}
-        </button>
-        ${isAdmin ? `
-          <button type="button" class="btn btn-sm btn-danger" onclick="event.stopPropagation(); window.TKST_APP.deleteKumiteVideo('${partKey}')" title="Remover Link do Vídeo" style="font-size: 0.75rem; padding: 5px 8px;">
+    if (isAdmin) {
+      html += `<div style="display: inline-flex; align-items: center; gap: 6px; margin-left: auto;">`;
+      if (hasVideo) {
+        html += `
+          <button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); window.TKST_APP.openKumiteVideoModal('${partKey}', '${safeTitle}', '${safeDesc}')" title="Alterar Vídeo (Link ou Arquivo do Celular)" style="font-size: 0.75rem; padding: 5px 10px; color: var(--accent-gold); border-color: rgba(245,190,0,0.35); background: rgba(245,190,0,0.08);">
+            <i class="fas fa-video"></i> Editar Vídeo
+          </button>
+          <button type="button" class="btn btn-sm btn-danger" onclick="event.stopPropagation(); window.TKST_APP.deleteKumiteVideo('${partKey}')" title="Remover Vídeo" style="font-size: 0.75rem; padding: 5px 8px;">
             <i class="fas fa-trash"></i>
           </button>
-        ` : ''}
-      `;
-    } else {
-      html += `
-        <button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); window.TKST_APP.openKumiteVideoModal('${partKey}', '${safeTitle}', '${safeDesc}')" title="Adicionar Link de Vídeo Demonstrativo" style="font-size: 0.75rem; padding: 5px 12px; color: #FFF; background: rgba(255,255,255,0.06); border-color: var(--border-color);">
-          <i class="fas fa-plus-circle" style="color: var(--accent-gold); margin-right: 4px;"></i> Adicionar Link de Vídeo
-        </button>
-      `;
+        `;
+      } else {
+        html += `
+          <button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); window.TKST_APP.openKumiteVideoModal('${partKey}', '${safeTitle}', '${safeDesc}')" title="Adicionar Vídeo Demonstrativo (Link ou Arquivo do Celular)" style="font-size: 0.75rem; padding: 5px 12px; color: #FFF; background: rgba(255,255,255,0.06); border-color: var(--border-color);">
+            <i class="fas fa-plus-circle" style="color: var(--accent-gold); margin-right: 4px;"></i> Adicionar Vídeo
+          </button>
+        `;
+      }
+      html += `</div>`;
     }
-    html += `</div></div>`;
+
+    html += `</div>`;
 
     return html;
   }
@@ -9162,19 +9195,220 @@ function bootTkstApp() {
   }
 
   // =========================================================================
+  // COMPRESSÃO DE VÍDEO PARA CELULAR (Canvas + MediaRecorder até 720p leve)
+  // =========================================================================
+  async function compressVideoForMobile(file, onProgress) {
+    if (!file || file.size <= 3 * 1024 * 1024) {
+      return { file, compressed: false, originalSize: file ? file.size : 0, compressedSize: file ? file.size : 0 };
+    }
+    if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+      return { file, compressed: false, originalSize: file.size, compressedSize: file.size };
+    }
+
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=h264',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp8',
+      'video/webm'
+    ];
+    const selectedMime = mimeCandidates.find(m => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m));
+    if (!selectedMime) {
+      return { file, compressed: false, originalSize: file.size, compressedSize: file.size };
+    }
+
+    return new Promise((resolve) => {
+      const video = document.createElement('video');
+      const objUrl = URL.createObjectURL(file);
+      let rafId = null;
+      let timeoutId = null;
+      let audioCtx = null;
+      let recorder = null;
+      let combinedStream = null;
+      let finished = false;
+
+      const cleanup = () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        if (timeoutId) clearTimeout(timeoutId);
+        try { video.pause(); } catch (e) { }
+        try { video.removeAttribute('src'); video.load(); } catch (e) { }
+        try { URL.revokeObjectURL(objUrl); } catch (e) { }
+        if (combinedStream) {
+          combinedStream.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
+        }
+        if (audioCtx && audioCtx.state !== 'closed') {
+          try { audioCtx.close(); } catch (e) { }
+        }
+      };
+
+      const finish = (result) => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        resolve(result);
+      };
+
+      const fallbackOriginal = () => finish({
+        file,
+        compressed: false,
+        originalSize: file.size,
+        compressedSize: file.size
+      });
+
+      timeoutId = setTimeout(fallbackOriginal, 12000);
+
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.crossOrigin = 'anonymous';
+      video.onerror = fallbackOriginal;
+
+      video.onloadedmetadata = async () => {
+        clearTimeout(timeoutId);
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const duration = video.duration;
+        if (!vw || !vh || !isFinite(duration) || duration <= 0 || duration > 360) {
+          fallbackOriginal();
+          return;
+        }
+
+        const minSide = Math.min(vw, vh);
+        const scale = minSide > 720 ? (720 / minSide) : 1;
+        const targetW = Math.max(2, Math.round(vw * scale) & ~1);
+        const targetH = Math.max(2, Math.round(vh * scale) & ~1);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) {
+          fallbackOriginal();
+          return;
+        }
+
+        try {
+          const canvasStream = canvas.captureStream(24);
+          const tracks = [...canvasStream.getVideoTracks()];
+
+          // Tenta capturar áudio silenciosamente sem vazar som no alto-falante durante a compressão
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              audioCtx = new AudioCtx();
+              const srcNode = audioCtx.createMediaElementSource(video);
+              const destNode = audioCtx.createMediaStreamDestination();
+              srcNode.connect(destNode);
+              destNode.stream.getAudioTracks().forEach(t => tracks.push(t));
+            }
+          } catch (audioErr) {
+            video.muted = true;
+          }
+
+          combinedStream = new MediaStream(tracks);
+          const recOpts = {
+            mimeType: selectedMime,
+            videoBitsPerSecond: 1050000,
+            audioBitsPerSecond: 64000
+          };
+          try {
+            recorder = new MediaRecorder(combinedStream, recOpts);
+          } catch (optErr) {
+            recorder = new MediaRecorder(combinedStream, { mimeType: selectedMime });
+          }
+
+          const chunks = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+          recorder.onerror = fallbackOriginal;
+          recorder.onstop = () => {
+            const cleanMime = selectedMime.split(';')[0];
+            const blob = new Blob(chunks, { type: cleanMime });
+            if (blob.size > 10000 && blob.size < file.size * 0.90) {
+              const ext = cleanMime.includes('mp4') ? '.mp4' : '.webm';
+              const baseName = (file.name || 'kumite_video').replace(/\.[^/.]+$/, '');
+              const outFile = new File([blob], baseName + '_tkst' + ext, { type: cleanMime });
+              if (onProgress) onProgress(100);
+              finish({
+                file: outFile,
+                compressed: true,
+                originalSize: file.size,
+                compressedSize: outFile.size
+              });
+            } else {
+              fallbackOriginal();
+            }
+          };
+
+          timeoutId = setTimeout(() => {
+            if (recorder && recorder.state === 'recording') {
+              try { recorder.stop(); } catch (e) { fallbackOriginal(); }
+            } else {
+              fallbackOriginal();
+            }
+          }, Math.round((duration * 2.5 + 15) * 1000));
+
+          let lastPct = -1;
+          const drawLoop = () => {
+            if (finished) return;
+            if (!video.paused && !video.ended) {
+              ctx.drawImage(video, 0, 0, targetW, targetH);
+              if (onProgress && duration > 0) {
+                const pct = Math.min(99, Math.max(0, Math.round((video.currentTime / duration) * 100)));
+                if (pct !== lastPct) {
+                  lastPct = pct;
+                  onProgress(pct);
+                }
+              }
+              rafId = requestAnimationFrame(drawLoop);
+            }
+          };
+
+          video.onended = () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            if (recorder && recorder.state === 'recording') {
+              try { recorder.stop(); } catch (e) { fallbackOriginal(); }
+            }
+          };
+
+          recorder.start(500);
+          try {
+            await video.play();
+          } catch (playErr) {
+            video.muted = true;
+            await video.play();
+          }
+          drawLoop();
+        } catch (err) {
+          fallbackOriginal();
+        }
+      };
+
+      video.src = objUrl;
+    });
+  }
+
+  // =========================================================================
   // CLOUDINARY — Upload externo gratuito (sem gastar Vercel/GitHub)
   // Arquivos ficam no servidor do Cloudinary, acessíveis de qualquer celular
   // =========================================================================
-  async function uploadToCloudinary(file, onProgress) {
+  async function uploadToCloudinary(file, onProgress, options = {}) {
     const CLOUD_NAME = 'pjviqlqu';
     const UPLOAD_PRESET = 'tkst_alunos';
-    const resourceType = file.type.startsWith('video/') ? 'video' : 'image';
+    const isVideo = options.resourceType === 'video' ||
+      (file.type && file.type.startsWith('video/')) ||
+      /\.(mp4|webm|mov|m4v|3gp|mkv|avi)$/i.test(file.name || '');
+    const resourceType = isVideo ? 'video' : 'image';
+    const folder = options.folder || 'tkst-alunos';
     const endpoint = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
 
     const formData = new FormData();
     formData.append('file', file);
     formData.append('upload_preset', UPLOAD_PRESET);
-    formData.append('folder', 'tkst-alunos');
+    formData.append('folder', folder);
 
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -9198,11 +9432,18 @@ function bootTkstApp() {
             // Thumbnail do vídeo: captura o frame do segundo 1
             thumbUrl = url
               .replace('/upload/', '/upload/so_1,w_320,h_220,c_fill,q_75/')
-              .replace(/\.(mp4|mov|webm|avi)(\?.*)?$/i, '.jpg');
+              .replace(/\.(mp4|mov|webm|avi|mkv|m4v)(\?.*)?$/i, '.jpg');
           }
           resolve({ url, thumbUrl, publicId: data.public_id });
         } else {
-          reject(new Error(`Erro no upload (${xhr.status}). Verifique o Upload Preset no Cloudinary.`));
+          let errMsg = `Erro no upload (${xhr.status}). Verifique o Upload Preset no Cloudinary.`;
+          try {
+            const errJson = JSON.parse(xhr.responseText);
+            if (errJson && errJson.error && errJson.error.message) {
+              errMsg = `Erro no servidor (${xhr.status}): ${errJson.error.message}`;
+            }
+          } catch (e) { }
+          reject(new Error(errMsg));
         }
       };
 
@@ -10590,23 +10831,36 @@ function bootTkstApp() {
       }
     },
     openKumiteVideoModal: (partKey, defaultTitle, defaultDesc) => {
+      if (!canManageKumiteVideos()) {
+        alert('Apenas Administradores e o Login Master podem configurar ou enviar vídeos de Kumite.');
+        return;
+      }
+
+      resetKumiteFileState();
+
       const videos = (window.TKST_AUTH && window.TKST_AUTH.getCustomKumiteVideos) ? window.TKST_AUTH.getCustomKumiteVideos() : {};
       const existing = videos[partKey] || {};
       const currentTitle = existing.title || defaultTitle || 'Vídeo Demonstrativo';
       const currentUrl = existing.url || '';
       const currentDesc = existing.description || defaultDesc || '';
+      const isCloudFile = !!(currentUrl && currentUrl.includes('res.cloudinary.com'));
+      const initialMode = (currentUrl && !isCloudFile) ? 'url' : (!currentUrl ? 'file' : 'file');
 
       const modalTitle = document.getElementById('detailModalTitle');
       const modalBody = document.getElementById('detailModalBody');
       if (!modalTitle || !modalBody) return;
 
-      modalTitle.innerHTML = `<span><i class="fas fa-video" style="color: var(--accent-gold);"></i> Link do Vídeo Demonstrativo</span>`;
+      modalTitle.innerHTML = `<span><i class="fas fa-video" style="color: var(--accent-gold);"></i> Vídeo Demonstrativo do Kumite</span>`;
 
       modalBody.innerHTML = `
         <form onsubmit="event.preventDefault(); window.TKST_APP.submitKumiteVideoForm('${partKey}');" style="display: flex; flex-direction: column; gap: 14px;">
-          <div style="background: rgba(245,190,0,0.08); border: 1px solid rgba(245,190,0,0.3); border-radius: var(--radius-sm); padding: 12px 14px; font-size: 0.84rem; color: #E2E8F0; line-height: 1.5;">
-            <i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 6px;"></i>
-            Insira o link para a demonstração técnica desta parte do Kumite. Suporta <strong>YouTube</strong>, <strong>YouTube Shorts</strong>, <strong>Vimeo</strong>, <strong>Google Drive</strong> ou arquivo direto <strong>MP4</strong>.
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button type="button" id="kumiteSourceTabFile" onclick="window.TKST_APP.setKumiteVideoSourceMode('file')" style="padding: 10px 8px; border-radius: var(--radius-sm); border: 1.5px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: #94A3B8; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+              <i class="fas fa-mobile-alt"></i> Vídeo do Celular
+            </button>
+            <button type="button" id="kumiteSourceTabUrl" onclick="window.TKST_APP.setKumiteVideoSourceMode('url')" style="padding: 10px 8px; border-radius: var(--radius-sm); border: 1.5px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: #94A3B8; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+              <i class="fas fa-link"></i> Link (URL)
+            </button>
           </div>
 
           <div class="form-group">
@@ -10616,11 +10870,52 @@ function bootTkstApp() {
             <input type="text" id="modalKumiteVidTitle" class="form-input" value="${escapeHtml(currentTitle)}" required style="font-size: 0.9rem; font-weight: 600;">
           </div>
 
-          <div class="form-group">
+          <div id="kumiteSourceFileGroup" style="display: none; flex-direction: column; gap: 10px;">
+            <input type="file" id="modalKumiteVideoFileInput" accept="video/*" style="display: none;" onchange="window.TKST_APP.handleKumiteVideoFileSelected(this)">
+            <button type="button" onclick="document.getElementById('modalKumiteVideoFileInput').click()" style="width: 100%; padding: 14px 12px; border-radius: var(--radius-sm); border: 1.5px dashed rgba(255,183,3,0.45); background: rgba(255,183,3,0.07); color: #FFF; font-size: 0.86rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <i class="fas fa-cloud-upload-alt" style="color: var(--accent-gold); font-size: 1.1rem;"></i>
+              <span>${isCloudFile ? 'Trocar Vídeo do Celular' : 'Selecionar Vídeo do Celular'}</span>
+            </button>
+
+            ${isCloudFile ? `
+              <div id="kumiteCurrentCloudBadge" style="background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); border-radius: var(--radius-sm); padding: 8px 12px; font-size: 0.78rem; color: #6EE7B7; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                <span><i class="fas fa-cloud"></i> Vídeo já hospedado online no servidor</span>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.playKumiteVideo('${partKey}', '', '')" style="font-size: 0.72rem; padding: 3px 8px;">
+                  <i class="fas fa-play"></i> Ver Atual
+                </button>
+              </div>
+            ` : ''}
+
+            <div id="kumiteFilePreviewBox" style="display: none; background: rgba(0,0,0,0.35); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px;">
+              <video id="kumiteFilePreviewVideo" controls playsinline muted style="width: 100%; max-height: 210px; border-radius: var(--radius-sm); background: #000; display: block;"></video>
+              <div id="kumiteFileInfoText" style="font-size: 0.76rem; color: #CBD5E1; margin-top: 8px; line-height: 1.4;"></div>
+            </div>
+
+            <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 0.78rem; color: #CBD5E1; background: rgba(255,255,255,0.04); padding: 9px 10px; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.08); cursor: pointer;">
+              <input type="checkbox" id="modalKumiteCompressToggle" checked style="margin-top: 2px; accent-color: var(--accent-gold);">
+              <span>
+                <strong style="color: var(--accent-gold);">Compressão automática para celular (até 720p)</strong><br>
+                Reduz bastante o peso antes e no servidor mantendo a resolução nítida para quem assistir em qualquer lugar.
+              </span>
+            </label>
+
+            <div id="kumiteUploadProgressWrap" style="display: none; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,183,3,0.3); border-radius: var(--radius-sm); padding: 10px;">
+              <div id="kumiteUploadProgressText" style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 700; margin-bottom: 6px;">Preparando vídeo...</div>
+              <div style="width: 100%; height: 8px; background: rgba(255,255,255,0.1); border-radius: 999px; overflow: hidden;">
+                <div id="kumiteUploadProgressBar" style="width: 0%; height: 100%; background: linear-gradient(90deg, var(--accent-gold), #E63946); transition: width 0.2s ease;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="kumiteSourceUrlGroup" class="form-group" style="display: none;">
+            <div style="background: rgba(245,190,0,0.08); border: 1px solid rgba(245,190,0,0.3); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.8rem; color: #E2E8F0; line-height: 1.45; margin-bottom: 10px;">
+              <i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 6px;"></i>
+              Suporta <strong>YouTube</strong>, <strong>YouTube Shorts</strong>, <strong>Vimeo</strong>, <strong>Google Drive</strong> ou arquivo direto <strong>MP4</strong>.
+            </div>
             <label class="form-label" style="font-size: 0.84rem; font-weight: 700; color: #FFF; margin-bottom: 4px;">
               <i class="fas fa-link" style="color: var(--accent-gold); margin-right: 6px;"></i> Link do Vídeo (URL): *
             </label>
-            <input type="url" id="modalKumiteVidUrl" class="form-input" placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..." value="${escapeHtml(currentUrl)}" required style="font-size: 0.88rem;">
+            <input type="url" id="modalKumiteVidUrl" class="form-input" placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..." value="${escapeHtml(currentUrl)}" style="font-size: 0.88rem;">
             <div style="display: flex; justify-content: flex-end; margin-top: 6px;">
               <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.testKumiteVideoFromInput()" style="font-size: 0.76rem; padding: 4px 10px;">
                 <i class="fas fa-play"></i> Testar Reprodução Agora
@@ -10635,18 +10930,18 @@ function bootTkstApp() {
             <textarea id="modalKumiteVidDesc" class="form-input" rows="3" placeholder="Dicas de execução, tempo de kiai, distância ou foco do golpe..." style="font-size: 0.86rem; resize: vertical;">${escapeHtml(currentDesc)}</textarea>
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--border-color); flex-wrap: wrap;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--border-color); flex-wrap: wrap;">
             ${currentUrl ? `
-              <button type="button" class="btn btn-danger" onclick="window.TKST_APP.deleteKumiteVideo('${partKey}')" style="font-size: 0.84rem; padding: 10px 16px;">
+              <button type="button" id="kumiteVideoDeleteBtn" class="btn btn-danger" onclick="window.TKST_APP.deleteKumiteVideo('${partKey}')" style="font-size: 0.84rem; padding: 10px 16px;">
                 <i class="fas fa-trash-alt"></i> Remover Vídeo
               </button>
             ` : '<div></div>'}
             
             <div style="display: flex; gap: 10px; margin-left: auto;">
-              <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="font-size: 0.84rem; padding: 10px 16px;">
+              <button type="button" id="kumiteVideoCancelBtn" class="btn btn-secondary" onclick="window.TKST_APP.closeDetailModal()" style="font-size: 0.84rem; padding: 10px 16px;">
                 Cancelar
               </button>
-              <button type="submit" class="btn btn-primary" style="font-size: 0.84rem; padding: 10px 18px; font-weight: 700; box-shadow: 0 4px 14px rgba(245,190,0,0.35);">
+              <button type="submit" id="kumiteVideoSubmitBtn" class="btn btn-primary" style="font-size: 0.84rem; padding: 10px 18px; font-weight: 700; box-shadow: 0 4px 14px rgba(245,190,0,0.35);">
                 <i class="fas fa-cloud-upload-alt"></i> Salvar Vídeo
               </button>
             </div>
@@ -10654,38 +10949,216 @@ function bootTkstApp() {
         </form>
       `;
 
+      window.TKST_APP.setKumiteVideoSourceMode(initialMode);
+
       const detailModal = document.getElementById('detailModal');
       if (detailModal) detailModal.classList.add('active');
     },
-    submitKumiteVideoForm: (partKey) => {
+    setKumiteVideoSourceMode: (mode) => {
+      activeKumiteSourceMode = mode === 'file' ? 'file' : 'url';
+      const tabFile = document.getElementById('kumiteSourceTabFile');
+      const tabUrl = document.getElementById('kumiteSourceTabUrl');
+      const groupFile = document.getElementById('kumiteSourceFileGroup');
+      const groupUrl = document.getElementById('kumiteSourceUrlGroup');
+      const urlInput = document.getElementById('modalKumiteVidUrl');
+
+      const setTabStyle = (el, active) => {
+        if (!el) return;
+        el.style.background = active ? 'rgba(255, 183, 3, 0.15)' : 'rgba(255, 255, 255, 0.05)';
+        el.style.borderColor = active ? 'var(--accent-gold)' : 'rgba(255, 255, 255, 0.15)';
+        el.style.color = active ? 'var(--accent-gold)' : '#94A3B8';
+      };
+
+      setTabStyle(tabFile, activeKumiteSourceMode === 'file');
+      setTabStyle(tabUrl, activeKumiteSourceMode === 'url');
+
+      if (groupFile) groupFile.style.display = activeKumiteSourceMode === 'file' ? 'flex' : 'none';
+      if (groupUrl) groupUrl.style.display = activeKumiteSourceMode === 'url' ? 'block' : 'none';
+      if (urlInput) {
+        if (activeKumiteSourceMode === 'url') {
+          urlInput.setAttribute('required', 'required');
+        } else {
+          urlInput.removeAttribute('required');
+        }
+      }
+    },
+    handleKumiteVideoFileSelected: (input) => {
+      const file = input && input.files ? input.files[0] : null;
+      if (!file) return;
+
+      const isVideoFile = (file.type && file.type.startsWith('video/')) || /\.(mp4|webm|mov|m4v|3gp|mkv|avi)$/i.test(file.name || '');
+      if (!isVideoFile) {
+        alert('Selecione um arquivo de vídeo válido (MP4, MOV, WEBM).');
+        return;
+      }
+
+      resetKumiteFileState();
+      activeKumiteVideoFile = file;
+      activeKumiteVideoPreviewUrl = URL.createObjectURL(file);
+
+      const previewBox = document.getElementById('kumiteFilePreviewBox');
+      const previewVideo = document.getElementById('kumiteFilePreviewVideo');
+      const infoText = document.getElementById('kumiteFileInfoText');
+      const formattedSize = file.size >= 1024 * 1024
+        ? (file.size / (1024 * 1024)).toFixed(1) + ' MB'
+        : Math.max(1, Math.round(file.size / 1024)) + ' KB';
+
+      if (previewVideo) {
+        previewVideo.src = activeKumiteVideoPreviewUrl;
+        previewVideo.load();
+      }
+      if (infoText) {
+        infoText.innerHTML = `<strong style="color:#FFF;">${escapeHtml(file.name)}</strong> (${formattedSize})<br><span style="color:#86EFAC;">Pronto para comprimir e enviar para a nuvem do servidor.</span>`;
+      }
+      if (previewBox) previewBox.style.display = 'block';
+    },
+    submitKumiteVideoForm: async (partKey) => {
+      if (!canManageKumiteVideos()) {
+        alert('Apenas Administradores e o Login Master podem salvar vídeos de Kumite.');
+        return;
+      }
+
       const urlInput = document.getElementById('modalKumiteVidUrl');
       const titleInput = document.getElementById('modalKumiteVidTitle');
       const descInput = document.getElementById('modalKumiteVidDesc');
-      if (!urlInput || !urlInput.value.trim()) {
-        alert('Por favor, informe uma URL de vídeo válida.');
-        return;
-      }
-      const url = urlInput.value.trim();
       const title = titleInput ? titleInput.value.trim() : '';
       const description = descInput ? descInput.value.trim() : '';
 
-      if (window.TKST_AUTH && window.TKST_AUTH.saveCustomKumiteVideo) {
-        window.TKST_AUTH.saveCustomKumiteVideo(partKey, { url, title, description });
+      if (activeKumiteSourceMode === 'url') {
+        if (!urlInput || !urlInput.value.trim()) {
+          alert('Por favor, informe uma URL de vídeo válida.');
+          return;
+        }
+        const url = urlInput.value.trim();
+        if (window.TKST_AUTH && window.TKST_AUTH.saveCustomKumiteVideo) {
+          window.TKST_AUTH.saveCustomKumiteVideo(partKey, { url, title, description });
+        }
+        resetKumiteFileState();
+        window.TKST_APP.closeDetailModal();
+        renderKumiteGuide();
+        if (typeof showToast === 'function') {
+          showToast('Link do vídeo salvo com sucesso!', 'success');
+        } else {
+          alert('Link do vídeo salvo com sucesso!');
+        }
+        return;
       }
 
-      window.TKST_APP.closeDetailModal();
-      renderKumiteGuide();
-      if (typeof showToast === 'function') {
-        showToast('Link do vídeo salvo com sucesso!', 'success');
-      } else {
-        alert('Link do vídeo salvo com sucesso!');
+      // Modo Arquivo do Celular -> Comprimir e enviar ao servidor Cloudinary
+      const videos = (window.TKST_AUTH && window.TKST_AUTH.getCustomKumiteVideos) ? window.TKST_AUTH.getCustomKumiteVideos() : {};
+      const existing = videos[partKey] || {};
+
+      if (!activeKumiteVideoFile) {
+        if (existing.url && existing.url.includes('res.cloudinary.com')) {
+          window.TKST_AUTH.saveCustomKumiteVideo(partKey, { url: existing.url, title, description });
+          resetKumiteFileState();
+          window.TKST_APP.closeDetailModal();
+          renderKumiteGuide();
+          if (typeof showToast === 'function') showToast('Informações do vídeo atualizadas!', 'success');
+          return;
+        }
+        alert('Selecione um vídeo do celular primeiro ou alterne para a aba Link (URL).');
+        return;
+      }
+
+      const detailModal = document.getElementById('detailModal');
+      const submitBtn = document.getElementById('kumiteVideoSubmitBtn');
+      const cancelBtn = document.getElementById('kumiteVideoCancelBtn');
+      const deleteBtn = document.getElementById('kumiteVideoDeleteBtn');
+      const progressWrap = document.getElementById('kumiteUploadProgressWrap');
+      const progressBar = document.getElementById('kumiteUploadProgressBar');
+      const progressText = document.getElementById('kumiteUploadProgressText');
+      const compressToggle = document.getElementById('modalKumiteCompressToggle');
+
+      const setControlsLocked = (locked) => {
+        if (submitBtn) {
+          submitBtn.disabled = locked;
+          submitBtn.innerHTML = locked
+            ? '<i class="fas fa-spinner fa-spin"></i> Processando...'
+            : '<i class="fas fa-cloud-upload-alt"></i> Salvar Vídeo';
+        }
+        if (cancelBtn) cancelBtn.disabled = locked;
+        if (deleteBtn) deleteBtn.disabled = locked;
+        if (detailModal) {
+          if (locked) detailModal.setAttribute('data-prevent-outside-close', 'true');
+          else detailModal.removeAttribute('data-prevent-outside-close');
+        }
+      };
+
+      const formatSize = (bytes) => bytes >= 1024 * 1024
+        ? (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+        : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+
+      try {
+        setControlsLocked(true);
+        if (progressWrap) progressWrap.style.display = 'block';
+        if (progressBar) progressBar.style.width = '5%';
+
+        let fileToUpload = activeKumiteVideoFile;
+        let compressionSummary = '';
+
+        const shouldCompress = compressToggle ? compressToggle.checked : true;
+        if (shouldCompress) {
+          if (progressText) progressText.textContent = '🗜️ Comprimindo vídeo para celular (até 720p)...';
+          const compRes = await compressVideoForMobile(activeKumiteVideoFile, (pct) => {
+            const barPct = Math.max(5, Math.min(45, Math.round((pct / 100) * 45)));
+            if (progressBar) progressBar.style.width = barPct + '%';
+            if (progressText) progressText.textContent = `🗜️ Comprimindo para celular... ${pct}%`;
+          });
+          fileToUpload = compRes.file;
+          if (compRes.compressed) {
+            compressionSummary = ` (${formatSize(compRes.originalSize)} → ${formatSize(compRes.compressedSize)})`;
+          }
+        }
+
+        if (fileToUpload.size > 99 * 1024 * 1024) {
+          throw new Error('O arquivo ultrapassa o limite de 100 MB do servidor mesmo após compressão. Grave ou corte um trecho menor.');
+        }
+
+        if (progressText) progressText.textContent = `⬆️ Enviando vídeo${compressionSummary} para o servidor... 0%`;
+        const uploadRes = await uploadToCloudinary(fileToUpload, (pct) => {
+          const barPct = Math.max(shouldCompress ? 45 : 5, Math.min(100, Math.round((shouldCompress ? 45 : 5) + (pct / 100) * (shouldCompress ? 55 : 95))));
+          if (progressBar) progressBar.style.width = barPct + '%';
+          if (progressText) progressText.textContent = `⬆️ Enviando para servidor${compressionSummary}... ${pct}%`;
+        }, { folder: 'tkst-alunos/kumite', resourceType: 'video' });
+
+        const optimizedServerUrl = getOptimizedVideoUrl(uploadRes.url);
+
+        if (window.TKST_AUTH && window.TKST_AUTH.saveCustomKumiteVideo) {
+          window.TKST_AUTH.saveCustomKumiteVideo(partKey, {
+            url: optimizedServerUrl,
+            title,
+            description
+          });
+        }
+
+        resetKumiteFileState();
+        setControlsLocked(false);
+        window.TKST_APP.closeDetailModal();
+        renderKumiteGuide();
+
+        if (typeof showToast === 'function') {
+          showToast(`✅ Vídeo salvo no servidor${compressionSummary} e liberado para todos!`, 'success', 4500);
+        } else {
+          alert(`Vídeo salvo no servidor${compressionSummary} e liberado para todos!`);
+        }
+      } catch (err) {
+        console.error('Erro ao subir vídeo do Kumite:', err);
+        setControlsLocked(false);
+        if (progressWrap) progressWrap.style.display = 'none';
+        alert(err && err.message ? err.message : 'Erro ao comprimir ou enviar vídeo para o servidor.');
       }
     },
     deleteKumiteVideo: (partKey) => {
+      if (!canManageKumiteVideos()) {
+        alert('Apenas Administradores e o Login Master podem remover vídeos.');
+        return;
+      }
       if (!confirm('Deseja realmente remover o vídeo demonstrativo desta parte?')) return;
       if (window.TKST_AUTH && window.TKST_AUTH.deleteCustomKumiteVideo) {
         window.TKST_AUTH.deleteCustomKumiteVideo(partKey);
       }
+      resetKumiteFileState();
       window.TKST_APP.closeDetailModal();
       renderKumiteGuide();
       if (typeof showToast === 'function') {
@@ -10696,12 +11169,17 @@ function bootTkstApp() {
       const urlInput = document.getElementById('modalKumiteVidUrl');
       const titleInput = document.getElementById('modalKumiteVidTitle');
       const descInput = document.getElementById('modalKumiteVidDesc');
+      const title = titleInput ? titleInput.value.trim() : 'Prévia de Vídeo';
+      const desc = descInput ? descInput.value.trim() : '';
+
+      if (activeKumiteSourceMode === 'file' && activeKumiteVideoPreviewUrl) {
+        openVideoModal(title, activeKumiteVideoPreviewUrl, desc);
+        return;
+      }
       if (!urlInput || !urlInput.value.trim()) {
         alert('Digite ou cole a URL do vídeo primeiro.');
         return;
       }
-      const title = titleInput ? titleInput.value.trim() : 'Prévia de Vídeo';
-      const desc = descInput ? descInput.value.trim() : '';
       openVideoModal(title, urlInput.value.trim(), desc);
     },
     toggleShodanCol: (colKey) => {
