@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.36';
+  const APP_DISPLAY_VERSION = 'V-3.37';
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1093,56 +1093,6 @@ function bootTkstApp() {
       url: url,
       rawUrl: url
     };
-  }
-
-  function openVideoModal(title, rawUrl, description = '') {
-    const videoModal = document.getElementById('videoModal');
-    const titleEl = document.getElementById('videoModalTitle');
-    const container = document.getElementById('videoModalContainer');
-    const footer = document.getElementById('videoModalFooter');
-    if (!videoModal || !container) return;
-
-    if (titleEl) {
-      titleEl.innerHTML = `<i class="fas fa-video" style="color: var(--accent-gold); margin-right: 6px;"></i> ${title || 'Vídeo Técnico'}`;
-    }
-
-    const embed = getEmbedUrl(rawUrl);
-    if (embed.type === 'video') {
-      container.innerHTML = `
-        <video controls autoplay playsinline preload="metadata" src="${embed.url}" style="width: 100%; max-height: 70vh; background: #000; display: block; border-radius: var(--radius-sm);">
-          Seu navegador não suporta a reprodução direta deste vídeo.
-        </video>
-      `;
-    } else {
-      container.innerHTML = `
-        <div style="position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; border-radius: var(--radius-sm); background: #000;">
-          <iframe 
-            src="${embed.url}" 
-            style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;" 
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
-            allowfullscreen>
-          </iframe>
-        </div>
-      `;
-    }
-
-    if (footer) {
-      footer.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: 6px; width: 100%;">
-          ${description ? `<div style="font-size: 0.86rem; color: #FFF; font-weight: 600;"><i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 6px;"></i> ${description}</div>` : ''}
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-            <span style="color: #94A3B8; font-size: 0.78rem;">
-              <i class="fas fa-film" style="color: var(--accent-gold); margin-right: 4px;"></i> Reprodução integrada oficial TKST Alunos.
-            </span>
-            <a href="${embed.rawUrl}" target="_blank" class="btn btn-sm btn-secondary" style="font-size: 0.75rem; padding: 4px 10px; text-decoration: none;">
-              <i class="fas fa-external-link-alt"></i> Abrir Externamente
-            </a>
-          </div>
-        </div>
-      `;
-    }
-
-    videoModal.classList.add('active');
   }
 
   // Initialize
@@ -19628,6 +19578,30 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     }
   }
 
+  function closeTopmostOverlayOnEscape() {
+    // Priority order matches visual z-index stack so closing the video keeps the detail modal open underneath
+    const orderedIds = [
+      'videoModal',
+      'mediaLightboxModal',
+      'detailModal',
+      'examOmrScannerModal',
+      'createAlbumModal',
+      'adminMediaModal'
+    ];
+    for (const id of orderedIds) {
+      const m = document.getElementById(id);
+      if (m && m.classList.contains('active')) {
+        if (m.getAttribute('data-prevent-outside-close') !== 'true' && !m.querySelector('form')) {
+          m.removeAttribute('data-prevent-outside-close');
+          m.classList.remove('active');
+          stopModalMedia(m);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Close modals
   document.querySelectorAll('.modal-overlay').forEach(m => {
     m.addEventListener('click', (e) => {
@@ -19650,16 +19624,9 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   // ESC e teclas de seta no teclado para fechar/navegar no Lightbox
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' || e.key === 'Esc') {
-      if (adminSubTab) {
+      if (!closeTopmostOverlayOnEscape() && adminSubTab) {
         window.TKST_APP.setAdminSubTab(null);
       }
-      document.querySelectorAll('.modal-overlay.active').forEach(m => {
-        if (m.getAttribute('data-prevent-outside-close') !== 'true' && !m.querySelector('form')) {
-          m.removeAttribute('data-prevent-outside-close');
-          m.classList.remove('active');
-          stopModalMedia(m);
-        }
-      });
     }
 
     const lightbox = document.getElementById('mediaLightboxModal');
