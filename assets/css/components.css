@@ -7471,7 +7471,7 @@ body.login-view-active .content-body {
   contain: content !important;
 }
 
-#detailModal .modal-container.quiz-modal-compact {
+#detailModal .modal-container.quiz-modal-compact:not(.smooth-tab-enter-bottom):not(.smooth-tab-enter-left):not(.smooth-tab-enter-right) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   transform: translateZ(0) !important;
@@ -7674,5 +7674,121 @@ body.login-view-active .content-body {
   .btn-ver-tecnica {
     padding: 4px 7px;
     font-size: 0.69rem;
+  }
+}
+
+/* Transições e surgimento fluido de abas, painéis e formulários (baixo, esquerda ou direita aleatoriamente) */
+@keyframes smoothTabEnterBottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes smoothTabEnterLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-34px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes smoothTabEnterRight {
+  from {
+    opacity: 0;
+    transform: translate3d(34px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes smoothSubPanelEnterBottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes smoothSubPanelEnterLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes smoothSubPanelEnterRight {
+  from {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.smooth-tab-enter-bottom {
+  animation: smoothTabEnterBottom 520ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+.smooth-tab-enter-left {
+  animation: smoothTabEnterLeft 520ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+.smooth-tab-enter-right {
+  animation: smoothTabEnterRight 520ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+.smooth-subpanel-enter-bottom {
+  animation: smoothSubPanelEnterBottom 420ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+.smooth-subpanel-enter-left {
+  animation: smoothSubPanelEnterLeft 420ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+.smooth-subpanel-enter-right {
+  animation: smoothSubPanelEnterRight 420ms cubic-bezier(0.25, 0.85, 0.35, 1) both !important;
+  transition: none !important;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smooth-tab-enter-bottom,
+  .smooth-tab-enter-left,
+  .smooth-tab-enter-right,
+  .smooth-subpanel-enter-bottom,
+  .smooth-subpanel-enter-left,
+  .smooth-subpanel-enter-right {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

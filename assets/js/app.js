@@ -137,7 +137,67 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.37';
+  const APP_DISPLAY_VERSION = 'V-3.38';
+
+  const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
+  const SMOOTH_REVEAL_CLASSES = [
+    'smooth-tab-enter-bottom',
+    'smooth-tab-enter-left',
+    'smooth-tab-enter-right',
+    'smooth-subpanel-enter-bottom',
+    'smooth-subpanel-enter-left',
+    'smooth-subpanel-enter-right'
+  ];
+
+  function triggerSmoothReveal(el, baseClassName = 'smooth-tab-enter', durationMs = 520) {
+    if (!el) return;
+    const token = (el._smoothRevealSeq = (el._smoothRevealSeq || 0) + 1);
+    if (el._smoothRevealTimer) clearTimeout(el._smoothRevealTimer);
+    el.classList.remove(...SMOOTH_REVEAL_CLASSES);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.style.opacity = '';
+      el.style.transform = '';
+      return;
+    }
+
+    const isSub = baseClassName === 'smooth-subpanel-enter';
+    const dir = SMOOTH_REVEAL_DIRS[Math.floor(Math.random() * SMOOTH_REVEAL_DIRS.length)];
+    const activeClass = `${baseClassName}-${dir}`;
+    const startTransformMap = isSub
+      ? {
+          bottom: 'translate3d(0, 18px, 0)',
+          left: 'translate3d(-22px, 0, 0)',
+          right: 'translate3d(22px, 0, 0)'
+        }
+      : {
+          bottom: 'translate3d(0, 26px, 0) scale(0.97)',
+          left: 'translate3d(-34px, 0, 0) scale(0.985)',
+          right: 'translate3d(34px, 0, 0) scale(0.985)'
+        };
+
+    el.style.opacity = '0';
+    el.style.transform = startTransformMap[dir];
+    void el.offsetWidth;
+
+    requestAnimationFrame(() => {
+      if (el._smoothRevealSeq !== token) return;
+      el.style.opacity = '';
+      el.style.transform = '';
+      el.classList.add(activeClass);
+      const cleanup = () => {
+        if (el._smoothRevealSeq !== token) return;
+        el.classList.remove(activeClass);
+        el.style.opacity = '';
+        el.style.transform = '';
+        if (el._smoothRevealTimer) {
+          clearTimeout(el._smoothRevealTimer);
+          el._smoothRevealTimer = null;
+        }
+      };
+      el.addEventListener('animationend', cleanup, { once: true });
+      el._smoothRevealTimer = setTimeout(cleanup, durationMs + 140);
+    });
+  }
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
@@ -1289,6 +1349,7 @@ function bootTkstApp() {
     });
 
     renderView(tabName);
+    triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     // Push state para o botão voltar do celular funcionar dentro do app
@@ -8660,6 +8721,7 @@ function bootTkstApp() {
     selectedMediaIds.clear();
     currentMediaSearch = '';
     renderMedia();
+    triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     // Push state para botão voltar funcionar
     history.pushState({ tab: 'media', albumId, subAlbum: null }, '', '#media-album');
   }
@@ -8670,6 +8732,7 @@ function bootTkstApp() {
     selectedMediaIds.clear();
     currentMediaSearch = '';
     renderMedia();
+    triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     // Push state para botão voltar funcionar
     history.pushState({ tab: 'media', albumId: currentAlbumId, subAlbum: subAlbumName }, '', '#media-subalbum');
   }
@@ -10335,6 +10398,7 @@ function bootTkstApp() {
     setAuthMode: (mode) => {
       authMode = mode;
       renderLogin();
+      triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     },
     setAdminSubTab: (subTab, forceOpen = false) => {
       if (subTab === null) {
@@ -10350,6 +10414,8 @@ function bootTkstApp() {
       try { sessionStorage.setItem('tkst_admin_subtab', adminSubTab || ''); } catch (e) { }
       renderAdminMaster();
       if (adminSubTab) {
+        const modalCard = document.querySelector('#adminTabModal .modal-container');
+        if (modalCard) triggerSmoothReveal(modalCard, 'smooth-tab-enter', 520);
         setTimeout(() => {
           const mBody = document.querySelector('#adminTabModal .modal-body');
           if (mBody) {
@@ -10366,6 +10432,7 @@ function bootTkstApp() {
     selectBelt: (kyu) => {
       selectedBeltKyu = kyu;
       renderMyExam();
+      triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     },
     toggleBeltMobileMenu: (e, forceState) => {
       if (e) e.stopPropagation();
@@ -10388,6 +10455,7 @@ function bootTkstApp() {
       }
       selectedBeltKyu = kyu;
       renderMyExam();
+      triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     },
     toggleStudentsAccordion: () => {
       const body = document.getElementById('studentsAccordionBody');
@@ -10399,6 +10467,7 @@ function bootTkstApp() {
       if (isHidden) {
         body.hidden = false;
         body.style.display = 'block';
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
         if (badge) badge.innerHTML = '<i class="fas fa-chevron-up" id="studentsChevronIcon" style="transition: transform 0.3s ease; margin-right: 4px;"></i> Toque para Recolher';
       } else {
@@ -10419,6 +10488,7 @@ function bootTkstApp() {
       if (isHidden) {
         body.hidden = false;
         body.style.display = 'block';
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
         if (badge) badge.innerHTML = '<i class="fas fa-chevron-up" id="pendingChevronIcon" style="transition: transform 0.3s ease; margin-right: 4px;"></i> Toque para Recolher';
       } else {
@@ -10439,6 +10509,7 @@ function bootTkstApp() {
       if (isHidden) {
         body.hidden = false;
         body.style.display = 'block';
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
         if (badge) badge.innerHTML = '<i class="fas fa-chevron-up" id="dojokunChevronIcon" style="transition: transform 0.3s ease; margin-right: 4px;"></i> Recolher';
       } else {
@@ -10458,6 +10529,7 @@ function bootTkstApp() {
       if (isHidden) {
         body.hidden = false;
         body.style.display = 'block';
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
         if (badge) badge.innerHTML = '<i class="fas fa-chevron-up" id="nijukunChevronIcon" style="transition: transform 0.3s ease; margin-right: 4px;"></i> Recolher';
       } else {
@@ -10840,6 +10912,7 @@ function bootTkstApp() {
         openStudySections.add(sectionId);
         body.classList.add('active');
         header?.classList.add('active');
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
       }
     },
@@ -10883,6 +10956,7 @@ function bootTkstApp() {
         body.classList.add('active');
         header?.classList.add('active');
         header?.setAttribute('aria-expanded', 'true');
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
       }
     },
@@ -10928,6 +11002,7 @@ function bootTkstApp() {
         body.classList.add('active');
         header?.classList.add('active');
         header?.setAttribute('aria-expanded', 'true');
+        triggerSmoothReveal(body, 'smooth-subpanel-enter', 420);
         if (icon) icon.style.transform = 'rotate(180deg)';
       }
     },
@@ -11432,6 +11507,8 @@ function bootTkstApp() {
     selectGlossaryCategory: (cat) => {
       glossaryCategory = cat;
       renderGlossary();
+      const grid = document.querySelector('#mainContent .glossary-grid');
+      if (grid) triggerSmoothReveal(grid, 'smooth-subpanel-enter', 420);
     },
     toggleCheck: (itemId) => {
       window.TKST_AUTH.toggleMasteredItem(itemId);
@@ -12595,6 +12672,8 @@ function bootTkstApp() {
     selectCorrectedExamDate: function (dateStr) {
       window._correctedExamSelectedDate = dateStr;
       this.renderCorrectedExamsModalContent(false);
+      const groups = document.getElementById('correctedExamsGroupsContainer');
+      if (groups) triggerSmoothReveal(groups, 'smooth-subpanel-enter', 420);
     },
 
     onCorrectedExamSearchInput: function (query) {
@@ -16346,8 +16425,13 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         `;
       };
 
+      const wasAlreadyOpen = detailModal && detailModal.classList.contains('active');
       renderInviteBody(initialMode);
-      detailModal.classList.add('active');
+      if (wasAlreadyOpen) {
+        triggerSmoothReveal(modalBody, 'smooth-subpanel-enter', 420);
+      } else if (detailModal) {
+        detailModal.classList.add('active');
+      }
     },
 
     sendInviteWhatsApp: (mode = 'access') => {
@@ -19619,6 +19703,17 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         stopModalMedia(m);
       }
     });
+
+    let wasActive = m.classList.contains('active');
+    const modalClassObserver = new MutationObserver(() => {
+      const isNowActive = m.classList.contains('active');
+      if (isNowActive && !wasActive) {
+        const card = m.querySelector('.modal-container, .media-lightbox-content');
+        if (card) triggerSmoothReveal(card, 'smooth-tab-enter', 520);
+      }
+      wasActive = isNowActive;
+    });
+    modalClassObserver.observe(m, { attributes: true, attributeFilter: ['class'] });
   });
 
   // ESC e teclas de seta no teclado para fechar/navegar no Lightbox
