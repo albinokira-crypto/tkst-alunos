@@ -1,0 +1,241 @@
+// functions/api/_firebase.js
+// Utilitário compartilhado para autenticação e operações seguras no Firebase Realtime Database
+// via Conta de Serviço OAuth2 (FIREBASE_SERVICE_ACCOUNT) ou fallback FIREBASE_DB_SECRET.
+
+export const DEFAULT_FIREBASE_DB_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
+
+let cachedToken = '';
+let cachedTokenExpiresAt = 0;
+let cachedClientEmail = '';
+
+function base64UrlFromBytes(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function base64UrlFromJson(obj) {
+  return base64UrlFromBytes(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+function pemToArrayBuffer(pem) {
+  const cleaned = String(pem || '')
+    .replace(/\\n/g, '\n')
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+export function parseServiceAccount(rawValue) {
+  if (!rawValue) return null;
+  let parsed = null;
+  if (typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (e) {
+      const sanitized = trimmed.replace(/\r?\n/g, '\\n');
+      parsed = JSON.parse(sanitized);
+    }
+  } else if (typeof rawValue === 'object') {
+    parsed = rawValue;
+  }
+  if (!parsed || !parsed.client_email || !parsed.private_key) {
+    return null;
+  }
+  return parsed;
+}
+
+export async function getServiceAccountAccessToken(sa, forceRefresh = false) {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedToken &&
+    cachedClientEmail === sa.client_email &&
+    now < cachedTokenExpiresAt
+  ) {
+    return cachedToken;
+  }
+
+  const nowSec = Math.floor(now / 1000);
+  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const headerB64 = base64UrlFromJson({ alg: 'RS256', typ: 'JWT' });
+  const claimB64 = base64UrlFromJson({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/firebase.database',
+    aud: tokenUri,
+    iat: nowSec,
+    exp: nowSec + 3600
+  });
+  const signingInput = `${headerB64}.${claimB64}`;
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToArrayBuffer(sa.private_key),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+
+  const sigBuffer = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+  const jwt = `${signingInput}.${base64UrlFromBytes(new Uint8Array(sigBuffer))}`;
+
+  const tokenRes = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`
+  });
+
+  if (!tokenRes.ok) {
+    const errBody = await tokenRes.text().catch(() => '');
+    throw new Error(`Falha ao autenticar conta de serviço (${tokenRes.status}): ${errBody.slice(0, 120)}`);
+  }
+
+  const tokenJson = await tokenRes.json();
+  if (!tokenJson || !tokenJson.access_token) {
+    throw new Error('Token OAuth2 ausente na resposta do Google.');
+  }
+
+  const ttlMs = Math.max(60, Number(tokenJson.expires_in || 3600) - 120) * 1000;
+  cachedToken = tokenJson.access_token;
+  cachedClientEmail = sa.client_email;
+  cachedTokenExpiresAt = Date.now() + ttlMs;
+  return cachedToken;
+}
+
+export async function resolveFirebaseAuthQuery(env, forceRefresh = false) {
+  const saRaw = env && env.FIREBASE_SERVICE_ACCOUNT;
+  if (saRaw) {
+    const sa = parseServiceAccount(saRaw);
+    if (!sa) {
+      throw new Error('FIREBASE_SERVICE_ACCOUNT configurado em formato inválido.');
+    }
+    const accessToken = await getServiceAccountAccessToken(sa, forceRefresh);
+    return `access_token=${encodeURIComponent(accessToken)}`;
+  }
+
+  const dbSecret = (env && env.FIREBASE_DB_SECRET) ? String(env.FIREBASE_DB_SECRET).trim() : '';
+  if (dbSecret) {
+    return `auth=${encodeURIComponent(dbSecret)}`;
+  }
+
+  throw new Error('Credencial Firebase não configurada no Cloudflare Pages.');
+}
+
+export async function firebaseFetch(env, relativeJsonPath, options = {}) {
+  const dbBase = ((env && env.FIREBASE_DATABASE_URL) || DEFAULT_FIREBASE_DB_URL).replace(/\/+$/, '');
+  const cleanPath = String(relativeJsonPath || '').replace(/^\/+/, '');
+  const extraParams = Array.isArray(options.queryParts) ? [...options.queryParts] : [];
+
+  const runOnce = async (forceRefresh) => {
+    const authQuery = await resolveFirebaseAuthQuery(env, forceRefresh);
+    const allQuery = [...extraParams, authQuery].join('&');
+    const url = `${dbBase}/${cleanPath}?${allQuery}`;
+    return fetch(url, {
+      method: options.method || 'GET',
+      headers: options.headers || {},
+      body: options.body
+    });
+  };
+
+  let res = await runOnce(false);
+  if (res.status === 401 && env && env.FIREBASE_SERVICE_ACCOUNT) {
+    res = await runOnce(true);
+  }
+  return res;
+}
+
+function mergeScoresList(arrA, arrB) {
+  const combined = [...(Array.isArray(arrA) ? arrA : []), ...(Array.isArray(arrB) ? arrB : [])];
+  const unique = [];
+  for (const item of combined) {
+    if (!item || typeof item !== 'object') continue;
+    const itemTime = new Date(item.date || 0).getTime() || 0;
+    const isDup = unique.some(u => {
+      const uTime = new Date(u.date || 0).getTime() || 0;
+      return u.score === item.score && u.total === item.total && Math.abs(uTime - itemTime) <= 60000;
+    });
+    if (!isDup) unique.push(item);
+  }
+  return unique;
+}
+
+export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds) {
+  const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(id => String(id)));
+  const byId = new Map();
+
+  const applyRecord = (s, isIncoming) => {
+    if (!s || typeof s !== 'object' || !s.id) return;
+    const sid = String(s.id);
+    if (deletedSet.has(sid)) return;
+
+    const clean = { ...s };
+    delete clean.password;
+    delete clean.passwordHash;
+    delete clean.passwordSalt;
+    delete clean.phone;
+
+    const existing = byId.get(sid);
+    if (!existing) {
+      byId.set(sid, clean);
+      return;
+    }
+
+    const merged = { ...existing };
+    const exUpd = Number(existing.updatedAt || 0);
+    const inUpd = Number(clean.updatedAt || 0);
+
+    if (inUpd > exUpd || (isIncoming && inUpd === exUpd && inUpd > 0)) {
+      ['name', 'username', 'email', 'currentBelt', 'currentKyu', 'targetBelt', 'dojo', 'notes', 'avatar', 'startDate', 'status', 'statusUpdatedAt', 'approvedAt'].forEach(f => {
+        if (clean[f] !== undefined && clean[f] !== null && clean[f] !== '') {
+          merged[f] = clean[f];
+        }
+      });
+      merged.updatedAt = inUpd;
+    }
+
+    if (merged.username === 'irons365') {
+      merged.role = 'admin';
+    } else {
+      const exRoleTime = Number(existing.roleUpdatedAt || exUpd || 0);
+      const inRoleTime = Number(clean.roleUpdatedAt || inUpd || 0);
+      if (clean.role && inRoleTime > exRoleTime) {
+        merged.role = clean.role === 'admin' ? 'admin' : 'aluno';
+        merged.roleUpdatedAt = inRoleTime;
+      }
+    }
+
+    const exAct = Number(existing.lastActive || 0);
+    const inAct = Number(clean.lastActive || 0);
+    if (inAct > exAct) {
+      merged.lastActive = inAct;
+    }
+
+    const scores = mergeScoresList(existing.quizScores, clean.quizScores);
+    if (scores.length > 0) {
+      merged.quizScores = scores;
+    }
+
+    byId.set(sid, merged);
+  };
+
+  (Array.isArray(cloudStudents) ? cloudStudents : []).forEach(s => applyRecord(s, false));
+  (Array.isArray(incomingStudents) ? incomingStudents : []).forEach(s => applyRecord(s, true));
+
+  return Array.from(byId.values());
+}

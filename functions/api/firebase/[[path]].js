@@ -1,11 +1,15 @@
 // functions/api/firebase/[[path]].js
 // Proxy autenticado em Cloudflare Pages para Google Firebase Realtime Database.
-// Autentica via OAuth2 Service Account (FIREBASE_SERVICE_ACCOUNT) com Web Crypto RS256
-// ou fallback via FIREBASE_DB_SECRET, permitindo fechar completamente as regras públicas do Firebase.
+// Bloqueia nós privados (como student_auth) e protege sync_state.students contra sobrescrita por cache antigo.
 
 import { getCorsHeaders, verifyAuth } from '../_auth.js';
+import {
+  parseServiceAccount,
+  getServiceAccountAccessToken,
+  firebaseFetch,
+  mergeStudentsLists
+} from '../_firebase.js';
 
-const DEFAULT_FIREBASE_DB_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
 const ALLOWED_ROOT_NODES = new Set([
   'sync_state',
   'quiz_bank',
@@ -20,121 +24,6 @@ const ADMIN_ONLY_WRITE_NODES = new Set([
   'corrected_exams_deleted'
 ]);
 const ALLOWED_METHODS = new Set(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
-
-let cachedToken = '';
-let cachedTokenExpiresAt = 0;
-let cachedClientEmail = '';
-
-function base64UrlFromBytes(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
-
-function base64UrlFromJson(obj) {
-  return base64UrlFromBytes(new TextEncoder().encode(JSON.stringify(obj)));
-}
-
-function pemToArrayBuffer(pem) {
-  const cleaned = String(pem || '')
-    .replace(/\\n/g, '\n')
-    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
-    .replace(/-----END PRIVATE KEY-----/g, '')
-    .replace(/\s+/g, '');
-  const binary = atob(cleaned);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-function parseServiceAccount(rawValue) {
-  if (!rawValue) return null;
-  let parsed = null;
-  if (typeof rawValue === 'string') {
-    const trimmed = rawValue.trim();
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch (e) {
-      // Fallback caso quebras literais dentro de valores tenham vindo sem escape
-      const sanitized = trimmed.replace(/\r?\n/g, '\\n');
-      parsed = JSON.parse(sanitized);
-    }
-  } else if (typeof rawValue === 'object') {
-    parsed = rawValue;
-  }
-  if (!parsed || !parsed.client_email || !parsed.private_key) {
-    return null;
-  }
-  return parsed;
-}
-
-async function getServiceAccountAccessToken(sa, forceRefresh = false) {
-  const now = Date.now();
-  if (
-    !forceRefresh &&
-    cachedToken &&
-    cachedClientEmail === sa.client_email &&
-    now < cachedTokenExpiresAt
-  ) {
-    return cachedToken;
-  }
-
-  const nowSec = Math.floor(now / 1000);
-  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
-  const headerB64 = base64UrlFromJson({ alg: 'RS256', typ: 'JWT' });
-  const claimB64 = base64UrlFromJson({
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/firebase.database',
-    aud: tokenUri,
-    iat: nowSec,
-    exp: nowSec + 3600
-  });
-  const signingInput = `${headerB64}.${claimB64}`;
-
-  const cryptoKey = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToArrayBuffer(sa.private_key),
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  const sigBuffer = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    cryptoKey,
-    new TextEncoder().encode(signingInput)
-  );
-  const jwt = `${signingInput}.${base64UrlFromBytes(new Uint8Array(sigBuffer))}`;
-
-  const tokenRes = await fetch(tokenUri, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`
-  });
-
-  if (!tokenRes.ok) {
-    const errBody = await tokenRes.text().catch(() => '');
-    throw new Error(`Falha ao autenticar conta de serviço (${tokenRes.status}): ${errBody.slice(0, 120)}`);
-  }
-
-  const tokenJson = await tokenRes.json();
-  if (!tokenJson || !tokenJson.access_token) {
-    throw new Error('Token OAuth2 ausente na resposta do Google.');
-  }
-
-  const ttlMs = Math.max(60, Number(tokenJson.expires_in || 3600) - 120) * 1000;
-  cachedToken = tokenJson.access_token;
-  cachedClientEmail = sa.client_email;
-  cachedTokenExpiresAt = Date.now() + ttlMs;
-  return cachedToken;
-}
 
 function buildTargetPath(rawParamsPath) {
   const segments = Array.isArray(rawParamsPath)
@@ -162,7 +51,6 @@ function buildTargetPath(rawParamsPath) {
 }
 
 function validateMutationSafety(method, target, bodyText) {
-  // Bloqueia destruição acidental em massa dos nós principais via DELETE na raiz do nó
   if (method === 'DELETE') {
     if (target.rootNode === 'sync_state' || target.subPathCount === 1) {
       return 'Operação DELETE em massa não permitida neste nó.';
@@ -198,51 +86,38 @@ function validateMutationSafety(method, target, bodyText) {
   return null;
 }
 
-async function resolveFirebaseAuthQuery(env, forceRefresh = false) {
-  const saRaw = env && env.FIREBASE_SERVICE_ACCOUNT;
-  if (saRaw) {
-    const sa = parseServiceAccount(saRaw);
-    if (!sa) {
-      throw new Error('FIREBASE_SERVICE_ACCOUNT configurado em formato inválido.');
+async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
+  try {
+    const incoming = JSON.parse(bodyText);
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      return bodyText;
     }
-    const accessToken = await getServiceAccountAccessToken(sa, forceRefresh);
-    return `access_token=${encodeURIComponent(accessToken)}`;
+
+    const [cloudStudentsRes, cloudDeletedRes] = await Promise.all([
+      firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null)
+    ]);
+
+    const cloudStudents = (cloudStudentsRes && cloudStudentsRes.ok)
+      ? await cloudStudentsRes.json().catch(() => [])
+      : [];
+    const cloudDeleted = (cloudDeletedRes && cloudDeletedRes.ok)
+      ? await cloudDeletedRes.json().catch(() => [])
+      : [];
+
+    const mergedDeleted = Array.from(new Set([
+      ...(Array.isArray(cloudDeleted) ? cloudDeleted : []),
+      ...(Array.isArray(incoming.deletedStudentIds) ? incoming.deletedStudentIds : [])
+    ]));
+
+    incoming.deletedStudentIds = mergedDeleted;
+    if (Array.isArray(incoming.students) || Array.isArray(cloudStudents)) {
+      incoming.students = mergeStudentsLists(cloudStudents, incoming.students, mergedDeleted);
+    }
+    return JSON.stringify(incoming);
+  } catch (e) {
+    return bodyText;
   }
-
-  const dbSecret = (env && env.FIREBASE_DB_SECRET) ? String(env.FIREBASE_DB_SECRET).trim() : '';
-  if (dbSecret) {
-    return `auth=${encodeURIComponent(dbSecret)}`;
-  }
-
-  throw new Error('Credencial Firebase não configurada no Cloudflare Pages (FIREBASE_SERVICE_ACCOUNT ou FIREBASE_DB_SECRET).');
-}
-
-async function forwardToFirebase(request, env, target, bodyText, isSse, forceRefresh = false) {
-  const dbBase = ((env && env.FIREBASE_DATABASE_URL) || DEFAULT_FIREBASE_DB_URL).replace(/\/+$/, '');
-  const authQuery = await resolveFirebaseAuthQuery(env, forceRefresh);
-
-  const reqUrl = new URL(request.url);
-  const forwardParams = new URLSearchParams(reqUrl.search);
-  forwardParams.delete('_');
-  const queryParts = [];
-  forwardParams.forEach((v, k) => {
-    queryParts.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
-  });
-  queryParts.push(authQuery);
-
-  const targetUrl = `${dbBase}/${target.relativeJsonPath}?${queryParts.join('&')}`;
-  const reqHeaders = {};
-  if (isSse) {
-    reqHeaders['Accept'] = 'text/event-stream';
-  } else if (request.method === 'PUT' || request.method === 'PATCH') {
-    reqHeaders['Content-Type'] = 'application/json';
-  }
-
-  return fetch(targetUrl, {
-    method: request.method,
-    headers: reqHeaders,
-    body: (request.method === 'PUT' || request.method === 'PATCH') ? bodyText : undefined
-  });
 }
 
 async function resolveHealthCheck(env, corsHeaders) {
@@ -306,7 +181,6 @@ async function handleRequest(context) {
     });
   }
 
-  // Validação resiliente de token TKST (mantém compatibilidade com cadastros novos/sessões PWA sem token recente)
   const isWrite = request.method !== 'GET';
   if (isWrite) {
     const authHeader = request.headers.get('Authorization') || '';
@@ -325,10 +199,18 @@ async function handleRequest(context) {
   let bodyText = '';
   if (request.method === 'PUT' || request.method === 'PATCH') {
     bodyText = await request.text();
-  }
-
-  if (isWrite) {
     const safetyErr = validateMutationSafety(request.method, target, bodyText);
+    if (safetyErr) {
+      return new Response(JSON.stringify({ success: false, error: safetyErr }), {
+        status: 400,
+        headers: corsHeaders
+      });
+    }
+    if (request.method === 'PUT' && target.relativeJsonPath === 'sync_state.json') {
+      bodyText = await mergeSyncStateStudentsBeforeWrite(env, bodyText);
+    }
+  } else if (request.method === 'DELETE') {
+    const safetyErr = validateMutationSafety(request.method, target, '');
     if (safetyErr) {
       return new Response(JSON.stringify({ success: false, error: safetyErr }), {
         status: 400,
@@ -337,14 +219,30 @@ async function handleRequest(context) {
     }
   }
 
+  const reqUrl = new URL(request.url);
+  const forwardParams = new URLSearchParams(reqUrl.search);
+  forwardParams.delete('_');
+  const queryParts = [];
+  forwardParams.forEach((v, k) => {
+    queryParts.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+  });
+
   const acceptHeader = (request.headers.get('Accept') || '').toLowerCase();
   const isSse = request.method === 'GET' && acceptHeader.includes('text/event-stream');
+  const forwardHeaders = {};
+  if (isSse) {
+    forwardHeaders['Accept'] = 'text/event-stream';
+  } else if (request.method === 'PUT' || request.method === 'PATCH') {
+    forwardHeaders['Content-Type'] = 'application/json';
+  }
 
   try {
-    let fbRes = await forwardToFirebase(request, env, target, bodyText, isSse, false);
-    if (fbRes.status === 401 && env && env.FIREBASE_SERVICE_ACCOUNT) {
-      fbRes = await forwardToFirebase(request, env, target, bodyText, isSse, true);
-    }
+    const fbRes = await firebaseFetch(env, target.relativeJsonPath, {
+      method: request.method,
+      headers: forwardHeaders,
+      body: (request.method === 'PUT' || request.method === 'PATCH') ? bodyText : undefined,
+      queryParts
+    });
 
     if (isSse) {
       const sseHeaders = {

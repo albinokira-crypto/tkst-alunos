@@ -3,6 +3,7 @@
 // Valida credenciais com PBKDF2 e gera token HMAC-SHA256
 
 import { getCorsHeaders, verifyPassword, createToken, sanitizeStudent } from './_auth.js';
+import { firebaseFetch } from './_firebase.js';
 
 const REPO = 'albinokira-crypto/tkst-alunos';
 const FILE_PATH = 'assets/data/students.json';
@@ -120,6 +121,40 @@ export async function onRequestPost(context) {
       } catch (e) {}
     }
 
+    // Estratégia 5: Mescla em tempo real com Firebase (captura novos cadastros antes do próximo deploy)
+    try {
+      const [fbStdRes, fbDelRes] = await Promise.all([
+        firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
+        firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null)
+      ]);
+      const fbStudents = (fbStdRes && fbStdRes.ok) ? await fbStdRes.json().catch(() => []) : [];
+      const fbDeleted = (fbDelRes && fbDelRes.ok) ? await fbDelRes.json().catch(() => []) : [];
+      const delSet = new Set(Array.isArray(fbDeleted) ? fbDeleted : []);
+
+      if (Array.isArray(fbStudents) && fbStudents.length > 0) {
+        const byId = new Map();
+        students.forEach(s => {
+          if (s && s.id && !delSet.has(s.id)) byId.set(s.id, s);
+        });
+        fbStudents.forEach(s => {
+          if (!s || !s.id || delSet.has(s.id)) return;
+          const prev = byId.get(s.id);
+          if (!prev) {
+            byId.set(s.id, s);
+          } else {
+            byId.set(s.id, {
+              ...prev,
+              ...s,
+              passwordHash: prev.passwordHash || s.passwordHash,
+              passwordSalt: prev.passwordSalt || s.passwordSalt,
+              password: prev.password || s.password
+            });
+          }
+        });
+        students = Array.from(byId.values());
+      }
+    } catch (e) {}
+
     // 2. Localizar aluno de forma inteligente e tolerante a formatos
     const student = students.find(s => {
       if (!s) return false;
@@ -165,11 +200,23 @@ export async function onRequestPost(context) {
       }), { status: 403, headers });
     }
 
-    // 3. Validar senha (PBKDF2 Hash, senha padrão inicial 1234 ou texto plano legado)
+    // 3. Validar senha (PBKDF2 Hash local, nó privado student_auth no Firebase, ou senha inicial 1234)
     let passwordValid = false;
 
     if (student.passwordHash && student.passwordSalt) {
       passwordValid = await verifyPassword(password, student.passwordSalt, student.passwordHash);
+    }
+
+    if (!passwordValid && student.id) {
+      try {
+        const authRes = await firebaseFetch(env, `student_auth/${encodeURIComponent(student.id)}.json`, { method: 'GET' });
+        if (authRes.ok) {
+          const authRec = await authRes.json();
+          if (authRec && authRec.passwordHash && authRec.passwordSalt) {
+            passwordValid = await verifyPassword(password, authRec.passwordSalt, authRec.passwordHash);
+          }
+        }
+      } catch (e) {}
     }
 
     if (!passwordValid && student.password) {

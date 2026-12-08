@@ -3914,12 +3914,26 @@
           this._cachedStudentsRaw = JSON.stringify(students);
 
           // Sincroniza alteração para nuvem e outros dispositivos
+          if (hash && salt) {
+            fetch('/api/student-register', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'recover',
+                studentId: students[idx].id,
+                username: students[idx].username,
+                passwordHash: hash,
+                passwordSalt: salt
+              })
+            }).catch(() => {});
+          }
           if (typeof pushStudentsToServer === 'function') {
             pushStudentsToServer(students, []);
           }
           if (typeof broadcastStudentChunk === 'function') {
             broadcastStudentChunk(students[idx]);
           }
+          pushToCloud();
 
           return { success: true, student: students[idx], message: 'Senha redefinida com sucesso!' };
         }
@@ -4039,28 +4053,6 @@
         notes: studentData.notes || 'Novo aluno cadastrado pelo portal.'
       };
 
-      if (pass && typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-        (async () => {
-          try {
-            const enc = new TextEncoder();
-            const saltBytes = new Uint8Array(16);
-            window.crypto.getRandomValues(saltBytes);
-            const saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
-            const passKey = await window.crypto.subtle.importKey('raw', enc.encode(pass), { name: 'PBKDF2' }, false, ['deriveBits']);
-            const bits = await window.crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' }, passKey, 256);
-            const hashHex = Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
-
-            const curStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
-            const idx = curStudents.findIndex(s => s.id === newStudent.id);
-            if (idx !== -1) {
-              curStudents[idx].passwordHash = hashHex;
-              curStudents[idx].passwordSalt = saltHex;
-              localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(curStudents));
-            }
-          } catch(e) {}
-        })();
-      }
-
       if (matchedExistingStudent) {
         const existIdx = students.findIndex(s => s.id === matchedExistingStudent.id);
         if (existIdx !== -1) {
@@ -4073,7 +4065,56 @@
       }
 
       localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
-      
+
+      const registerStudentOnServer = async (hashHex, saltHex) => {
+        try {
+          const { password: _pw, passwordHash: _ph, passwordSalt: _ps, phone: _pn, ...safeToSend } = newStudent;
+          const res = await fetch('/api/student-register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'register',
+              student: safeToSend,
+              passwordHash: hashHex || '',
+              passwordSalt: saltHex || ''
+            })
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && data.token) {
+              localStorage.setItem('tkst_session_token', data.token);
+            }
+          }
+        } catch(e) {}
+      };
+
+      if (pass && typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
+        (async () => {
+          let hashHex = '';
+          let saltHex = '';
+          try {
+            const enc = new TextEncoder();
+            const saltBytes = new Uint8Array(16);
+            window.crypto.getRandomValues(saltBytes);
+            saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+            const passKey = await window.crypto.subtle.importKey('raw', enc.encode(pass), { name: 'PBKDF2' }, false, ['deriveBits']);
+            const bits = await window.crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' }, passKey, 256);
+            hashHex = Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+            const curStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
+            const idx = curStudents.findIndex(s => s.id === newStudent.id);
+            if (idx !== -1) {
+              curStudents[idx].passwordHash = hashHex;
+              curStudents[idx].passwordSalt = saltHex;
+              localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(curStudents));
+            }
+          } catch(e) {}
+          await registerStudentOnServer(hashHex, saltHex);
+        })();
+      } else {
+        registerStudentOnServer('', '');
+      }
+
       const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
       pushStudentsToServer(students, deletedStudentIds);
       pushToCloud();
