@@ -3,7 +3,7 @@
 // Salva perfil no Firebase (merge seguro sem apagar existentes), credencial PBKDF2 em nó privado student_auth
 // e persiste no GitHub caso GITHUB_TOKEN esteja configurado, emitindo token de sessão de 90 dias.
 
-import { getCorsHeaders, createToken, sanitizeStudent } from './_auth.js';
+import { getCorsHeaders, createToken, verifyAuth, sanitizeStudent } from './_auth.js';
 import { firebaseFetch, mergeStudentsLists } from './_firebase.js';
 
 const REPO = 'albinokira-crypto/tkst-alunos';
@@ -94,9 +94,123 @@ export async function onRequestPost(context) {
 
   try {
     const body = await request.json().catch(() => ({}));
-    const action = body.action === 'recover' ? 'recover' : 'register';
+    const action = ['recover', 'change_own_password', 'master_set_password'].includes(body.action)
+      ? body.action
+      : 'register';
     const passwordHash = typeof body.passwordHash === 'string' ? body.passwordHash.trim() : '';
     const passwordSalt = typeof body.passwordSalt === 'string' ? body.passwordSalt.trim() : '';
+
+    const loadStudentFromCloudOrAssets = async (studentId) => {
+      const [cloudStudentsRes, roleRes] = await Promise.all([
+        firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
+        firebaseFetch(env, `student_roles/${encodeURIComponent(studentId)}.json`, { method: 'GET' }).catch(() => null)
+      ]);
+      const cloudStudents = (cloudStudentsRes && cloudStudentsRes.ok) ? await cloudStudentsRes.json().catch(() => []) : [];
+      const roleRec = (roleRes && roleRes.ok) ? await roleRes.json().catch(() => null) : null;
+      let target = (Array.isArray(cloudStudents) ? cloudStudents : []).find(s => s && s.id === studentId);
+
+      if (!target && env && env.ASSETS) {
+        try {
+          const assetRes = await env.ASSETS.fetch(new URL('/assets/data/students.json', request.url));
+          if (assetRes.ok) {
+            const assetJson = await assetRes.json();
+            target = (Array.isArray(assetJson && assetJson.students) ? assetJson.students : []).find(s => s && s.id === studentId);
+          }
+        } catch (e) {}
+      }
+      return { target, roleRec };
+    };
+
+    const persistPasswordInAuthAndGithub = async (studentId, target, usernameHint, updatedBy) => {
+      const now = Date.now();
+      const authRes = await firebaseFetch(env, `student_auth/${encodeURIComponent(studentId)}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passwordHash,
+          passwordSalt,
+          username: usernameHint || (target && target.username) || '',
+          updatedAt: now,
+          updatedBy
+        })
+      });
+      if (!authRes.ok) {
+        throw new Error('Falha ao gravar credencial no servidor.');
+      }
+      if (target) {
+        await commitStudentToGithub(env, { ...target, passwordHash, passwordSalt, updatedAt: now }, []);
+      }
+    };
+
+    if (action === 'master_set_password') {
+      const auth = await verifyAuth(request, env, 'admin');
+      const isStrictMaster = auth.authenticated && auth.user && (
+        String(auth.user.username || '').toLowerCase() === 'irons365' ||
+        auth.user.sub === 'admin_irons365'
+      );
+      if (!isStrictMaster) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: 'Sessão Master expirada ou sem permissão. Faça login novamente com a conta Master (irons365).'
+        }), { status: 403, headers });
+      }
+
+      const studentId = String(body.studentId || '').trim();
+      if (!studentId || !passwordHash || !passwordSalt) {
+        return new Response(JSON.stringify({ success: false, error: 'Dados incompletos para definir a senha.' }), {
+          status: 400,
+          headers
+        });
+      }
+
+      const { target } = await loadStudentFromCloudOrAssets(studentId);
+      if (!target) {
+        return new Response(JSON.stringify({ success: false, error: 'Cadastro não encontrado no servidor.' }), {
+          status: 404,
+          headers
+        });
+      }
+
+      await persistPasswordInAuthAndGithub(studentId, target, body.username || target.username, 'master');
+      return new Response(JSON.stringify({ success: true, message: 'Senha atualizada no servidor.' }), {
+        status: 200,
+        headers
+      });
+    }
+
+    if (action === 'change_own_password') {
+      const auth = await verifyAuth(request, env);
+      if (!auth.authenticated || !auth.user) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: 'Sessão expirada. Faça login novamente para alterar sua senha.'
+        }), { status: 401, headers });
+      }
+
+      const studentId = String(body.studentId || auth.user.sub || '').trim();
+      if (!studentId || !passwordHash || !passwordSalt) {
+        return new Response(JSON.stringify({ success: false, error: 'Dados incompletos para troca de senha.' }), {
+          status: 400,
+          headers
+        });
+      }
+
+      const isSameAccount = auth.user.sub === studentId ||
+        String(auth.user.username || '').toLowerCase() === String(body.username || '').trim().toLowerCase();
+      if (!isSameAccount) {
+        return new Response(JSON.stringify({ success: false, error: 'Acesso negado para alterar outro cadastro.' }), {
+          status: 403,
+          headers
+        });
+      }
+
+      const { target } = await loadStudentFromCloudOrAssets(studentId);
+      await persistPasswordInAuthAndGithub(studentId, target, body.username || auth.user.username, 'self');
+      return new Response(JSON.stringify({ success: true, message: 'Senha atualizada com sucesso.' }), {
+        status: 200,
+        headers
+      });
+    }
 
     if (action === 'recover') {
       const studentId = String(body.studentId || '').trim();
@@ -114,36 +228,16 @@ export async function onRequestPost(context) {
         });
       }
 
-      const [cloudStudentsRes, roleRes] = await Promise.all([
-        firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
-        firebaseFetch(env, `student_roles/${encodeURIComponent(studentId)}.json`, { method: 'GET' }).catch(() => null)
-      ]);
-      const cloudStudents = (cloudStudentsRes && cloudStudentsRes.ok) ? await cloudStudentsRes.json().catch(() => []) : [];
-      const roleRec = (roleRes && roleRes.ok) ? await roleRes.json().catch(() => null) : null;
-      const target = (Array.isArray(cloudStudents) ? cloudStudents : []).find(s => s && s.id === studentId);
+      const { target, roleRec } = await loadStudentFromCloudOrAssets(studentId);
       const isTargetAdmin = (roleRec && roleRec.role === 'admin') || (target && target.role === 'admin');
       if (isTargetAdmin) {
-        return new Response(JSON.stringify({ success: false, error: 'Contas administrativas devem ser redefinidas pelo Painel Master.' }), {
+        return new Response(JSON.stringify({ success: false, error: 'Contas administrativas devem ser redefinidas pelo Login Master.' }), {
           status: 403,
           headers
         });
       }
 
-      await firebaseFetch(env, `student_auth/${encodeURIComponent(studentId)}.json`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          passwordHash,
-          passwordSalt,
-          username: username || (target && target.username) || '',
-          updatedAt: Date.now()
-        })
-      }).catch(() => {});
-
-      if (target) {
-        await commitStudentToGithub(env, { ...target, passwordHash, passwordSalt, updatedAt: Date.now() }, []);
-      }
-
+      await persistPasswordInAuthAndGithub(studentId, target, username, 'recover');
       return new Response(JSON.stringify({ success: true }), { status: 200, headers });
     }
 

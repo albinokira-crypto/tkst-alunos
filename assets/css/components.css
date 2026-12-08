@@ -7325,6 +7325,21 @@ body.login-view-active .content-body {
   white-space: nowrap;
 }
 
+.student-password-btn {
+  font-size: 0.7rem !important;
+  padding: 4px 9px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  background: rgba(56, 189, 248, 0.14) !important;
+  color: #38BDF8 !important;
+  border: 1px solid rgba(56, 189, 248, 0.45) !important;
+}
+
+.student-password-btn:hover {
+  background: rgba(56, 189, 248, 0.25) !important;
+  color: #FFF !important;
+}
+
 @media (max-width: 480px) {
   .admin-students-unified-list {
     padding: 8px;
@@ -7348,7 +7363,8 @@ body.login-view-active .content-body {
     font-size: 0.69rem;
   }
   .student-promote-btn,
-  .student-edit-btn {
+  .student-edit-btn,
+  .student-password-btn {
     font-size: 0.66rem !important;
     padding: 4px 7px !important;
   }

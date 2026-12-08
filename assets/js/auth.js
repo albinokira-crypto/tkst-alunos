@@ -3709,6 +3709,34 @@
         .trim();
     },
 
+    _derivePasswordHash: async function(password, existingSalt = null) {
+      const passStr = String(password || '');
+      if (!passStr || !window.crypto || !window.crypto.subtle) {
+        return { salt: '', hash: '' };
+      }
+      let saltHex = existingSalt ? String(existingSalt).trim() : '';
+      if (!saltHex) {
+        const saltBytes = new Uint8Array(16);
+        window.crypto.getRandomValues(saltBytes);
+        saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      const saltArr = new Uint8Array(saltHex.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+      const passKey = await window.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(passStr),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: saltArr, iterations: 100000, hash: 'SHA-256' },
+        passKey,
+        256
+      );
+      const hashHex = Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
+      return { salt: saltHex, hash: hashHex };
+    },
+
     _verifyPasswordPbkdf2: async function(password, saltHex, expectedHash) {
       if (!password || !saltHex || !expectedHash) return false;
       try {
@@ -3817,12 +3845,19 @@
           pullStudentRolesFromFirebase().catch(() => {});
           return { success: true, user: data.user };
         }
+
+        // Servidor alcançado e rejeitou credencial ou status explicitamente — não cai no fallback offline com senha antiga
+        if (res.status === 401 || res.status === 403) {
+          return {
+            success: false,
+            message: (data && data.message) || 'Usuário ou senha incorretos.'
+          };
+        }
       } catch (networkErr) {
         console.warn('API login request notice, activating local secure verification:', networkErr);
       }
 
-      // 2. FALLBACK SEGURO CLIENT-SIDE: Se o Cloudflare falhar ou retornar erro,
-      // valida diretamente contra os alunos registrados no cofre local/CDN
+      // 2. FALLBACK SEGURO CLIENT-SIDE: Somente se servidor offline / erro 5xx
       const localStudent = this.findStudentFlexible(cleanId);
       if (localStudent) {
         if (localStudent.status === 'rejected' || localStudent.status === 'inactive') {
@@ -3835,16 +3870,13 @@
         }
 
         let isValid = false;
+        const hasConfiguredCreds = Boolean((localStudent.passwordHash && localStudent.passwordSalt) || localStudent.password);
 
         if (localStudent.passwordHash && localStudent.passwordSalt) {
           isValid = await this._verifyPasswordPbkdf2(cleanPass, localStudent.passwordSalt, localStudent.passwordHash);
-        }
-
-        if (!isValid && localStudent.password) {
+        } else if (localStudent.password) {
           isValid = (localStudent.password === cleanPass);
-        }
-
-        if (!isValid && cleanPass === '1234') {
+        } else if (!hasConfiguredCreds && cleanPass === '1234') {
           isValid = true;
         }
 
@@ -3868,9 +3900,8 @@
         return { success: false, message: 'Informe seu usuário/nome e a nova senha.' };
       }
       const passClean = newPassword.trim();
-      const passRegex = /^[a-zA-Z0-9]{4,11}$/;
-      if (!passRegex.test(passClean)) {
-        return { success: false, message: 'A senha deve conter entre 4 e 11 caracteres (somente letras e números).' };
+      if (passClean.length < 4 || passClean.length > 20) {
+        return { success: false, message: 'A nova senha deve conter entre 4 e 20 caracteres.' };
       }
 
       const student = this.findStudentFlexible(query);
@@ -3879,54 +3910,49 @@
       }
 
       try {
-        let salt = student.passwordSalt || Array.from(window.crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, '0')).join('');
-        let hash = '';
-        if (window.crypto && window.crypto.subtle) {
-          const enc = new TextEncoder();
-          const passKey = await window.crypto.subtle.importKey(
-            'raw',
-            enc.encode(passClean),
-            { name: 'PBKDF2' },
-            false,
-            ['deriveBits']
-          );
-          const saltBytes = new Uint8Array(salt.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
-          const derivedBits = await window.crypto.subtle.deriveBits(
-            { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
-            passKey,
-            256
-          );
-          hash = Array.from(new Uint8Array(derivedBits)).map(b => b.toString(16).padStart(2, '0')).join('');
+        const derived = await this._derivePasswordHash(passClean);
+        const salt = derived.salt;
+        const hash = derived.hash;
+
+        if (!hash || !salt) {
+          return { success: false, message: 'Seu navegador não suporta criptografia segura para redefinir a senha.' };
+        }
+
+        try {
+          const srvRes = await fetch('/api/student-register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'recover',
+              studentId: student.id,
+              username: student.username,
+              passwordHash: hash,
+              passwordSalt: salt
+            })
+          });
+          const srvJson = await srvRes.json().catch(() => ({}));
+          if (!srvRes.ok) {
+            return {
+              success: false,
+              message: (srvJson && (srvJson.error || srvJson.message)) || 'Não foi possível atualizar a senha no servidor.'
+            };
+          }
+        } catch (netErr) {
+          console.warn('Recover password network notice:', netErr);
         }
 
         const students = this.getAllStudents();
         const idx = students.findIndex(s => s.id === student.id);
         if (idx >= 0) {
-          students[idx].password = passClean;
-          if (hash) {
-            students[idx].passwordSalt = salt;
-            students[idx].passwordHash = hash;
-          }
+          delete students[idx].password;
+          students[idx].passwordSalt = salt;
+          students[idx].passwordHash = hash;
           students[idx].updatedAt = Date.now();
           students[idx].status = 'approved';
           localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
           this._cachedStudents = students;
           this._cachedStudentsRaw = JSON.stringify(students);
 
-          // Sincroniza alteração para nuvem e outros dispositivos
-          if (hash && salt) {
-            fetch('/api/student-register', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'recover',
-                studentId: students[idx].id,
-                username: students[idx].username,
-                passwordHash: hash,
-                passwordSalt: salt
-              })
-            }).catch(() => {});
-          }
           if (typeof pushStudentsToServer === 'function') {
             pushStudentsToServer(students, []);
           }
@@ -4093,17 +4119,13 @@
           let hashHex = '';
           let saltHex = '';
           try {
-            const enc = new TextEncoder();
-            const saltBytes = new Uint8Array(16);
-            window.crypto.getRandomValues(saltBytes);
-            saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
-            const passKey = await window.crypto.subtle.importKey('raw', enc.encode(pass), { name: 'PBKDF2' }, false, ['deriveBits']);
-            const bits = await window.crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' }, passKey, 256);
-            hashHex = Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
+            const derived = await window.TKST_AUTH._derivePasswordHash(pass);
+            hashHex = derived.hash;
+            saltHex = derived.salt;
 
             const curStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
             const idx = curStudents.findIndex(s => s.id === newStudent.id);
-            if (idx !== -1) {
+            if (idx !== -1 && hashHex && saltHex) {
               curStudents[idx].passwordHash = hashHex;
               curStudents[idx].passwordSalt = saltHex;
               localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(curStudents));
@@ -4293,13 +4315,12 @@
         existing.username = cleanNick;
       }
 
-      // Update password if provided
+      // Update password locally only if explicitly provided (cloud persistence via masterSetStudentPassword)
       if (updatedData.password) {
         const pass = updatedData.password.trim();
         if (pass.length < 4 || pass.length > 20) {
           return { success: false, message: 'A nova senha deve conter entre 4 e 20 caracteres.' };
         }
-        existing.password = pass;
       }
 
       if (updatedData.name && updatedData.name.trim()) {
@@ -4398,6 +4419,85 @@
       return { success: true, student: existing };
     },
 
+    masterSetStudentPassword: async function(studentId, newPassword, masterVerifyPassword = '') {
+      if (!this.isStrictMaster()) {
+        return { success: false, message: 'Apenas o Administrador Master (Sensei Diego) pode alterar senhas de outros cadastros.' };
+      }
+      const passClean = String(newPassword || '').trim();
+      if (passClean.length < 4 || passClean.length > 20) {
+        return { success: false, message: 'A nova senha deve conter entre 4 e 20 caracteres.' };
+      }
+
+      if (masterVerifyPassword && masterVerifyPassword.trim()) {
+        try {
+          const authRes = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: 'irons365', password: masterVerifyPassword.trim() })
+          });
+          const authJson = await authRes.json().catch(() => ({}));
+          if (!authRes.ok || !authJson || !authJson.token) {
+            return {
+              success: false,
+              requiresMasterReauth: true,
+              message: (authJson && authJson.message) || 'Senha Master atual incorreta.'
+            };
+          }
+          localStorage.setItem('tkst_session_token', authJson.token);
+        } catch (err) {
+          return { success: false, message: 'Erro de conexão ao validar a conta Master.' };
+        }
+      }
+
+      const derived = await this._derivePasswordHash(passClean);
+      if (!derived.hash || !derived.salt) {
+        return { success: false, message: 'Seu navegador não suporta criptografia segura.' };
+      }
+
+      try {
+        const res = await fetch('/api/student-register', {
+          method: 'POST',
+          headers: getClientAuthHeaders(),
+          body: JSON.stringify({
+            action: 'master_set_password',
+            studentId,
+            passwordHash: derived.hash,
+            passwordSalt: derived.salt
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          return {
+            success: false,
+            requiresMasterReauth: true,
+            message: (data && data.error) || 'Sessão Master expirada. Confirme sua senha Master atual abaixo.'
+          };
+        }
+        if (!res.ok || !data || !data.success) {
+          return { success: false, message: (data && data.error) || 'Falha ao salvar a nova senha no servidor.' };
+        }
+
+        const students = this.getAllStudents();
+        const idx = students.findIndex(s => s.id === studentId);
+        if (idx !== -1) {
+          delete students[idx].password;
+          students[idx].passwordSalt = derived.salt;
+          students[idx].passwordHash = derived.hash;
+          students[idx].updatedAt = Date.now();
+          localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+          this._cachedStudents = null;
+          this._cachedStudentsRaw = null;
+          const currentUser = this.getCurrentUser();
+          if (currentUser && currentUser.id === studentId) {
+            this.setCurrentUser(students[idx]);
+          }
+        }
+        return { success: true, message: 'Senha redefinida no servidor com sucesso!' };
+      } catch (err) {
+        return { success: false, message: 'Erro de conexão com o servidor: ' + err.message };
+      }
+    },
+
     getProgress: function(userId) {
       const uid = userId || (this.getCurrentUser() ? this.getCurrentUser().id : 'guest');
       try {
@@ -4423,7 +4523,7 @@
       return isMastered;
     },
 
-    updateProfile: function(updatedData) {
+    updateProfile: async function(updatedData) {
       const currentUser = this.getCurrentUser();
       if (!currentUser) return { success: false, message: 'Nenhum usuário logado no momento.' };
 
@@ -4445,21 +4545,54 @@
         return { success: false, message: `O Nick "${cleanNick}" já está sendo usado por outro aluno.` };
       }
 
-      let newPassword = currentUser.password;
+      let passwordChanged = false;
+      let newPasswordSalt = currentUser.passwordSalt;
+      let newPasswordHash = currentUser.passwordHash;
       if (updatedData.password && updatedData.password.trim()) {
         const pass = updatedData.password.trim();
-        const passRegex = /^[a-zA-Z0-9]{4,11}$/;
-        if (!passRegex.test(pass)) {
-          return { success: false, message: 'A nova senha deve ter entre 4 e 11 caracteres (somente letras e números).' };
+        if (pass.length < 4 || pass.length > 20) {
+          return { success: false, message: 'A nova senha deve ter entre 4 e 20 caracteres.' };
         }
-        if (updatedData.passwordConfirm && pass !== updatedData.passwordConfirm.trim()) {
+        if (updatedData.passwordConfirm !== undefined && pass !== updatedData.passwordConfirm.trim()) {
           return { success: false, message: 'A confirmação da nova senha não confere.' };
         }
-        newPassword = pass;
+
+        const derived = await this._derivePasswordHash(pass);
+        if (!derived.hash || !derived.salt) {
+          return { success: false, message: 'Seu navegador não suporta criptografia segura para atualizar a senha.' };
+        }
+
+        try {
+          const srvRes = await fetch('/api/student-register', {
+            method: 'POST',
+            headers: getClientAuthHeaders(),
+            body: JSON.stringify({
+              action: 'change_own_password',
+              studentId: currentUser.id,
+              username: cleanNick,
+              passwordHash: derived.hash,
+              passwordSalt: derived.salt
+            })
+          });
+          const srvJson = await srvRes.json().catch(() => ({}));
+          if (!srvRes.ok) {
+            return {
+              success: false,
+              message: (srvJson && srvJson.error) || 'Sessão expirada. Saia e faça login novamente antes de trocar sua senha.'
+            };
+          }
+        } catch (err) {
+          return { success: false, message: 'Não foi possível conectar ao servidor para salvar a nova senha.' };
+        }
+
+        newPasswordSalt = derived.salt;
+        newPasswordHash = derived.hash;
+        passwordChanged = true;
       }
 
       const beltKyuMap = {
-        'Faixa Branca': 6,
+        'Faixa Branca': 7,
+        'Faixa Branca (7º Kyu)': 7,
         'Faixa Amarela': 6,
         'Faixa Amarela (6º Kyu)': 6,
         'Faixa Vermelha': 5,
@@ -4483,12 +4616,13 @@
       };
 
       const beltTargetMap = {
-        6: 'Faixa Amarela (6º Kyu)',
-        5: 'Faixa Vermelha (5º Kyu)',
-        4: 'Faixa Laranja (4º Kyu)',
-        3: 'Faixa Verde (3º Kyu)',
-        2: 'Faixa Roxa (2º Kyu)',
-        1: 'Faixa Marrom (1º Kyu)',
+        7: 'Faixa Amarela (6º Kyu)',
+        6: 'Faixa Vermelha (5º Kyu)',
+        5: 'Faixa Laranja (4º Kyu)',
+        4: 'Faixa Verde (3º Kyu)',
+        3: 'Faixa Roxa (2º Kyu)',
+        2: 'Faixa Marrom (1º Kyu)',
+        1: 'Faixa Preta',
         0: 'Faixa Preta'
       };
 
@@ -4506,9 +4640,13 @@
         currentKyu: kyu,
         targetBelt: targetBelt,
         avatar: updatedData.avatar || currentUser.avatar || 'assets/images/logo-tkst.png',
-        password: newPassword,
         updatedAt: Date.now()
       };
+      if (passwordChanged) {
+        delete updatedUser.password;
+        updatedUser.passwordSalt = newPasswordSalt;
+        updatedUser.passwordHash = newPasswordHash;
+      }
 
       if (currentUser.username === 'irons365' || currentUser.role === 'admin') {
         updatedUser.role = 'admin';
@@ -4516,11 +4654,14 @@
 
       if (userIndex !== -1) {
         students[userIndex] = { ...students[userIndex], ...updatedUser };
+        if (passwordChanged) delete students[userIndex].password;
       } else {
         students.push(updatedUser);
       }
 
       localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+      this._cachedStudents = null;
+      this._cachedStudentsRaw = null;
       this.setCurrentUser(updatedUser);
       const deleted = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
       pushStudentsToServer(students, deleted);

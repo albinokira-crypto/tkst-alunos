@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.40';
+  const APP_DISPLAY_VERSION = 'V-3.41';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2437,7 +2437,12 @@ function bootTkstApp() {
                               <i class="fas ${isAdminRole ? 'fa-user-minus' : 'fa-user-shield'}"></i> ${isAdminRole ? 'Tirar Admin' : 'Promover Admin'}
                             </button>
                           `}
-                          <button type="button" class="btn btn-sm btn-primary student-edit-btn" onclick="window.TKST_APP.openEditStudentModal('${s.id}')" title="Editar Cadastro / Alterar Senha">
+                          ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? `
+                            <button type="button" class="btn btn-sm student-password-btn" onclick="window.TKST_APP.openMasterChangePasswordModal('${s.id}')" title="Alterar Senha deste Cadastro (Exclusivo Master)">
+                              <i class="fas fa-key"></i> Senha
+                            </button>
+                          ` : ''}
+                          <button type="button" class="btn btn-sm btn-primary student-edit-btn" onclick="window.TKST_APP.openEditStudentModal('${s.id}')" title="Editar Cadastro">
                             <i class="fas fa-user-edit"></i> Editar
                           </button>
                         </div>
@@ -15149,7 +15154,7 @@ function bootTkstApp() {
       detailModal.classList.add('active');
     },
 
-    searchAccountForRecovery: () => {
+    searchAccountForRecovery: async () => {
       const queryInput = document.getElementById('recoveryQueryInput');
       const resultBox = document.getElementById('recoveryResultBox');
       if (!queryInput || !resultBox) return;
@@ -15157,12 +15162,18 @@ function bootTkstApp() {
       const q = queryInput.value.trim();
       if (!q) return;
 
-      const student = window.TKST_AUTH ? window.TKST_AUTH.findStudentFlexible(q) : null;
+      let student = window.TKST_AUTH ? window.TKST_AUTH.findStudentFlexible(q) : null;
+      if (!student && window.TKST_AUTH && typeof window.TKST_AUTH.syncNow === 'function') {
+        resultBox.innerHTML = `<div style="font-size: 0.82rem; color: var(--accent-gold); padding: 8px 0;"><i class="fas fa-spinner fa-spin"></i> Buscando cadastro atualizado na nuvem...</div>`;
+        await window.TKST_AUTH.syncNow().catch(() => {});
+        student = window.TKST_AUTH.findStudentFlexible(q);
+      }
+
       if (!student) {
         resultBox.innerHTML = `
           <div style="background: rgba(230, 57, 70, 0.15); border: 1px solid var(--accent-crimson); color: #FF808A; padding: 12px; border-radius: var(--radius-sm); font-size: 0.85rem; line-height: 1.4;">
             <i class="fas fa-exclamation-triangle" style="margin-right: 6px;"></i>
-            Nenhum aluno encontrado com "<strong>${q}</strong>". Verifique se digitou seu nome corretamente ou chame o Sensei no botão abaixo.
+            Nenhum aluno encontrado com "<strong>${escapeHtml(q)}</strong>". Verifique se digitou seu nome corretamente ou chame o Sensei no botão abaixo.
           </div>
         `;
         return;
@@ -15195,14 +15206,14 @@ function bootTkstApp() {
               <label class="form-label" style="font-size: 0.78rem; margin-bottom: 4px;">
                 <i class="fas fa-lock" style="color: var(--accent-gold); margin-right: 4px;"></i> Digite sua Nova Senha:
               </label>
-              <input type="password" id="resetNewPassword" class="form-input" placeholder="Nova senha (4 a 11 letras ou números)" minlength="4" maxlength="11" required autocomplete="new-password" style="font-size: 0.9rem;">
+              <input type="password" id="resetNewPassword" class="form-input" placeholder="Nova senha (4 a 20 caracteres)" minlength="4" maxlength="20" required autocomplete="new-password" style="font-size: 0.9rem;">
             </div>
 
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" style="font-size: 0.78rem; margin-bottom: 4px;">
                 <i class="fas fa-check-double" style="color: var(--accent-gold); margin-right: 4px;"></i> Confirme a Nova Senha:
               </label>
-              <input type="password" id="resetConfirmPassword" class="form-input" placeholder="Repita a nova senha" minlength="4" maxlength="11" required autocomplete="new-password" style="font-size: 0.9rem;">
+              <input type="password" id="resetConfirmPassword" class="form-input" placeholder="Repita a nova senha" minlength="4" maxlength="20" required autocomplete="new-password" style="font-size: 0.9rem;">
             </div>
 
             <div id="resetFeedback" style="font-size: 0.82rem;"></div>
@@ -15224,8 +15235,8 @@ function bootTkstApp() {
       const p1 = newPassInput.value.trim();
       const p2 = confirmInput.value.trim();
 
-      if (p1.length < 4 || p1.length > 11) {
-        feedback.innerHTML = `<span style="color: #FF808A;">⚠️ A senha deve conter entre 4 e 11 caracteres.</span>`;
+      if (p1.length < 4 || p1.length > 20) {
+        feedback.innerHTML = `<span style="color: #FF808A;">⚠️ A senha deve conter entre 4 e 20 caracteres.</span>`;
         return;
       }
 
@@ -15594,7 +15605,7 @@ function bootTkstApp() {
       detailModal.classList.add('active');
     },
 
-    submitEditProfile: () => {
+    submitEditProfile: async () => {
       const name = document.getElementById('editProfName').value;
       const nick = document.getElementById('editProfNick').value;
       const phone = document.getElementById('editProfPhone').value;
@@ -15608,7 +15619,11 @@ function bootTkstApp() {
       const feedback = document.getElementById('profileEditFeedback');
       const avatar = (document.getElementById('editPhotoBase64') && document.getElementById('editPhotoBase64').value) ? document.getElementById('editPhotoBase64').value : undefined;
 
-      const res = window.TKST_AUTH.updateProfile({
+      if (pass && feedback) {
+        feedback.innerHTML = `<div style="color: var(--accent-gold); font-size: 0.84rem; padding: 6px 0;"><i class="fas fa-spinner fa-spin"></i> Salvando alterações e criptografando nova senha...</div>`;
+      }
+
+      const res = await window.TKST_AUTH.updateProfile({
         name,
         username: nick,
         phone,
@@ -17285,10 +17300,10 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" style="font-size: 0.8rem; margin-bottom: 4px;">
-                <i class="fas fa-lock" style="color: var(--accent-gold); margin-right: 6px;"></i> Senha de Acesso:
+                <i class="fas fa-lock" style="color: var(--accent-gold); margin-right: 6px;"></i> Nova Senha (Opcional):
               </label>
               <div style="position: relative;">
-                <input type="text" id="editStudentPassword" class="form-input" value="${(s.password || '1234').replace(/"/g, '&quot;')}" placeholder="Nova senha..." style="font-size: 0.88rem; font-weight: 700; color: var(--accent-gold); padding-right: 32px;">
+                <input type="password" id="editStudentPassword" class="form-input" value="" placeholder="${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? 'Deixe vazio p/ manter a atual' : 'Alteração exclusiva Master'}" autocomplete="new-password" style="font-size: 0.88rem; font-weight: 700; color: var(--accent-gold); padding-right: 32px;" ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? '' : 'readonly title="Apenas o Login Master pode redefinir senhas"'}>
                 <i class="fas fa-key" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: #64748B; font-size: 0.8rem;"></i>
               </div>
             </div>
@@ -17403,7 +17418,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    submitEditStudent: (studentId) => {
+    submitEditStudent: async (studentId) => {
       if (!window.TKST_AUTH.canManageStudents()) {
         alert('Apenas o Administrador Master (Sensei Diego) pode salvar alterações de alunos.');
         return;
@@ -17424,10 +17439,21 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         return;
       }
 
+      if (password) {
+        if (!window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) {
+          alert('Apenas o Login Master (Sensei Diego) pode redefinir a senha de cadastros.');
+          return;
+        }
+        const pwRes = await window.TKST_AUTH.masterSetStudentPassword(studentId, password);
+        if (!pwRes || !pwRes.success) {
+          alert((pwRes && pwRes.message) || 'Não foi possível redefinir a senha. Use o botão "Senha" na lista de alunos.');
+          return;
+        }
+      }
+
       const res = window.TKST_AUTH.adminUpdateStudent(studentId, {
         name,
         username,
-        password,
         currentBelt,
         dojo,
         phone,
@@ -17443,6 +17469,136 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       } else {
         alert((res && res.message) || 'Erro ao atualizar aluno.');
       }
+    },
+
+    openMasterChangePasswordModal: (studentId) => {
+      if (!window.TKST_AUTH || !window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) {
+        alert('Apenas o Login Master (Sensei Diego) pode alterar senhas de outros cadastros.');
+        return;
+      }
+
+      const students = window.TKST_AUTH.getAllStudents();
+      const target = students.find(item => item && item.id === studentId);
+      if (!target) {
+        alert('Cadastro não encontrado na base.');
+        return;
+      }
+
+      const modal = document.getElementById('detailModal');
+      const modalTitle = document.getElementById('detailModalTitle');
+      const modalBody = document.getElementById('detailModalBody');
+      if (!modal || !modalTitle || !modalBody) return;
+
+      const hasSessionToken = Boolean(localStorage.getItem('tkst_session_token'));
+      const isTargetMaster = target.username === 'irons365';
+      const roleLabel = isTargetMaster ? 'Master' : (target.role === 'admin' ? 'Administrador' : 'Aluno');
+
+      modal.setAttribute('data-prevent-outside-close', 'true');
+      modalTitle.innerHTML = `<span><i class="fas fa-key" style="color: #38BDF8; margin-right: 6px;"></i> Alterar Senha (Master)</span>`;
+      modalBody.innerHTML = `
+        <form onsubmit="event.preventDefault(); window.TKST_APP.submitMasterChangePassword('${target.id}');" style="display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: var(--radius-sm); padding: 12px;">
+            <div style="font-size: 0.72rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em;">Cadastro Selecionado • ${roleLabel}</div>
+            <div style="font-size: 1.05rem; font-weight: 800; color: #FFF; margin-top: 2px;">${escapeHtml(target.name)}</div>
+            <div style="font-size: 0.82rem; color: var(--accent-gold); font-family: monospace; margin-top: 2px;">Login: ${escapeHtml(target.username)} • ${escapeHtml(target.currentBelt || '')}</div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 0.82rem; margin-bottom: 4px;">
+              <i class="fas fa-lock" style="color: var(--accent-gold); margin-right: 6px;"></i> Nova Senha:
+            </label>
+            <div style="position: relative; display: flex; align-items: center;">
+              <input type="password" id="masterNewPassInput" class="form-input" required minlength="4" maxlength="20" placeholder="Digite a nova senha (4 a 20 caracteres)" autocomplete="new-password" style="font-size: 0.92rem; padding-right: 40px; flex: 1;">
+              <button type="button" onclick="window.TKST_APP.toggleMasterPwdInput('masterNewPassInput', this)" aria-label="Mostrar senha" style="position: absolute; right: 10px; background: none; border: none; color: #94A3B8; cursor: pointer; padding: 4px;">
+                <i class="fas fa-eye"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 0.82rem; margin-bottom: 4px;">
+              <i class="fas fa-check-double" style="color: var(--accent-gold); margin-right: 6px;"></i> Confirmar Nova Senha:
+            </label>
+            <div style="position: relative; display: flex; align-items: center;">
+              <input type="password" id="masterConfirmPassInput" class="form-input" required minlength="4" maxlength="20" placeholder="Repita a nova senha" autocomplete="new-password" style="font-size: 0.92rem; padding-right: 40px; flex: 1;">
+              <button type="button" onclick="window.TKST_APP.toggleMasterPwdInput('masterConfirmPassInput', this)" aria-label="Mostrar senha" style="position: absolute; right: 10px; background: none; border: none; color: #94A3B8; cursor: pointer; padding: 4px;">
+                <i class="fas fa-eye"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="masterReauthVerifyBox" style="display: ${hasSessionToken ? 'none' : 'block'}; background: rgba(255, 183, 3, 0.08); border: 1px solid rgba(255, 183, 3, 0.35); border-radius: var(--radius-sm); padding: 10px 12px;">
+            <label class="form-label" style="font-size: 0.78rem; margin-bottom: 4px; color: var(--accent-gold);">
+              <i class="fas fa-shield-alt" style="margin-right: 5px;"></i> Confirme sua senha Master atual para autorizar:
+            </label>
+            <input type="password" id="masterVerifyCurrentPassInput" class="form-input" placeholder="Sua senha atual do Login Master" autocomplete="current-password" style="font-size: 0.88rem;">
+          </div>
+
+          <div id="masterChangePassFeedback" style="font-size: 0.84rem;"></div>
+
+          <div style="display: flex; gap: 8px; margin-top: 4px;">
+            <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.cancelModalEdit()" style="flex: 1; padding: 11px;">
+              Cancelar
+            </button>
+            <button type="submit" id="masterSavePassBtn" class="btn btn-primary" style="flex: 2; padding: 11px; font-weight: 700;">
+              <i class="fas fa-save"></i> Salvar Nova Senha
+            </button>
+          </div>
+        </form>
+      `;
+
+      modal.classList.add('active');
+    },
+
+    toggleMasterPwdInput: (inputId, btn) => {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const isPass = inp.type === 'password';
+      inp.type = isPass ? 'text' : 'password';
+      if (btn) {
+        btn.innerHTML = `<i class="fas ${isPass ? 'fa-eye-slash' : 'fa-eye'}"></i>`;
+      }
+    },
+
+    submitMasterChangePassword: async (studentId) => {
+      const pass1El = document.getElementById('masterNewPassInput');
+      const pass2El = document.getElementById('masterConfirmPassInput');
+      const verifyEl = document.getElementById('masterVerifyCurrentPassInput');
+      const verifyBox = document.getElementById('masterReauthVerifyBox');
+      const feedback = document.getElementById('masterChangePassFeedback');
+      const submitBtn = document.getElementById('masterSavePassBtn');
+      if (!pass1El || !pass2El || !feedback) return;
+
+      const p1 = pass1El.value.trim();
+      const p2 = pass2El.value.trim();
+      const masterVerify = verifyEl ? verifyEl.value.trim() : '';
+
+      if (p1.length < 4 || p1.length > 20) {
+        feedback.innerHTML = `<span style="color: #FF808A;">⚠️ A nova senha deve ter entre 4 e 20 caracteres.</span>`;
+        return;
+      }
+      if (p1 !== p2) {
+        feedback.innerHTML = `<span style="color: #FF808A;">⚠️ A confirmação da senha não confere.</span>`;
+        return;
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      feedback.innerHTML = `<span style="color: var(--accent-gold);"><i class="fas fa-spinner fa-spin"></i> Atualizando senha no servidor...</span>`;
+
+      const res = await window.TKST_AUTH.masterSetStudentPassword(studentId, p1, masterVerify);
+      if (submitBtn) submitBtn.disabled = false;
+
+      if (res && res.success) {
+        window.TKST_APP.cancelModalEdit();
+        showToast('🔑 Senha atualizada no servidor com sucesso!', 'success', 4000);
+        return;
+      }
+
+      if (res && res.requiresMasterReauth && verifyBox) {
+        verifyBox.style.display = 'block';
+        if (verifyEl) verifyEl.focus();
+      }
+      feedback.innerHTML = `<span style="color: #FF808A;">${escapeHtml((res && res.message) || 'Erro ao alterar senha.')}</span>`;
     },
     closeDetailModal: () => {
       const modal = document.getElementById('detailModal');

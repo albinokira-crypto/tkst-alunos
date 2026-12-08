@@ -200,31 +200,34 @@ export async function onRequestPost(context) {
       }), { status: 403, headers });
     }
 
-    // 3. Validar senha (PBKDF2 Hash local, nó privado student_auth no Firebase, ou senha inicial 1234)
+    // 3. Validar senha (prioridade para hash mais recente em student_auth no Firebase, depois hash estático)
     let passwordValid = false;
+    let authRec = null;
 
-    if (student.passwordHash && student.passwordSalt) {
-      passwordValid = await verifyPassword(password, student.passwordSalt, student.passwordHash);
-    }
-
-    if (!passwordValid && student.id) {
+    if (student.id) {
       try {
         const authRes = await firebaseFetch(env, `student_auth/${encodeURIComponent(student.id)}.json`, { method: 'GET' });
         if (authRes.ok) {
-          const authRec = await authRes.json();
-          if (authRec && authRec.passwordHash && authRec.passwordSalt) {
-            passwordValid = await verifyPassword(password, authRec.passwordSalt, authRec.passwordHash);
-          }
+          authRec = await authRes.json();
         }
       } catch (e) {}
     }
 
-    if (!passwordValid && student.password) {
+    const hasServerAuthHash = Boolean(authRec && authRec.passwordHash && authRec.passwordSalt);
+    const hasStaticHash = Boolean(student.passwordHash && student.passwordSalt);
+    const hasAnyConfiguredPassword = Boolean(hasServerAuthHash || hasStaticHash || student.password);
+
+    if (hasServerAuthHash) {
+      // Quando há senha registrada/redefinida em student_auth, ela prevalece sobre hashes antigos de arquivos estáticos
+      passwordValid = await verifyPassword(password, authRec.passwordSalt, authRec.passwordHash);
+    } else if (hasStaticHash) {
+      passwordValid = await verifyPassword(password, student.passwordSalt, student.passwordHash);
+    } else if (student.password) {
       passwordValid = (student.password === password);
     }
 
-    // Fallback de contingência para primeiro acesso de novos cadastros
-    if (!passwordValid && password === '1234') {
+    // Fallback '1234' apenas para cadastros antigos sem nenhuma senha configurada
+    if (!passwordValid && !hasAnyConfiguredPassword && password === '1234') {
       passwordValid = true;
     }
 
