@@ -30,17 +30,24 @@
   const STORAGE_KEY_ROLES = 'tkst_student_roles_v1';
   const CORRECTED_EXAMS_MIN_TS = new Date('2026-11-27T21:23:00.000Z').getTime();
   const AUTH_VERSION_KEY = 'tkst_auth_v3_nick';
-  const DEFAULT_FIREBASE_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
+  const DEFAULT_FIREBASE_URL = '/api/firebase';
+  const LEGACY_FIREBASE_URL = 'https://tkst-alunos-default-rtdb.firebaseio.com';
   const STORAGE_KEY_FIREBASE = 'tkst_custom_firebase_url';
 
   function getEffectiveFirebaseUrl() {
     try {
       const custom = localStorage.getItem(STORAGE_KEY_FIREBASE);
       if (custom && custom.trim()) {
-        return custom.trim().replace(/\/+$/, '');
+        const clean = custom.trim().replace(/\/+$/, '');
+        if (clean !== LEGACY_FIREBASE_URL) {
+          return clean;
+        }
       }
     } catch(e) {}
-    return DEFAULT_FIREBASE_URL;
+    if (typeof window !== 'undefined' && window.location && /^https?:/i.test(window.location.protocol)) {
+      return DEFAULT_FIREBASE_URL;
+    }
+    return LEGACY_FIREBASE_URL;
   }
 
   function applyStudentRolesMap(rolesObj) {
@@ -127,7 +134,7 @@
     if (fbUrl) {
       fetch(`${fbUrl}/student_roles/${encodeURIComponent(studentId)}.json`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getClientAuthHeaders(),
         body: JSON.stringify({ role: normRole, roleUpdatedAt: ts, username: username || '' })
       }).catch(() => {});
     }
@@ -428,33 +435,34 @@
       // 0. Persistência Permanente no Google Firebase Realtime Database (Nuvem em Tempo Real)
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
+        const fbHeaders = getClientAuthHeaders();
         fetch(`${fbUrl}/quiz_bank/edited_questions.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify(editedMap)
         }).catch(() => {});
 
         fetch(`${fbUrl}/quiz_bank/deleted_ids.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify(deleted)
         }).catch(() => {});
 
         fetch(`${fbUrl}/quiz_bank/custom_bank.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify(customOnly)
         }).catch(() => {});
 
         fetch(`${fbUrl}/quiz_bank/master_bank.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify(customOnly)
         }).catch(() => {});
 
         fetch(`${fbUrl}/quiz_bank/sync_meta.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify({ timestamp: Date.now(), senderId: CLIENT_SENDER_ID, count: customOnly.length })
         }).catch(() => {});
       }
@@ -1847,7 +1855,7 @@
       if (fbUrl) {
         fetch(`${fbUrl}/sync_state.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getClientAuthHeaders(),
           body: payloadStr
         }).catch(() => {});
       }
@@ -2948,7 +2956,7 @@
             if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
               initFirebaseRealtimeStream();
             }
-          }, 3000);
+          }, 10000);
         }
       };
     } catch(err) {
@@ -5331,10 +5339,11 @@
       // Sincroniza deleção no Firebase Realtime Database
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
-        fetch(`${fbUrl}/quiz_bank/edited_questions/${qId}.json`, { method: 'DELETE' }).catch(() => {});
+        const fbHeaders = getClientAuthHeaders();
+        fetch(`${fbUrl}/quiz_bank/edited_questions/${qId}.json`, { method: 'DELETE', headers: fbHeaders }).catch(() => {});
         fetch(`${fbUrl}/quiz_bank/deleted_ids.json`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: fbHeaders,
           body: JSON.stringify(deleted)
         }).catch(() => {});
       }
@@ -5892,21 +5901,6 @@
       return true;
     },
 
-    getFirebaseUrl: function() {
-      return localStorage.getItem(STORAGE_KEY_FIREBASE) || '';
-    },
-
-    setFirebaseUrl: function(url) {
-      if (!url || !url.trim()) {
-        localStorage.removeItem(STORAGE_KEY_FIREBASE);
-      } else {
-        localStorage.setItem(STORAGE_KEY_FIREBASE, url.trim());
-      }
-      pushToCloud();
-      pullFromCloud(true);
-      return true;
-    },
-
     // ==========================================
     // STUDY PLAN (CURRICULUM) MANAGEMENT
     // Autonomia total de edição de técnicas para o Administrador (Sensei Diego)
@@ -6401,29 +6395,30 @@
         try { editedMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}'); } catch(e) {}
         const fbUrl = getEffectiveFirebaseUrl();
         if (fbUrl) {
+          const fbHeaders = getClientAuthHeaders();
           await fetch(`${fbUrl}/quiz_bank/master_bank.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify(customOnly)
           });
           await fetch(`${fbUrl}/quiz_bank/custom_bank.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify(customOnly)
           });
           await fetch(`${fbUrl}/quiz_bank/deleted_ids.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify(deletedIds)
           });
           await fetch(`${fbUrl}/quiz_bank/edited_questions.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify(editedMap)
           });
           await fetch(`${fbUrl}/quiz_bank/sync_meta.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify({ timestamp: Date.now(), senderId: CLIENT_SENDER_ID, count: customOnly.length })
           });
         }
@@ -6494,7 +6489,7 @@
         if (fbUrl) {
           fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getClientAuthHeaders(),
             body: JSON.stringify(lightweight)
           }).catch(() => {});
         }
@@ -6643,7 +6638,7 @@
                   delete localObj[rid];
                   delete localObj[k];
                   if (isStrictMasterUser) {
-                    fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(k)}.json`, { method: 'DELETE' }).catch(() => {});
+                    fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(k)}.json`, { method: 'DELETE', headers: getClientAuthHeaders() }).catch(() => {});
                   }
                   return;
                 }
@@ -6737,12 +6732,14 @@
         // 4. Apaga do Firebase e registra tombstone na nuvem
         const fbUrl = getEffectiveFirebaseUrl();
         if (fbUrl) {
+          const fbHeaders = getClientAuthHeaders();
           await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(cleanRecId)}.json`, {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: fbHeaders
           }).catch(() => {});
           await fetch(`${fbUrl}/corrected_exams_deleted/${encodeURIComponent(cleanRecId)}.json`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: fbHeaders,
             body: JSON.stringify(true)
           }).catch(() => {});
         }

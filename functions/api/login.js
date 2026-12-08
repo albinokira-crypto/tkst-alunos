@@ -188,7 +188,7 @@ export async function onRequestPost(context) {
       }), { status: 401, headers });
     }
 
-    // 4. Gerar Token de Sessão (válido por 7 dias)
+    // 4. Gerar Token de Sessão (válido por 90 dias para PWA)
     const secret = (env && env.SESSION_SECRET) || 'tkst_session_secret_2026_default';
     const payload = {
       sub: student.id,
@@ -197,7 +197,7 @@ export async function onRequestPost(context) {
       role: student.role || 'aluno',
       currentBelt: student.currentBelt,
       dojo: student.dojo,
-      exp: Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60)
+      exp: Math.floor(Date.now() / 1000) + (90 * 24 * 60 * 60)
     };
 
     const token = await createToken(payload, secret);

@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.38';
+  const APP_DISPLAY_VERSION = 'V-3.39';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -14513,14 +14513,17 @@ function bootTkstApp() {
           }
           localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(editedMap));
 
-          // Transmissão direta e atômica para o Google Firebase Realtime Database (< 100ms)
+          // Transmissão direta e atômica para o Google Firebase Realtime Database via Proxy Cloudflare (< 100ms)
           try {
-            const fbUrl = (window.TKST_AUTH && typeof window.TKST_AUTH.getFirebaseUrl === 'function' && window.TKST_AUTH.getFirebaseUrl()) || 'https://tkst-alunos-default-rtdb.firebaseio.com';
+            const fbUrl = (window.TKST_AUTH && typeof window.TKST_AUTH.getFirebaseUrl === 'function' && window.TKST_AUTH.getFirebaseUrl()) || '/api/firebase';
             if (fbUrl) {
               const cleanFb = fbUrl.replace(/\/+$/, '');
+              const fbHeaders = (window.TKST_AUTH && typeof window.TKST_AUTH.getAuthHeaders === 'function')
+                ? window.TKST_AUTH.getAuthHeaders()
+                : { 'Content-Type': 'application/json' };
               fetch(`${cleanFb}/quiz_bank/edited_questions/${qId}.json`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: fbHeaders,
                 body: JSON.stringify(cleanToStore)
               }).catch(() => {});
             }
