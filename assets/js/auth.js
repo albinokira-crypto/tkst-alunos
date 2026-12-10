@@ -1166,6 +1166,145 @@
     }
   }
 
+  const PENDING_STUDENT_SYNC_KEY = 'tkst_pending_student_sync_ids';
+  const _autoHealAttemptTs = new Map();
+
+  function getPendingStudentSyncIds() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PENDING_STUDENT_SYNC_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
+    } catch(e) {
+      return [];
+    }
+  }
+
+  function setPendingStudentSyncFlag(studentId, isPending) {
+    if (!studentId) return;
+    const sid = String(studentId);
+    const list = getPendingStudentSyncIds();
+    const has = list.includes(sid);
+    if (isPending && !has) {
+      list.push(sid);
+      safeLocalStorageSet(PENDING_STUDENT_SYNC_KEY, JSON.stringify(list));
+    } else if (!isPending && has) {
+      safeLocalStorageSet(PENDING_STUDENT_SYNC_KEY, JSON.stringify(list.filter(id => id !== sid)));
+    }
+  }
+
+  async function syncStudentRecordToServer(studentObj, hashHex = '', saltHex = '', opts = {}) {
+    if (!studentObj || !studentObj.id || !studentObj.username || !studentObj.name) return false;
+    setPendingStudentSyncFlag(studentObj.id, true);
+    try {
+      const { password: _pw, passwordHash: _ph, passwordSalt: _ps, phone: _pn, _regTime: _rt, _syncPending: _sp, ...safeToSend } = studentObj;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 7500) : null;
+      const res = await fetch('/api/student-register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'register',
+          student: safeToSend,
+          passwordHash: hashHex || '',
+          passwordSalt: saltHex || ''
+        }),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (timer) clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.success) {
+          if (opts.saveToken && data.token) {
+            try {
+              const curUser = JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null');
+              if (!curUser || curUser.id === studentObj.id) {
+                localStorage.setItem('tkst_session_token', data.token);
+              }
+            } catch(e) {}
+          }
+          setPendingStudentSyncFlag(studentObj.id, false);
+          return true;
+        }
+      }
+    } catch(e) {}
+    return false;
+  }
+
+  async function healAndUploadLocalStudent(studentObj, saveToken) {
+    if (!studentObj || !studentObj.id || !studentObj.username || !studentObj.name) return false;
+    const sid = String(studentObj.id);
+    if (studentObj.username === 'irons365' || ['std_01', 'std_02', 'std_03', 'sensei_01'].includes(sid)) return false;
+
+    const now = Date.now();
+    const lastTry = _autoHealAttemptTs.get(sid) || 0;
+    if (now - lastTry < 60000) return false;
+    _autoHealAttemptTs.set(sid, now);
+
+    let hashHex = studentObj.passwordHash || '';
+    let saltHex = studentObj.passwordSalt || '';
+    if (!hashHex && studentObj.password && window.TKST_AUTH && typeof window.TKST_AUTH._derivePasswordHash === 'function') {
+      try {
+        const derived = await window.TKST_AUTH._derivePasswordHash(studentObj.password);
+        hashHex = derived.hash || '';
+        saltHex = derived.salt || '';
+      } catch(e) {}
+    }
+
+    const ok = await syncStudentRecordToServer(studentObj, hashHex, saltHex, { saveToken });
+    if (ok) {
+      pushToCloud();
+    }
+    return ok;
+  }
+
+  async function flushPendingStudentSyncs() {
+    const pendingIds = getPendingStudentSyncIds();
+    if (pendingIds.length === 0) return;
+    let students = [];
+    let curUser = null;
+    try { students = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]') || []; } catch(e) {}
+    try { curUser = JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null'); } catch(e) {}
+    for (const sid of pendingIds) {
+      const target = students.find(s => s && String(s.id) === sid) || (curUser && String(curUser.id) === sid ? curUser : null);
+      if (target) {
+        await healAndUploadLocalStudent(target, Boolean(curUser && String(curUser.id) === sid));
+      } else {
+        setPendingStudentSyncFlag(sid, false);
+      }
+    }
+  }
+
+  function autoHealMissingLocalStudents(cloudStudents, deletedIds, studentMap) {
+    if (!Array.isArray(cloudStudents)) return;
+    const cloudIds = new Set(cloudStudents.map(s => s && s.id ? String(s.id) : '').filter(Boolean));
+    const cloudUsernames = new Set(cloudStudents.map(s => s && s.username ? String(s.username).trim().toLowerCase() : '').filter(Boolean));
+    const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(String));
+
+    let curUser = null;
+    try { curUser = JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null'); } catch(e) {}
+    const pendingIds = getPendingStudentSyncIds();
+    const candidateIds = Array.from(new Set([
+      ...(curUser && curUser.id ? [String(curUser.id)] : []),
+      ...pendingIds
+    ]));
+
+    candidateIds.forEach(cid => {
+      if (!cid || deletedSet.has(cid)) {
+        setPendingStudentSyncFlag(cid, false);
+        return;
+      }
+      const rec = (studentMap && studentMap.get(cid)) || (curUser && String(curUser.id) === cid ? curUser : null);
+      if (!rec || !rec.username || !rec.name || rec.username === 'irons365' || ['std_01', 'std_02', 'std_03', 'sensei_01'].includes(cid)) {
+        return;
+      }
+      const cleanUser = String(rec.username).trim().toLowerCase();
+      if (cloudIds.has(cid) || cloudUsernames.has(cleanUser)) {
+        setPendingStudentSyncFlag(cid, false);
+        return;
+      }
+      healAndUploadLocalStudent(rec, Boolean(curUser && String(curUser.id) === cid)).catch(() => {});
+    });
+  }
+
   // =========================================================================
   // GLOSSARY PERMANENT CLOUD SYNC & GITHUB STORAGE
   // =========================================================================
@@ -1956,7 +2095,7 @@
     return base;
   }
 
-  function applyCloudData(cloudData) {
+  function applyCloudData(cloudData, options = {}) {
     if (!cloudData || typeof cloudData !== 'object') return;
     let changed = false;
     let submissionsChanged = false;
@@ -2172,6 +2311,10 @@
           window.dispatchEvent(new CustomEvent('tkst_user_changed', { detail: freshUser }));
           changed = true;
         }
+      }
+
+      if (options && options.isFirebaseSync && cloudData.students.length > 0) {
+        autoHealMissingLocalStudents(cloudData.students, localDeleted, studentMap);
       }
     } else if (cloudData.student_roles && typeof cloudData.student_roles === 'object') {
       if (applyStudentRolesMap(cloudData.student_roles)) {
@@ -2586,6 +2729,7 @@
     isPullingCloud = true;
     lastPullTime = now;
     try {
+      flushPendingStudentSyncs().catch(() => {});
       // 0. Hidrata provas geradas diretamente do arquivo JSON estático
       try {
         const examsRes = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
@@ -2639,7 +2783,7 @@
           if (fbRes.ok) {
             const fbSync = await fbRes.json();
             if (fbSync && typeof fbSync === 'object') {
-              applyCloudData(fbSync);
+              applyCloudData(fbSync, { isFirebaseSync: true });
               fetchedMainState = true;
             }
           }
@@ -3043,6 +3187,10 @@
       if (!_activeFirebaseEs || _activeFirebaseEs.readyState === 2) {
         initFirebaseRealtimeStream();
       }
+    });
+    window.addEventListener('online', () => {
+      flushPendingStudentSyncs().catch(() => {});
+      pullFromCloud(true);
     });
     window.addEventListener('DOMContentLoaded', () => {
       pullGlossaryFromCloud();
@@ -4090,61 +4238,47 @@
         students.push(newStudent);
       }
 
-      localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+      safeLocalStorageSet(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+      setPendingStudentSyncFlag(newStudent.id, true);
 
-      const registerStudentOnServer = async (hashHex, saltHex) => {
-        try {
-          const { password: _pw, passwordHash: _ph, passwordSalt: _ps, phone: _pn, ...safeToSend } = newStudent;
-          const res = await fetch('/api/student-register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'register',
-              student: safeToSend,
-              passwordHash: hashHex || '',
-              passwordSalt: saltHex || ''
-            })
-          });
-          if (res.ok) {
-            const data = await res.json().catch(() => null);
-            if (data && data.token) {
-              localStorage.setItem('tkst_session_token', data.token);
-            }
-          }
-        } catch(e) {}
-      };
+      const curUserBeforeReg = this.getCurrentUser();
+      const allowSessionToken = !curUserBeforeReg || curUserBeforeReg.id === newStudent.id || (curUserBeforeReg.role !== 'admin' && curUserBeforeReg.username !== 'irons365');
+      const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
 
-      if (pass && typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-        (async () => {
-          let hashHex = '';
-          let saltHex = '';
+      const syncPromise = (async () => {
+        let hashHex = '';
+        let saltHex = '';
+        if (pass && typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
           try {
             const derived = await window.TKST_AUTH._derivePasswordHash(pass);
-            hashHex = derived.hash;
-            saltHex = derived.salt;
+            hashHex = derived.hash || '';
+            saltHex = derived.salt || '';
 
-            const curStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
-            const idx = curStudents.findIndex(s => s.id === newStudent.id);
+            const curStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]') || [];
+            const idx = curStudents.findIndex(s => s && s.id === newStudent.id);
             if (idx !== -1 && hashHex && saltHex) {
               curStudents[idx].passwordHash = hashHex;
               curStudents[idx].passwordSalt = saltHex;
-              localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(curStudents));
+              safeLocalStorageSet(STORAGE_KEY_STUDENTS, JSON.stringify(curStudents));
             }
           } catch(e) {}
-          await registerStudentOnServer(hashHex, saltHex);
-        })();
-      } else {
-        registerStudentOnServer('', '');
-      }
+        }
 
-      const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
-      pushStudentsToServer(students, deletedStudentIds);
-      pushToCloud();
+        let serverSynced = await syncStudentRecordToServer(newStudent, hashHex, saltHex, { saveToken: allowSessionToken });
+        if (!serverSynced) {
+          await new Promise(resolve => setTimeout(resolve, 900));
+          serverSynced = await syncStudentRecordToServer(newStudent, hashHex, saltHex, { saveToken: allowSessionToken });
+        }
+
+        pushStudentsToServer(students, deletedStudentIds);
+        await pushToCloud();
+        return serverSynced;
+      })();
 
       // Login automático imediato após o cadastro
       this.setCurrentUser(newStudent);
 
-      return { success: true, user: newStudent, autoApproved: true };
+      return { success: true, user: newStudent, autoApproved: true, syncPromise };
     },
 
     approveStudent: function(studentId) {

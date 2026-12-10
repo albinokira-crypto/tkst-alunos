@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.42';
+  const APP_DISPLAY_VERSION = 'V-3.43';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -15360,7 +15360,7 @@ function bootTkstApp() {
           <div id="modalRegFeedback" style="margin-bottom: 10px;"></div>
 
           <!-- 6ª Linha: Botão Enviar Cadastro -->
-          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 13px; font-size: 0.95rem; font-weight: 700;">
+          <button type="submit" id="regModalSubmitBtn" class="btn btn-primary" style="width: 100%; padding: 13px; font-size: 0.95rem; font-weight: 700;">
             Enviar Cadastro
           </button>
         </form>
@@ -15369,7 +15369,10 @@ function bootTkstApp() {
       detailModal.classList.add('active');
     },
 
-    submitRegisterFromModal: () => {
+    submitRegisterFromModal: async () => {
+      const submitBtn = document.getElementById('regModalSubmitBtn');
+      if (submitBtn && submitBtn.disabled) return;
+
       const name = document.getElementById('regModalName').value;
       const nick = document.getElementById('regModalNick').value;
       const phone = document.getElementById('regModalPhone').value;
@@ -15420,6 +15423,16 @@ function bootTkstApp() {
         return;
       }
 
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando e salvando matrícula...';
+      }
+      feedback.innerHTML = `
+        <div style="background: rgba(255, 183, 3, 0.12); border: 1px solid rgba(255, 183, 3, 0.35); color: #FDE68A; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 0.82rem;">
+          <i class="fas fa-cloud-upload-alt"></i> Confirmando seu cadastro no servidor...
+        </div>
+      `;
+
       const avatar = (document.getElementById('regPhotoBase64') && document.getElementById('regPhotoBase64').value) ? document.getElementById('regPhotoBase64').value : 'assets/images/logo-tkst.png';
 
       const res = window.TKST_AUTH.register({
@@ -15435,6 +15448,14 @@ function bootTkstApp() {
       });
 
       if (res.success) {
+        if (res.syncPromise && typeof res.syncPromise.then === 'function') {
+          try {
+            await Promise.race([
+              res.syncPromise,
+              new Promise(resolve => setTimeout(resolve, 6500))
+            ]);
+          } catch(e) {}
+        }
         feedback.innerHTML = `
           <div style="background: rgba(16, 185, 129, 0.15); border: 1.5px solid var(--accent-emerald); color: #FFF; padding: 20px 16px; border-radius: var(--radius-md); font-size: 0.9rem; text-align: center;">
             <div style="font-size: 1.25rem; font-weight: 700; color: #6EE7B7; margin-bottom: 8px;">
@@ -15458,6 +15479,10 @@ function bootTkstApp() {
           }
         }, 1500);
       } else {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = 'Enviar Cadastro';
+        }
         feedback.innerHTML = `
           <div style="background: rgba(230, 57, 70, 0.15); border: 1px solid var(--accent-crimson); color: #FF808A; padding: 12px; border-radius: var(--radius-sm); font-size: 0.9rem;">
             ${res.message}
