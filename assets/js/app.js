@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.43';
+  const APP_DISPLAY_VERSION = 'V-3.44';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -19547,170 +19547,212 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         return;
       }
 
-      const kyu = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.kyu !== undefined)
-        ? Number(omrCurrentIdentifiedExam.kyu)
-        : (document.getElementById('omrKyuSelect') ? Number(document.getElementById('omrKyuSelect').value) : 4);
-      const beltName = typeof getBeltNameFromKyu === 'function' ? getBeltNameFromKyu(kyu) : `Kyu ${kyu}`;
-
-      let hits = 0;
-      if (Array.isArray(omrManualAnswers)) {
-        omrManualAnswers.forEach((ans, idx) => {
-          if (ans && ans === omrCurrentExpectedKey[idx]) hits++;
-        });
+      const saveBtn = document.getElementById('omrSaveManualGradeBtn');
+      if (saveBtn && saveBtn.disabled) return;
+      const origBtnHtml = saveBtn ? saveBtn.innerHTML : '';
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando Nota...';
       }
 
-      const studentSelect = document.getElementById('omrStudentSelect');
-      const studentId = (studentSelect && studentSelect.value) ? studentSelect.value : (omrCurrentIdentifiedExam ? omrCurrentIdentifiedExam.studentId : '');
-      const allStudents = (typeof this.getAllAvailableStudentsForExam === 'function')
-        ? this.getAllAvailableStudentsForExam()
-        : ((window.TKST_AUTH && window.TKST_AUTH.getAllStudents()) || []);
-      let student = allStudents.find(s => s && (String(s.id) === String(studentId) || (s.nome && s.nome === (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.studentName))));
+      try {
+        const kyu = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.kyu !== undefined)
+          ? Number(omrCurrentIdentifiedExam.kyu)
+          : (document.getElementById('omrKyuSelect') ? Number(document.getElementById('omrKyuSelect').value) : 4);
+        const beltName = typeof getBeltNameFromKyu === 'function' ? getBeltNameFromKyu(kyu) : `Kyu ${kyu}`;
 
-      const resolvedStudentName = student
-        ? (student.nome || student.name || student.username)
-        : ((omrCurrentIdentifiedExam && (omrCurrentIdentifiedExam.studentName || omrCurrentIdentifiedExam.studentAbbr)) || 'Aluno TKST');
-
-      const targetStudentId = student ? student.id : (omrCurrentIdentifiedExam ? omrCurrentIdentifiedExam.studentId : null);
-
-      // Recupera as 10 questões da prova ou do kyu para montar os detalhes completos
-      let examQuestions = [];
-      if (omrCurrentIdentifiedExam && Array.isArray(omrCurrentIdentifiedExam.questions) && omrCurrentIdentifiedExam.questions.length >= 10) {
-        examQuestions = omrCurrentIdentifiedExam.questions;
-      } else if (window.TKST_EXAM_GENERATOR && typeof window.TKST_EXAM_GENERATOR.getExamData === 'function') {
-        const exData = window.TKST_EXAM_GENERATOR.getExamData(kyu);
-        if (exData && Array.isArray(exData.questions)) {
-          examQuestions = exData.questions;
+        let hits = 0;
+        if (Array.isArray(omrManualAnswers)) {
+          omrManualAnswers.forEach((ans, idx) => {
+            if (ans && ans === omrCurrentExpectedKey[idx]) hits++;
+          });
         }
-      }
-      if (!examQuestions || examQuestions.length === 0) {
-        const bank = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || []);
-        examQuestions = bank.filter(q => Number(q.kyuNumber !== undefined ? q.kyuNumber : (q.kyu !== undefined ? q.kyu : 6)) === Number(kyu));
-      }
 
-      const letterMap = { 'A': 0, 'B': 1, 'C': 2, 'D': 3 };
-      const enrichedDetails = (Array.isArray(omrManualAnswers) ? omrManualAnswers : []).map((ans, idx) => {
-        const qObj = (examQuestions && examQuestions[idx]) || {};
-        const qText = qObj.question || qObj.title || `Questão ${idx + 1}`;
-        const expLetter = (omrCurrentExpectedKey && omrCurrentExpectedKey[idx]) || 'A';
-        const isCorrect = Boolean(ans && ans === expLetter);
+        const studentSelect = document.getElementById('omrStudentSelect');
+        const studentId = (studentSelect && studentSelect.value) ? studentSelect.value : (omrCurrentIdentifiedExam ? omrCurrentIdentifiedExam.studentId : '');
+        const allStudents = (typeof this.getAllAvailableStudentsForExam === 'function')
+          ? this.getAllAvailableStudentsForExam()
+          : ((window.TKST_AUTH && window.TKST_AUTH.getAllStudents()) || []);
+        const student = allStudents.find(s => s && (String(s.id) === String(studentId) || (s.nome && s.nome === (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.studentName))));
 
-        let selText = '-';
-        if (ans) {
-          const ansIdx = letterMap[ans];
-          if (qObj.options && Array.isArray(qObj.options) && ansIdx !== undefined && qObj.options[ansIdx]) {
-            selText = `(${ans}) ${qObj.options[ansIdx]}`;
-          } else {
-            selText = `Alternativa (${ans})`;
+        const resolvedStudentName = student
+          ? (student.nome || student.name || student.username)
+          : ((omrCurrentIdentifiedExam && (omrCurrentIdentifiedExam.studentName || omrCurrentIdentifiedExam.studentAbbr)) || 'Aluno TKST');
+
+        const targetStudentId = student ? student.id : (omrCurrentIdentifiedExam ? omrCurrentIdentifiedExam.studentId : null);
+
+        // Recupera as 10 questões da prova ou do kyu para montar os detalhes completos
+        let examQuestions = [];
+        if (omrCurrentIdentifiedExam && Array.isArray(omrCurrentIdentifiedExam.questions) && omrCurrentIdentifiedExam.questions.length >= 10) {
+          examQuestions = omrCurrentIdentifiedExam.questions;
+        } else if (window.TKST_EXAM_GENERATOR && typeof window.TKST_EXAM_GENERATOR.getExamData === 'function') {
+          const exData = window.TKST_EXAM_GENERATOR.getExamData(kyu);
+          if (exData && Array.isArray(exData.questions)) {
+            examQuestions = exData.questions;
           }
-        } else {
-          selText = 'Em branco (Não respondeu)';
+        }
+        if (!examQuestions || examQuestions.length === 0) {
+          const bank = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || []);
+          examQuestions = bank.filter(q => Number(q.kyuNumber !== undefined ? q.kyuNumber : (q.kyu !== undefined ? q.kyu : 6)) === Number(kyu));
         }
 
-        let corText = '-';
-        const expIdx = letterMap[expLetter];
-        if (qObj.options && Array.isArray(qObj.options) && expIdx !== undefined && qObj.options[expIdx]) {
-          corText = `(${expLetter}) ${qObj.options[expIdx]}`;
-        } else {
-          corText = `Alternativa (${expLetter})`;
-        }
+        const letterMap = { 'A': 0, 'B': 1, 'C': 2, 'D': 3 };
+        const enrichedDetails = (Array.isArray(omrManualAnswers) ? omrManualAnswers : []).map((ans, idx) => {
+          const qObj = (examQuestions && examQuestions[idx]) || {};
+          const qText = qObj.question || qObj.title || `Questão ${idx + 1}`;
+          const expLetter = (omrCurrentExpectedKey && omrCurrentExpectedKey[idx]) || 'A';
+          const isCorrect = Boolean(ans && ans === expLetter);
 
-        return {
-          num: idx + 1,
-          question: qText,
-          studentAnswer: ans,
-          correctAnswer: expLetter,
-          selectedText: selText,
-          correctText: corText,
-          isCorrect: isCorrect,
-          image: qObj.image || qObj.fallbackImage || '',
-          options: qObj.options || []
-        };
-      });
+          let selText = '-';
+          if (ans) {
+            const ansIdx = letterMap[ans];
+            if (qObj.options && Array.isArray(qObj.options) && ansIdx !== undefined && qObj.options[ansIdx]) {
+              selText = `(${ans}) ${qObj.options[ansIdx]}`;
+            } else {
+              selText = `Alternativa (${ans})`;
+            }
+          } else {
+            selText = 'Em branco (Não respondeu)';
+          }
 
-      const corrector = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
-      const correctorUsername = (corrector && corrector.username) ? String(corrector.username).trim() : 'admin';
-      const regStudentsForSign = window.TKST_AUTH ? window.TKST_AUTH.getAllStudents() : [];
-      const regCorrectorObj = regStudentsForSign.find(u => u && u.username && u.username.toLowerCase() === correctorUsername.toLowerCase());
-      const correctorName = correctorUsername.toLowerCase() === 'irons365'
-        ? 'Sensei Diego'
-        : ((regCorrectorObj && regCorrectorObj.name) || (corrector && corrector.name) || correctorUsername);
-      const correctorId = (corrector && corrector.id) || (regCorrectorObj && regCorrectorObj.id) || '';
-      const rawExamDate = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.date) || (student && (student.exame_data || student.date)) || this.getDojobookExamDateFormatted(student);
-      const resolvedExamDate = this._normalizeExamDateBr(rawExamDate) || new Date().toLocaleDateString('pt-BR');
-      const correctedAtIso = new Date().toISOString();
+          let corText = '-';
+          const expIdx = letterMap[expLetter];
+          if (qObj.options && Array.isArray(qObj.options) && expIdx !== undefined && qObj.options[expIdx]) {
+            corText = `(${expLetter}) ${qObj.options[expIdx]}`;
+          } else {
+            corText = `Alternativa (${expLetter})`;
+          }
 
-      const submissionData = {
-        score: hits,
-        total: 10,
-        beltLevel: beltName,
-        beltKyu: kyu,
-        studentId: targetStudentId,
-        studentName: resolvedStudentName,
-        studentUsername: (student && (student.username || student.cod)) || (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.studentAbbr) || 'aluno',
-        studentBelt: (student && (student.graduacao_atual || student.currentBelt)) || beltName,
-        isOmr: false,
-        isManualGrading: true,
-        examCode: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.examId) || '',
-        examDate: resolvedExamDate,
-        correctedByUsername: correctorUsername,
-        correctedByName: correctorName,
-        correctedById: correctorId,
-        correctedAt: correctedAtIso,
-        details: enrichedDetails
-      };
+          return {
+            num: idx + 1,
+            question: qText,
+            studentAnswer: ans,
+            correctAnswer: expLetter,
+            selectedText: selText,
+            correctText: corText,
+            isCorrect: isCorrect,
+            image: qObj.image || qObj.fallbackImage || '',
+            options: qObj.options || []
+          };
+        });
 
-      // 1. Grava no Portal TKST
-      if (window.TKST_AUTH && typeof window.TKST_AUTH.saveQuizSubmission === 'function') {
-        window.TKST_AUTH.saveQuizSubmission(submissionData);
-      }
+        const corrector = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+        const correctorUsername = (corrector && corrector.username) ? String(corrector.username).trim() : 'admin';
+        const regStudentsForSign = window.TKST_AUTH ? window.TKST_AUTH.getAllStudents() : [];
+        const regCorrectorObj = regStudentsForSign.find(u => u && u.username && u.username.toLowerCase() === correctorUsername.toLowerCase());
+        const correctorName = correctorUsername.toLowerCase() === 'irons365'
+          ? 'Sensei Diego'
+          : ((regCorrectorObj && regCorrectorObj.name) || (corrector && corrector.name) || correctorUsername);
+        const correctorId = (corrector && corrector.id) || (regCorrectorObj && regCorrectorObj.id) || '';
+        const rawExamDate = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.date) || (student && (student.exame_data || student.date)) || this.getDojobookExamDateFormatted(student);
+        const candidateDate = this._normalizeExamDateBr(rawExamDate);
+        const fallbackDate = this._normalizeExamDateBr(this.getDojobookExamDateFormatted(student));
+        const resolvedExamDate = /^\d{2}\/\d{2}\/\d{4}$/.test(candidateDate)
+          ? candidateDate
+          : (/^\d{2}\/\d{2}\/\d{4}$/.test(fallbackDate) ? fallbackDate : new Date().toLocaleDateString('pt-BR'));
+        const correctedAtIso = new Date().toISOString();
 
-      // 1b. Registra prova corrigida com assinatura automática no repositório leve do Firebase
-      if (window.TKST_AUTH && typeof window.TKST_AUTH.saveCorrectedExam === 'function') {
-        window.TKST_AUTH.saveCorrectedExam({
-          examCode: submissionData.examCode,
-          examDate: resolvedExamDate,
-          kyu: kyu,
-          beltLevel: beltName,
-          studentId: targetStudentId,
-          studentName: resolvedStudentName,
-          dojoName: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.dojoName) || (student && (student.dojo_nome || student.dojo)) || 'TKST',
+        const submissionData = {
           score: hits,
           total: 10,
-          answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
-          expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : [],
+          beltLevel: beltName,
+          beltKyu: kyu,
+          studentId: targetStudentId,
+          studentName: resolvedStudentName,
+          studentUsername: (student && (student.username || student.cod)) || (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.studentAbbr) || 'aluno',
+          studentBelt: (student && (student.graduacao_atual || student.currentBelt)) || beltName,
+          isOmr: false,
+          isManualGrading: true,
+          examCode: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.examId) || '',
+          examDate: resolvedExamDate,
           correctedByUsername: correctorUsername,
           correctedByName: correctorName,
           correctedById: correctorId,
-          correctedAt: correctedAtIso
-        });
-      }
+          correctedAt: correctedAtIso,
+          details: enrichedDetails
+        };
 
-      // 2. Grava diretamente na ficha do aluno no DojôBook (API Supabase do DojôBook)
-      let dojobookResult = null;
-      try {
-        dojobookResult = await this.pushGradeToDojobook({
-          studentName: resolvedStudentName,
-          studentId: targetStudentId,
-          score: hits,
-          total: 10,
-          beltName: beltName,
-          kyu: kyu,
-          examId: submissionData.examCode
-        });
-      } catch (err) {
-        console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
-      }
+        // 1. Grava no Portal TKST
+        if (window.TKST_AUTH && typeof window.TKST_AUTH.saveQuizSubmission === 'function') {
+          window.TKST_AUTH.saveQuizSubmission(submissionData);
+        }
 
-      if (typeof showToast === 'function') {
-        showToast(`✅ Avaliação salva: Nota ${hits},0 registrada para ${resolvedStudentName}!`, 'success', 3500);
-      }
-      if (typeof renderAdminMaster === 'function') {
-        renderAdminMaster();
-      }
+        // 1b. Registra prova corrigida com assinatura automática no repositório leve do Firebase
+        let correctedRecordPromise = Promise.resolve({ ok: true });
+        if (window.TKST_AUTH && typeof window.TKST_AUTH.saveCorrectedExam === 'function') {
+          const savedCorr = window.TKST_AUTH.saveCorrectedExam({
+            examCode: submissionData.examCode,
+            examDate: resolvedExamDate,
+            kyu: kyu,
+            beltLevel: beltName,
+            studentId: targetStudentId,
+            studentName: resolvedStudentName,
+            dojoName: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.dojoName) || (student && (student.dojo_nome || student.dojo)) || 'TKST',
+            score: hits,
+            total: 10,
+            answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
+            expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : [],
+            correctedByUsername: correctorUsername,
+            correctedByName: correctorName,
+            correctedById: correctorId,
+            correctedAt: correctedAtIso
+          });
+          if (savedCorr && savedCorr._cloudPromise) {
+            correctedRecordPromise = savedCorr._cloudPromise;
+          }
+        }
 
-      // Mostra tela de resultado oficial (Fase 3) para o Sensei anotar na folha da prova
-      this.renderOmrFinalResultView(submissionData, dojobookResult);
-      this.goToOmrPhase(3);
+        // 2. Grava diretamente na ficha do aluno no DojôBook (API Supabase do DojôBook) e confirma Firebase
+        let dojobookResult = null;
+        let cloudSyncResult = { ok: true };
+        try {
+          const [dojoRes, fbRes] = await Promise.all([
+            this.pushGradeToDojobook({
+              studentName: resolvedStudentName,
+              studentId: targetStudentId,
+              score: hits,
+              total: 10,
+              beltName: beltName,
+              kyu: kyu,
+              examId: submissionData.examCode
+            }).catch(err => {
+              console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
+              return null;
+            }),
+            Promise.race([
+              correctedRecordPromise,
+              new Promise(resolve => setTimeout(() => resolve({ ok: true, timedOut: true }), 5000))
+            ])
+          ]);
+          dojobookResult = dojoRes;
+          cloudSyncResult = fbRes || { ok: true };
+        } catch (err) {
+          console.warn('[DojôBook] Erro ao sincronizar avaliação:', err);
+        }
+
+        if (cloudSyncResult && !cloudSyncResult.ok && typeof showToast === 'function') {
+          const errNote = cloudSyncResult.status === 403
+            ? '⚠️ Sem permissão no servidor para Provas Corrigidas (faça login novamente com sua conta Admin/Master).'
+            : '⚠️ Nota salva no aparelho/DojôBook, mas houve falha ao enviar para Provas Corrigidas na nuvem.';
+          showToast(errNote, 'warning', 5000);
+        }
+
+        if (typeof showToast === 'function') {
+          showToast(`✅ Avaliação salva: Nota ${hits},0 registrada para ${resolvedStudentName}!`, 'success', 3500);
+        }
+        if (typeof renderAdminMaster === 'function') {
+          renderAdminMaster();
+        }
+
+        // Mostra tela de resultado oficial (Fase 3) para o Sensei anotar na folha da prova
+        this.renderOmrFinalResultView(submissionData, dojobookResult);
+        this.goToOmrPhase(3);
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = origBtnHtml;
+        }
+      }
     },
 
     renderOmrFinalResultView: function (data, dojobookResult) {
