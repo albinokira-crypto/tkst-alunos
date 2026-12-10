@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.48';
+  const APP_DISPLAY_VERSION = 'V-3.49';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -11951,8 +11951,27 @@ function bootTkstApp() {
       }, 50);
     },
 
-    pushGradeToDojobook: async function ({ studentName, studentId, score, total, beltName, kyu, examId }) {
+    pushGradeToDojobook: async function ({ studentName, studentId, score, total, beltName, kyu, examId, examDate }) {
       try {
+        const resolveIsoExamDate = (rawDate) => {
+          const s = String(rawDate || '').trim();
+          const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+          if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+          if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+          try {
+            return new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'America/Sao_Paulo',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit'
+            }).format(new Date());
+          } catch (e) {
+            const d = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          }
+        };
+        const isoExamDate = resolveIsoExamDate(examDate);
         const isUuid = (id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ''));
         const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
         const targetNorm = norm(studentName);
@@ -12029,7 +12048,7 @@ function bootTkstApp() {
             body: JSON.stringify({
               nota: Number(score),
               total: Number(total) || 10,
-              data: new Date().toISOString().slice(0, 10),
+              data: isoExamDate,
               graduacao: beltName || 'Exame de Faixa',
               exam_id: examId || null,
               origem: 'tkst-alunos-correcao'
@@ -12049,7 +12068,7 @@ function bootTkstApp() {
                     item.notas_exames.unshift({
                       nota: Number(score),
                       total: Number(total) || 10,
-                      data: new Date().toISOString().slice(0, 10),
+                      data: isoExamDate,
                       graduacao: beltName || 'Exame de Faixa'
                     });
                   }
@@ -19514,7 +19533,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
               total: 10,
               beltName: beltName,
               kyu: kyu,
-              examId: submissionData.examCode
+              examId: submissionData.examCode,
+              examDate: resolvedExamDate
             }).catch(err => {
               console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
               return null;
