@@ -239,3 +239,122 @@ export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds) 
 
   return Array.from(byId.values());
 }
+
+function normalizeBeltForMerge(belt, kyu) {
+  if (kyu !== undefined && kyu !== null && kyu !== '') {
+    const kNum = Number(kyu);
+    if (!isNaN(kNum)) {
+      if (kNum <= 0) return 'dan_' + Math.abs(kNum);
+      return 'kyu_' + kNum;
+    }
+  }
+  const s = String(belt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (s.includes('branca') || s.includes('7')) return 'kyu_7';
+  if (s.includes('amarela') || s.includes('6')) return 'kyu_6';
+  if (s.includes('vermelha') || s.includes('5')) return 'kyu_5';
+  if (s.includes('laranja') || s.includes('4')) return 'kyu_4';
+  if (s.includes('verde') || s.includes('3')) return 'kyu_3';
+  if (s.includes('roxa') || s.includes('2')) return 'kyu_2';
+  if (s.includes('marrom') || s.includes('1')) return 'kyu_1';
+  if (s.includes('shodan') || s.includes('preta')) return 'dan_0';
+  return s.trim() || 'geral';
+}
+
+export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds) {
+  const deletedSet = new Set((Array.isArray(deletedSubIds) ? deletedSubIds : []).map(id => String(id)));
+  const byId = new Map();
+
+  const addList = (arr) => {
+    if (!Array.isArray(arr)) return;
+    arr.forEach(item => {
+      if (!item || typeof item !== 'object' || !item.id) return;
+      const id = String(item.id);
+      if (deletedSet.has(id)) return;
+      const prev = byId.get(id);
+      if (!prev) {
+        byId.set(id, item);
+      } else {
+        const prevDetails = Array.isArray(prev.details) && prev.details.length > 0;
+        const itemDetails = Array.isArray(item.details) && item.details.length > 0;
+        if (!prevDetails && itemDetails) {
+          byId.set(id, item);
+        }
+      }
+    });
+  };
+
+  addList(cloudSubs);
+  addList(incomingSubs);
+
+  const sorted = Array.from(byId.values()).sort((a, b) => (new Date(a.date || 0).getTime() || 0) - (new Date(b.date || 0).getTime() || 0));
+  const kept = [];
+  for (const item of sorted) {
+    const itemTime = new Date(item.date || 0).getTime() || 0;
+    const itemStudentId = String(item.studentId || '').trim().toLowerCase();
+    const itemStudentUser = String(item.studentUsername || '').trim().toLowerCase();
+    const itemBeltNorm = normalizeBeltForMerge(item.beltLevel, item.beltKyu);
+    const itemScore = Number(item.score);
+    const itemTotal = Number(item.total);
+
+    let matchIdx = -1;
+    for (let i = 0; i < kept.length; i++) {
+      const k = kept[i];
+      const kTime = new Date(k.date || 0).getTime() || 0;
+      const kStudentId = String(k.studentId || '').trim().toLowerCase();
+      const kStudentUser = String(k.studentUsername || '').trim().toLowerCase();
+      const kBeltNorm = normalizeBeltForMerge(k.beltLevel, k.beltKyu);
+      const sameStudent = (itemStudentId && (itemStudentId === kStudentId || itemStudentId === kStudentUser)) ||
+                          (itemStudentUser && (itemStudentUser === kStudentId || itemStudentUser === kStudentUser));
+      if (sameStudent &&
+          itemBeltNorm === kBeltNorm &&
+          Number(k.score) === itemScore &&
+          Number(k.total) === itemTotal &&
+          Math.abs(itemTime - kTime) <= 60000) {
+        matchIdx = i;
+        break;
+      }
+    }
+
+    if (matchIdx === -1) {
+      kept.push(item);
+    } else {
+      const existing = kept[matchIdx];
+      const itemHasDetails = Array.isArray(item.details) && item.details.length > 0;
+      const existingHasDetails = Array.isArray(existing.details) && existing.details.length > 0;
+      const itemIsOrig = !String(item.id || '').startsWith('quiz_rec_') && !String(item.id || '').startsWith('quiz_std_');
+      const existingIsOrig = !String(existing.id || '').startsWith('quiz_rec_') && !String(existing.id || '').startsWith('quiz_std_');
+      if ((!existingHasDetails && itemHasDetails) || (!existingIsOrig && itemIsOrig)) {
+        kept[matchIdx] = item;
+      }
+    }
+  }
+
+  return kept
+    .sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0))
+    .slice(0, 500);
+}
+
+export function mergeProgressMaps(cloudProgress, incomingProgress) {
+  const base = (cloudProgress && typeof cloudProgress === 'object' && !Array.isArray(cloudProgress))
+    ? { ...cloudProgress }
+    : {};
+  if (!incomingProgress || typeof incomingProgress !== 'object' || Array.isArray(incomingProgress)) {
+    return base;
+  }
+  Object.keys(incomingProgress).forEach(uid => {
+    const inEntry = incomingProgress[uid];
+    if (!inEntry || typeof inEntry !== 'object') return;
+    const cEntry = base[uid];
+    if (!cEntry || typeof cEntry !== 'object') {
+      base[uid] = { ...inEntry };
+    } else {
+      base[uid] = {
+        ...cEntry,
+        ...inEntry,
+        masteredItems: { ...(cEntry.masteredItems || {}), ...(inEntry.masteredItems || {}) },
+        quizScores: mergeScoresList(cEntry.quizScores, inEntry.quizScores)
+      };
+    }
+  });
+  return base;
+}

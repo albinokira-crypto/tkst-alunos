@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.45';
+  const APP_DISPLAY_VERSION = 'V-3.46';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -18580,8 +18580,17 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         }).catch(() => { });
       }
 
-      // Popula lista de alunos matriculados e candidatos do Dojobook
+      // Popula lista de alunos matriculados e candidatos do Dojobook (e busca lista atualizada se o celular ainda não tiver cache)
       this.populateOmrStudentsList(null, kyu);
+      if (typeof this.loadDojobookCandidates === 'function') {
+        this.loadDojobookCandidates().then(() => {
+          const sel = document.getElementById('omrStudentSelect');
+          const kyuEl = document.getElementById('omrKyuSelect');
+          const curKyu = (kyu !== undefined && kyu !== null) ? kyu : (kyuEl && kyuEl.value !== '' ? Number(kyuEl.value) : null);
+          const curStudentId = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.studentId) || (sel && sel.value) || null;
+          this.populateOmrStudentsList(curStudentId, curKyu);
+        }).catch(() => { });
+      }
 
       // Renderiza atalhos rápidos de provas recentes
       this.renderOmrRecentExams();
@@ -18712,8 +18721,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const phase1View = document.getElementById('omrPhase1View');
       const phase2View = document.getElementById('omrPhase2View');
       const phase3View = document.getElementById('omrPhase3ResultView');
-      const procView = document.getElementById('omrProcessingView');
-      const reviewView = document.getElementById('omrReviewView');
       const tab1 = document.getElementById('omrStepTab1');
       const tab2 = document.getElementById('omrStepTab2');
       const tab3 = document.getElementById('omrStepTab3');
@@ -18722,8 +18729,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         if (phase1View) phase1View.style.display = 'block';
         if (phase2View) phase2View.style.display = 'none';
         if (phase3View) phase3View.style.display = 'none';
-        if (procView) procView.style.display = 'none';
-        if (reviewView) reviewView.style.display = 'none';
 
         if (tab1) {
           tab1.style.background = 'rgba(245, 190, 0, 0.15)';
@@ -18780,8 +18785,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         if (phase1View) phase1View.style.display = 'none';
         if (phase2View) phase2View.style.display = 'block';
         if (phase3View) phase3View.style.display = 'none';
-        if (procView) procView.style.display = 'none';
-        if (reviewView) reviewView.style.display = 'none';
 
         if (tab1) {
           tab1.style.background = 'rgba(16, 185, 129, 0.12)';
@@ -18805,8 +18808,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         if (phase1View) phase1View.style.display = 'none';
         if (phase2View) phase2View.style.display = 'none';
         if (phase3View) phase3View.style.display = 'block';
-        if (procView) procView.style.display = 'none';
-        if (reviewView) reviewView.style.display = 'none';
 
         if (tab1) {
           tab1.style.background = 'rgba(16, 185, 129, 0.12)';
@@ -19174,14 +19175,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    openOmrNativeCamera: function () {
-      const input = document.getElementById('omrNativeCameraInput');
-      if (input) {
-        input.value = '';
-        input.click();
-      }
-    },
-
     closeExamCameraScanner: function () {
       this.closeExamOmrModal();
     },
@@ -19197,56 +19190,11 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    setOmrCaptureMode: function (mode) {
-      omrCaptureMode = mode === 'sheet' ? 'sheet' : 'card';
-      const cardBtn = document.getElementById('omrModeCardBtn');
-      const sheetBtn = document.getElementById('omrModeSheetBtn');
-      const hint = document.getElementById('omrModeHelperText');
-
-      if (cardBtn && sheetBtn) {
-        if (omrCaptureMode === 'card') {
-          cardBtn.style.background = 'var(--accent-gold)';
-          cardBtn.style.color = '#000';
-          cardBtn.style.border = '1px solid var(--accent-gold)';
-          sheetBtn.style.background = 'rgba(255,255,255,0.06)';
-          sheetBtn.style.color = '#CBD5E1';
-          sheetBtn.style.border = '1px solid rgba(255,255,255,0.15)';
-        } else {
-          sheetBtn.style.background = 'var(--accent-gold)';
-          sheetBtn.style.color = '#000';
-          sheetBtn.style.border = '1px solid var(--accent-gold)';
-          cardBtn.style.background = 'rgba(255,255,255,0.06)';
-          cardBtn.style.color = '#CBD5E1';
-          cardBtn.style.border = '1px solid rgba(255,255,255,0.15)';
-        }
-      }
-
-      if (hint) {
-        hint.textContent = omrCaptureMode === 'card'
-          ? '🎯 Modo Cartão (Recomendado): Aproxime a câmera focando apenas no retângulo do gabarito (9x4 cm).'
-          : '📄 Modo Folha A4: Enquadre a folha inteira na vertical com boa iluminação e sobre fundo escuro.';
-      }
-    },
-
-    handleOmrFileUpload: function (event) {
-      const input = event.target;
-      if (input.files && input.files[0]) {
-        const file = input.files[0];
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          this.processOmrImage(e.target.result);
-        };
-        reader.readAsDataURL(file);
-      }
-    },
-
     onOmrKyuChanged: function () {
       const kyuSelect = document.getElementById('omrKyuSelect');
       const kyu = kyuSelect ? Number(kyuSelect.value) : 6;
       omrCurrentExpectedKey = this.getExpectedKeyForKyu(kyu);
-      if (omrCurrentScanResult) {
-        this.recalculateOmrScore();
-      }
+      this.recalculateManualExamScore();
     },
 
     getExpectedKeyForKyu: function (kyu) {
@@ -19265,143 +19213,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         return kyuQuestions.slice(0, 10).map(q => String.fromCharCode(65 + (q.correctIndex || 0)));
       }
       return ['A', 'B', 'C', 'D', 'A', 'B', 'C', 'D', 'A', 'B'];
-    },
-
-    processOmrImage: async function (imageSrc, forceAi = true) {
-      omrCurrentSourceImage = imageSrc;
-
-      const phase1View = document.getElementById('omrPhase1View');
-      const phase2View = document.getElementById('omrPhase2View');
-      const processingView = document.getElementById('omrProcessingView');
-      const reviewView = document.getElementById('omrReviewView');
-
-      if (phase1View) phase1View.style.display = 'none';
-      if (phase2View) phase2View.style.display = 'none';
-      if (reviewView) reviewView.style.display = 'none';
-      if (processingView) processingView.style.display = 'block';
-
-      const pTitle = document.getElementById('omrProcessingTitle');
-      const pDesc = document.getElementById('omrProcessingDesc');
-      if (pTitle) pTitle.textContent = 'Analisando Prova com Gemini Vision...';
-      if (pDesc) pDesc.textContent = 'Identificando cartão de respostas e marcações a lápis/caneta com IA...';
-
-      const examCode = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.examId) ||
-        (document.getElementById('omrExamCodeInput') ? document.getElementById('omrExamCodeInput').value.trim() : '');
-      const kyu = (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.kyu !== undefined)
-        ? Number(omrCurrentIdentifiedExam.kyu)
-        : (document.getElementById('omrKyuSelect') ? Number(document.getElementById('omrKyuSelect').value) : 4);
-
-      if (!omrCurrentExpectedKey || omrCurrentExpectedKey.length < 10) {
-        if (omrCurrentIdentifiedExam && Array.isArray(omrCurrentIdentifiedExam.answers)) {
-          omrCurrentExpectedKey = omrCurrentIdentifiedExam.answers;
-        } else {
-          omrCurrentExpectedKey = this.getExpectedKeyForKyu(kyu);
-        }
-      }
-
-      try {
-        if (!window.TKST_OMR_ENGINE) {
-          throw new Error('Motor OMR não carregado. Recarregue a página.');
-        }
-
-        const scanResult = await window.TKST_OMR_ENGINE.scanExamImage(imageSrc, {
-          kyu,
-          expectedKey: omrCurrentExpectedKey,
-          forceAi: forceAi !== false,
-          useAi: true,
-          mode: omrCaptureMode || 'card',
-          examCode: examCode || ''
-        });
-
-        omrCurrentScanResult = scanResult;
-
-        // Auto-identifica a prova se o Gemini detectar o código e a prova ainda não estiver identificada
-        if (scanResult.examCode && !omrCurrentIdentifiedExam) {
-          const codeInput = document.getElementById('omrExamCodeInput');
-          if (codeInput && !codeInput.value) {
-            codeInput.value = scanResult.examCode;
-          }
-          this.identifyExamByCode(scanResult.examCode, false);
-        }
-
-        if (processingView) processingView.style.display = 'none';
-        if (reviewView) reviewView.style.display = 'block';
-
-        this.renderOmrReviewView(scanResult);
-
-        if (scanResult.usedAi) {
-          showToast('🤖 Leitura realizada com sucesso pelo Gemini Vision 2.5 Flash!', 'success', 3500);
-        } else if (scanResult.hasDoubt) {
-          showToast('⚠️ Rasuras ou marcas fracas detectadas. Revise as marcações abaixo.', 'warning', 4500);
-        } else {
-          showToast('✅ Cartão lido com sucesso!', 'info', 3000);
-        }
-      } catch (err) {
-        console.error('Erro no processamento OMR:', err);
-        if (processingView) processingView.style.display = 'none';
-        if (phase2View) phase2View.style.display = 'block';
-        alert('Ocorreu um erro ao processar a prova: ' + (err.message || err));
-      }
-    },
-
-    renderOmrReviewView: function (scanResult) {
-      const cardImg = document.getElementById('omrScannedCardImg');
-      if (cardImg && scanResult.croppedCardDataUrl) {
-        cardImg.src = scanResult.croppedCardDataUrl;
-      }
-
-      const confBadge = document.getElementById('omrConfidenceBadge');
-      if (confBadge) {
-        const confPct = Math.round((scanResult.overallConfidence || 0.9) * 100);
-        const providerName = scanResult.usedAi ? 'Gemini Vision 2.5' : 'OMR Local';
-        confBadge.innerHTML = `<i class="fas fa-microchip"></i> ${providerName} · ${confPct}%`;
-        confBadge.style.background = confPct >= 85 ? '#065F46' : (confPct >= 60 ? '#854D0E' : '#991B1B');
-        confBadge.style.color = confPct >= 85 ? '#34D399' : (confPct >= 60 ? '#FBBF24' : '#F87171');
-      }
-
-      // Preenche lista de questões com botões de override 1-clique
-      const listContainer = document.getElementById('omrQuestionsReviewList');
-      if (listContainer) {
-        listContainer.innerHTML = scanResult.questions.map(q => {
-          const isCorrect = q.answer && q.answer === omrCurrentExpectedKey[q.num - 1];
-          const confPct = Math.round(q.confidence * 100);
-          let badgeColor = '#10B981';
-          let badgeText = `${confPct}%`;
-          if (q.doubt) {
-            badgeColor = '#EF4444';
-            badgeText = 'Rasura/Dúvida';
-          } else if (confPct < 80) {
-            badgeColor = '#F59E0B';
-            badgeText = `${confPct}%`;
-          }
-
-          const options = ['A', 'B', 'C', 'D'];
-          const buttonsHtml = options.map(opt => {
-            const isSelected = q.answer === opt;
-            const btnStyle = isSelected
-              ? 'background: var(--accent-gold); color: #000; font-weight: 800; border: 1px solid var(--accent-gold); box-shadow: 0 0 6px rgba(245, 190, 0, 0.6);'
-              : 'background: rgba(255,255,255,0.06); color: #CBD5E1; border: 1px solid rgba(255,255,255,0.15);';
-            return `<button type="button" class="btn btn-sm" onclick="window.TKST_APP.overrideOmrAnswer(${q.num}, '${opt}')" style="padding: 3px 8px; font-size: 0.78rem; border-radius: 4px; ${btnStyle}">${opt}</button>`;
-          }).join(' ');
-
-          return `
-            <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="font-weight: 800; color: #FFF; font-size: 0.85rem;">Q${q.num}:</span>
-                <span style="display: flex; gap: 4px;">${buttonsHtml}</span>
-                <button type="button" class="btn btn-sm" onclick="window.TKST_APP.overrideOmrAnswer(${q.num}, null)" style="padding: 2px 6px; font-size: 0.7rem; color: #94A3B8; background: transparent; border: 1px solid rgba(255,255,255,0.1);" title="Marcar como em branco">Em branco</button>
-              </div>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,0.4); color: ${badgeColor}; font-weight: 700;">${badgeText}</span>
-                <span style="font-size: 0.75rem; color: #94A3B8;">Gabarito: <strong style="color: #FFF;">${omrCurrentExpectedKey[q.num - 1] || '-'}</strong></span>
-                <span>${isCorrect ? '✅' : '❌'}</span>
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
-
-      this.recalculateOmrScore();
     },
 
     renderManualQuestionsList: function () {
@@ -19501,34 +19312,10 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    overrideOmrAnswer: function (questionNum, letter) {
-      this.setManualExamAnswer(questionNum, letter);
-    },
-
-    recalculateOmrScore: function () {
-      this.recalculateManualExamScore();
-    },
-
-    forceGeminiOmrValidation: async function () {
-      if (!omrCurrentSourceImage) {
-        alert('Nenhuma imagem carregada para validação.');
-        return;
-      }
-      await this.processOmrImage(omrCurrentSourceImage, true);
-    },
-
     resetOmrScanner: function () {
-      omrCurrentScanResult = null;
-      omrCurrentSourceImage = null;
       omrCurrentIdentifiedExam = null;
       omrCurrentExpectedKey = [];
       omrManualAnswers = [null, null, null, null, null, null, null, null, null, null];
-
-      const fileInput = document.getElementById('omrFileInput');
-      if (fileInput) fileInput.value = '';
-
-      const nativeInput = document.getElementById('omrNativeCameraInput');
-      if (nativeInput) nativeInput.value = '';
 
       const examCodeInput = document.getElementById('omrExamCodeInput');
       if (examCodeInput) examCodeInput.value = '';
@@ -19828,19 +19615,11 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           `;
         }).join('');
       }
-    },
-
-    saveOmrOfficialGrade: async function () {
-      await this.saveManualExamGrade();
     }
   };
 
-  let omrCameraStream = null;
-  let omrCurrentScanResult = null;
-  let omrCurrentSourceImage = null;
   let omrCurrentExpectedKey = [];
   let omrManualAnswers = [null, null, null, null, null, null, null, null, null, null];
-  let omrCaptureMode = 'card';
   let omrCurrentPhase = 1;
   let omrCurrentIdentifiedExam = null;
 

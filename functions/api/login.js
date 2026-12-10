@@ -200,15 +200,23 @@ export async function onRequestPost(context) {
       }), { status: 403, headers });
     }
 
-    // 3. Validar senha (prioridade para hash mais recente em student_auth no Firebase, depois hash estático)
+    // 3. Validar senha e cargo mais recente (prioridade para hash em student_auth e cargo em student_roles)
     let passwordValid = false;
     let authRec = null;
+    let roleRec = null;
 
     if (student.id) {
       try {
-        const authRes = await firebaseFetch(env, `student_auth/${encodeURIComponent(student.id)}.json`, { method: 'GET' });
-        if (authRes.ok) {
-          authRec = await authRes.json();
+        const encId = encodeURIComponent(student.id);
+        const [authRes, roleRes] = await Promise.all([
+          firebaseFetch(env, `student_auth/${encId}.json`, { method: 'GET' }).catch(() => null),
+          firebaseFetch(env, `student_roles/${encId}.json`, { method: 'GET' }).catch(() => null)
+        ]);
+        if (authRes && authRes.ok) {
+          authRec = await authRes.json().catch(() => null);
+        }
+        if (roleRes && roleRes.ok) {
+          roleRec = await roleRes.json().catch(() => null);
         }
       } catch (e) {}
     }
@@ -238,13 +246,26 @@ export async function onRequestPost(context) {
       }), { status: 401, headers });
     }
 
-    // 4. Gerar Token de Sessão (válido por 90 dias para PWA)
+    // 4. Resolver cargo atualizado (student_roles do Firebase prevalece quando igual ou mais recente)
+    let effectiveRole = student.role === 'admin' ? 'admin' : 'aluno';
+    let effectiveRoleUpdatedAt = Number(student.roleUpdatedAt || student.updatedAt || 0);
+    if (String(student.username || '').trim().toLowerCase() === 'irons365') {
+      effectiveRole = 'admin';
+    } else if (roleRec && (roleRec.role === 'admin' || roleRec.role === 'aluno')) {
+      const recTime = Number(roleRec.roleUpdatedAt || 0);
+      if (recTime >= effectiveRoleUpdatedAt || (roleRec.role === 'admin' && !student.roleUpdatedAt)) {
+        effectiveRole = roleRec.role;
+        effectiveRoleUpdatedAt = recTime || effectiveRoleUpdatedAt;
+      }
+    }
+
+    // Gerar Token de Sessão (válido por 90 dias para PWA)
     const secret = (env && env.SESSION_SECRET) || 'tkst_session_secret_2026_default';
     const payload = {
       sub: student.id,
       username: student.username,
       name: student.name,
-      role: student.role || 'aluno',
+      role: effectiveRole,
       currentBelt: student.currentBelt,
       dojo: student.dojo,
       exp: Math.floor(Date.now() / 1000) + (90 * 24 * 60 * 60)
@@ -254,6 +275,10 @@ export async function onRequestPost(context) {
     const safeUser = sanitizeStudent(student);
     if (safeUser) {
       safeUser.status = 'approved';
+      safeUser.role = effectiveRole;
+      if (effectiveRoleUpdatedAt > 0) {
+        safeUser.roleUpdatedAt = effectiveRoleUpdatedAt;
+      }
     }
 
     return new Response(JSON.stringify({

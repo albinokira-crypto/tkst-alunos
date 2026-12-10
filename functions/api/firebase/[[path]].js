@@ -7,7 +7,9 @@ import {
   parseServiceAccount,
   getServiceAccountAccessToken,
   firebaseFetch,
-  mergeStudentsLists
+  mergeStudentsLists,
+  mergeQuizSubmissionsLists,
+  mergeProgressMaps
 } from '../_firebase.js';
 
 const ALLOWED_ROOT_NODES = new Set([
@@ -93,17 +95,47 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       return bodyText;
     }
 
-    const [cloudStudentsRes, cloudDeletedRes] = await Promise.all([
+    const [
+      cloudStudentsRes,
+      cloudDeletedRes,
+      cloudQuizSubsRes,
+      cloudDeletedSubsRes,
+      cloudProgressRes,
+      cloudGenExamsRes,
+      cloudResetAtRes
+    ] = await Promise.all([
       firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
-      firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null)
+      firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/quiz_submissions.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/deletedQuizSubIds.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/progress.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/generated_exams.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/kyu_ranking_reset_at.json', { method: 'GET' }).catch(() => null)
     ]);
 
-    const cloudStudents = (cloudStudentsRes && cloudStudentsRes.ok)
-      ? await cloudStudentsRes.json().catch(() => [])
-      : [];
-    const cloudDeleted = (cloudDeletedRes && cloudDeletedRes.ok)
-      ? await cloudDeletedRes.json().catch(() => [])
-      : [];
+    const readJsonOr = async (res, fallback) => {
+      if (!res || !res.ok) return fallback;
+      const val = await res.json().catch(() => null);
+      return val === null || val === undefined ? fallback : val;
+    };
+
+    const [
+      cloudStudents,
+      cloudDeleted,
+      cloudQuizSubs,
+      cloudDeletedSubs,
+      cloudProgress,
+      cloudGenExams,
+      cloudResetAt
+    ] = await Promise.all([
+      readJsonOr(cloudStudentsRes, []),
+      readJsonOr(cloudDeletedRes, []),
+      readJsonOr(cloudQuizSubsRes, []),
+      readJsonOr(cloudDeletedSubsRes, []),
+      readJsonOr(cloudProgressRes, {}),
+      readJsonOr(cloudGenExamsRes, {}),
+      readJsonOr(cloudResetAtRes, null)
+    ]);
 
     const mergedDeleted = Array.from(new Set([
       ...(Array.isArray(cloudDeleted) ? cloudDeleted : []),
@@ -114,6 +146,40 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
     if (Array.isArray(incoming.students) || Array.isArray(cloudStudents)) {
       incoming.students = mergeStudentsLists(cloudStudents, incoming.students, mergedDeleted);
     }
+
+    const mergedDeletedSubs = Array.from(new Set([
+      ...(Array.isArray(cloudDeletedSubs) ? cloudDeletedSubs : []),
+      ...(Array.isArray(incoming.deletedQuizSubIds) ? incoming.deletedQuizSubIds : [])
+    ]));
+    incoming.deletedQuizSubIds = mergedDeletedSubs;
+
+    if (Array.isArray(incoming.quiz_submissions) || Array.isArray(cloudQuizSubs)) {
+      incoming.quiz_submissions = mergeQuizSubmissionsLists(cloudQuizSubs, incoming.quiz_submissions, mergedDeletedSubs);
+    }
+
+    if ((incoming.progress && typeof incoming.progress === 'object') || (cloudProgress && typeof cloudProgress === 'object')) {
+      incoming.progress = mergeProgressMaps(cloudProgress, incoming.progress);
+    }
+
+    if ((cloudGenExams && typeof cloudGenExams === 'object' && !Array.isArray(cloudGenExams)) || (incoming.generated_exams && typeof incoming.generated_exams === 'object')) {
+      const mergedExams = { ...(cloudGenExams && typeof cloudGenExams === 'object' && !Array.isArray(cloudGenExams) ? cloudGenExams : {}) };
+      const inExams = (incoming.generated_exams && typeof incoming.generated_exams === 'object' && !Array.isArray(incoming.generated_exams)) ? incoming.generated_exams : {};
+      Object.keys(inExams).forEach(code => {
+        const loc = inExams[code];
+        const rem = mergedExams[code];
+        if (!rem || (!rem.studentName && loc && loc.studentName) || Number((loc && loc.timestamp) || 0) > Number((rem && rem.timestamp) || 0)) {
+          mergedExams[code] = loc;
+        }
+      });
+      incoming.generated_exams = mergedExams;
+    }
+
+    if (cloudResetAt || incoming.kyu_ranking_reset_at) {
+      const cMs = cloudResetAt ? new Date(cloudResetAt).getTime() : 0;
+      const iMs = incoming.kyu_ranking_reset_at ? new Date(incoming.kyu_ranking_reset_at).getTime() : 0;
+      incoming.kyu_ranking_reset_at = cMs > iMs ? cloudResetAt : (incoming.kyu_ranking_reset_at || cloudResetAt);
+    }
+
     return JSON.stringify(incoming);
   } catch (e) {
     return bodyText;
