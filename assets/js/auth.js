@@ -6803,6 +6803,17 @@
           correctedAt: record.correctedAt || new Date().toISOString()
         };
 
+        // Ao salvar/recorrigir uma prova, remove eventual tombstone anterior para nao deixar a folha bloqueada
+        try {
+          const rawDeleted = localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED);
+          if (rawDeleted) {
+            const parsedDel = JSON.parse(rawDeleted);
+            if (Array.isArray(parsedDel) && parsedDel.includes(recordId)) {
+              safeLocalStorageSet(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(parsedDel.filter(id => id !== recordId)));
+            }
+          }
+        } catch(e) {}
+
         let store = {};
         try {
           const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
@@ -6814,9 +6825,14 @@
         const fbUrl = getEffectiveFirebaseUrl();
         let cloudPromise = Promise.resolve({ ok: false, status: 0 });
         if (fbUrl) {
+          const fbHeaders = getClientAuthHeaders();
+          fetch(`${fbUrl}/corrected_exams_deleted/${encodeURIComponent(recordId)}.json`, {
+            method: 'DELETE',
+            headers: fbHeaders
+          }).catch(() => {});
           cloudPromise = fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
             method: 'PUT',
-            headers: getClientAuthHeaders(),
+            headers: fbHeaders,
             body: JSON.stringify(lightweight)
           })
             .then(res => ({ ok: res.ok, status: res.status }))

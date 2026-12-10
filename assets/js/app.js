@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.47';
+  const APP_DISPLAY_VERSION = 'V-3.48';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -19332,6 +19332,19 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       if (!omrCurrentIdentifiedExam || !omrCurrentExpectedKey || omrCurrentExpectedKey.length < 10) {
         alert('Nenhuma prova identificada para salvar.');
         return;
+      }
+
+      const blankQuestions = [];
+      for (let q = 0; q < 10; q++) {
+        if (!Array.isArray(omrManualAnswers) || !omrManualAnswers[q]) {
+          blankQuestions.push(`Q${q + 1 < 10 ? '0' + (q + 1) : (q + 1)}`);
+        }
+      }
+      if (blankQuestions.length > 0) {
+        const proceed = confirm(
+          `Atenção: ${blankQuestions.length} questão(ões) está(ão) em branco (${blankQuestions.join(', ')}).\n\nQuestões em branco contam 0 ponto.\nDeseja salvar e lançar a nota mesmo assim?`
+        );
+        if (!proceed) return;
       }
 
       const saveBtn = document.getElementById('omrSaveManualGradeBtn');
