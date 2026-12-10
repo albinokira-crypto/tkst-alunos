@@ -1025,7 +1025,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1048,7 +1048,7 @@ window.TKST_EXAM_GENERATOR = {
             "D",
             "B"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1071,7 +1071,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "C"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1094,7 +1094,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1117,7 +1117,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1140,7 +1140,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1163,7 +1163,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1186,7 +1186,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1255,8 +1255,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Hav Pietro Porto Albino",
-        "studentAbbr": "Hav Pietro Porto Albino",
+        "studentName": "Haví Pietro Porto Albino",
+        "studentAbbr": "Haví Pietro Porto Albino",
         "studentId": "63add12b-11f8-457d-b6fb-5d720f9bdf1a",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
@@ -1347,8 +1347,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Fonseca da Silva",
-        "studentAbbr": "Joo G. F. Silva",
+        "studentName": "João Gabriel Fonseca da Silva",
+        "studentAbbr": "João G. F. Silva",
         "studentId": "std_joaogabriel",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -1462,7 +1462,7 @@ window.TKST_EXAM_GENERATOR = {
             "D",
             "A"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
         "studentAbbr": "Rosa F. A. C. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
@@ -1485,7 +1485,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1577,7 +1577,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Jhonatan Muniz Assumpo da Silva",
+        "studentName": "Jhonatan Muniz Assumpção da Silva",
         "studentAbbr": "Jhonatan M. A. Silva",
         "studentId": "a3aca486-d9d0-425e-b667-35234d37b9ee",
         "dojoName": "Santo Aleixo",
@@ -1600,8 +1600,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -1623,8 +1623,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia Magalhes Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália Magalhães Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -1807,8 +1807,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Fonseca da Silva",
-        "studentAbbr": "Joo G. F. Silva",
+        "studentName": "João Gabriel Fonseca da Silva",
+        "studentAbbr": "João G. F. Silva",
         "studentId": "4ed63527-c373-44c7-a8de-0cc088c31245",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -1853,7 +1853,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
         "studentAbbr": "Rosa F. A. C. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
@@ -1876,7 +1876,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -1945,8 +1945,8 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Hav Pietro Porto Albino",
-        "studentAbbr": "Hav Pietro Porto Albino",
+        "studentName": "Haví Pietro Porto Albino",
+        "studentAbbr": "Haví Pietro Porto Albino",
         "studentId": "63add12b-11f8-457d-b6fb-5d720f9bdf1a",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
@@ -1968,8 +1968,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Arajo Serra",
-        "studentAbbr": "Joo Gabriel Arajo Serra",
+        "studentName": "João Gabriel Araújo Serra",
+        "studentAbbr": "João Gabriel Araújo Serra",
         "studentId": "87665071-527d-456b-9e84-2f135673eb28",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -1991,7 +1991,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Jhonatan Muniz Assumpo da Silva",
+        "studentName": "Jhonatan Muniz Assumpção da Silva",
         "studentAbbr": "Jhonatan M. A. Silva",
         "studentId": "a3aca486-d9d0-425e-b667-35234d37b9ee",
         "dojoName": "Santo Aleixo",
@@ -2014,8 +2014,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2037,8 +2037,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia Magalhes Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália Magalhães Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2221,7 +2221,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
         "studentAbbr": "Rosa F. A. C. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
@@ -2244,7 +2244,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -2336,8 +2336,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Arajo Serra",
-        "studentAbbr": "Joo G. A. Serra",
+        "studentName": "João Gabriel Araújo Serra",
+        "studentAbbr": "João G. A. Serra",
         "studentId": "87665071-527d-456b-9e84-2f135673eb28",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2359,8 +2359,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Arajo Serra",
-        "studentAbbr": "Joo Gabriel Arajo Serra",
+        "studentName": "João Gabriel Araújo Serra",
+        "studentAbbr": "João Gabriel Araújo Serra",
         "studentId": "87665071-527d-456b-9e84-2f135673eb28",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2382,8 +2382,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Arajo Serra",
-        "studentAbbr": "Joo Gabriel Arajo Serra",
+        "studentName": "João Gabriel Araújo Serra",
+        "studentAbbr": "João Gabriel Araújo Serra",
         "studentId": "87665071-527d-456b-9e84-2f135673eb28",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2405,7 +2405,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Jessika Maria Assumpo da Silva",
+        "studentName": "Jessika Maria Assumpção da Silva",
         "studentAbbr": "Jessika M. A. Silva",
         "studentId": "d8ba96ea-a4cb-46ad-bd42-3aceaebb24da",
         "dojoName": "Santo Aleixo",
@@ -2428,8 +2428,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2451,8 +2451,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia Magalhes Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália Magalhães Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2474,7 +2474,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Jessika Maria Assumpo da Silva",
+        "studentName": "Jessika Maria Assumpção da Silva",
         "studentAbbr": "Jessika M. A. Silva",
         "studentId": "d8ba96ea-a4cb-46ad-bd42-3aceaebb24da",
         "dojoName": "Santo Aleixo",
@@ -2681,8 +2681,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Hav Pietro Porto Albino",
-        "studentAbbr": "Hav Pietro Porto Albino",
+        "studentName": "Haví Pietro Porto Albino",
+        "studentAbbr": "Haví Pietro Porto Albino",
         "studentId": "63add12b-11f8-457d-b6fb-5d720f9bdf1a",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
@@ -2796,8 +2796,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2819,8 +2819,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia Magalhes Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália Magalhães Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -2842,7 +2842,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -2865,7 +2865,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
         "studentAbbr": "Rosa F. A. C. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
@@ -3026,8 +3026,8 @@ window.TKST_EXAM_GENERATOR = {
             "D",
             "A"
         ],
-        "studentName": "Hav Pietro Porto Albino",
-        "studentAbbr": "Hav P. P. Albino",
+        "studentName": "Haví Pietro Porto Albino",
+        "studentAbbr": "Haví P. P. Albino",
         "studentId": "63add12b-11f8-457d-b6fb-5d720f9bdf1a",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
@@ -3049,7 +3049,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Jessika Maria Assumpo da Silva",
+        "studentName": "Jessika Maria Assumpção da Silva",
         "studentAbbr": "Jessika M. A. Silva",
         "studentId": "d8ba96ea-a4cb-46ad-bd42-3aceaebb24da",
         "dojoName": "Santo Aleixo",
@@ -3072,7 +3072,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Jhonatan Muniz Assumpo da Silva",
+        "studentName": "Jhonatan Muniz Assumpção da Silva",
         "studentAbbr": "Jhonatan M. A. Silva",
         "studentId": "a3aca486-d9d0-425e-b667-35234d37b9ee",
         "dojoName": "Santo Aleixo",
@@ -3210,8 +3210,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3233,8 +3233,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia M. Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália M. Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3256,7 +3256,7 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -3279,7 +3279,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
         "studentAbbr": "Rosa F. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
@@ -3463,8 +3463,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Hav Pietro Porto Albino",
-        "studentAbbr": "Hav P. P. Albino",
+        "studentName": "Haví Pietro Porto Albino",
+        "studentAbbr": "Haví P. P. Albino",
         "studentId": "63add12b-11f8-457d-b6fb-5d720f9bdf1a",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
@@ -3486,8 +3486,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Arajo Serra",
-        "studentAbbr": "Joo Gabriel A. Serra",
+        "studentName": "João Gabriel Araújo Serra",
+        "studentAbbr": "João Gabriel A. Serra",
         "studentId": "87665071-527d-456b-9e84-2f135673eb28",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3509,8 +3509,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Joo Gabriel Fonseca da Silva",
-        "studentAbbr": "Joo Gabriel F. Silva",
+        "studentName": "João Gabriel Fonseca da Silva",
+        "studentAbbr": "João Gabriel F. Silva",
         "studentId": "4ed63527-c373-44c7-a8de-0cc088c31245",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3624,8 +3624,8 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Maria Victria Severiano Brando",
-        "studentAbbr": "Maria V. S. Brando",
+        "studentName": "Maria Victória Severiano Brandão",
+        "studentAbbr": "Maria V. S. Brandão",
         "studentId": "96736317-af76-4640-9cde-4ae77fb2a73a",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3647,8 +3647,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "A"
         ],
-        "studentName": "Nathlia Magalhes Proena",
-        "studentAbbr": "Nathlia M. Proena",
+        "studentName": "Nathália Magalhães Proença",
+        "studentAbbr": "Nathália M. Proença",
         "studentId": "44a6b4f4-f850-453a-8e84-8a2bca77d53c",
         "dojoName": "Santo Aleixo",
         "date": "13/12/2026",
@@ -3670,7 +3670,7 @@ window.TKST_EXAM_GENERATOR = {
             "B",
             "A"
         ],
-        "studentName": "Pietro dos Santos Henrique Janurio Campista",
+        "studentName": "Pietro dos Santos Henrique Januário Campista",
         "studentAbbr": "Pietro S. H. J. Campista",
         "studentId": "b736cba9-e47d-40b8-8421-9fa953931433",
         "dojoName": "QG TKST ( Capela )",
@@ -3693,8 +3693,8 @@ window.TKST_EXAM_GENERATOR = {
             "A",
             "B"
         ],
-        "studentName": "Rosa Flvia Alves de Carvalho Medeiros",
-        "studentAbbr": "Rosa Flvia A. Medeiros",
+        "studentName": "Rosa Flávia Alves de Carvalho Medeiros",
+        "studentAbbr": "Rosa Flávia A. Medeiros",
         "studentId": "1954623d-e088-4360-99b8-832dd00c0242",
         "dojoName": "QG TKST ( Capela )",
         "date": "13/12/2026",
