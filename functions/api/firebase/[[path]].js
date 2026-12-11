@@ -298,6 +298,15 @@ async function handleRequest(context) {
     }
     if (request.method === 'PUT' && target.relativeJsonPath === 'sync_state.json') {
       bodyText = await mergeSyncStateStudentsBeforeWrite(env, bodyText);
+    } else if (request.method === 'PUT' && target.relativeJsonPath === 'sync_state/quiz_submissions.json') {
+      try {
+        const parsedSubs = JSON.parse(bodyText);
+        if (Array.isArray(parsedSubs)) {
+          const delRes = await firebaseFetch(env, 'sync_state/deletedQuizSubIds.json', { method: 'GET' }).catch(() => null);
+          const delIds = (delRes && delRes.ok) ? (await delRes.json().catch(() => [])) : [];
+          bodyText = JSON.stringify(mergeQuizSubmissionsLists([], parsedSubs, Array.isArray(delIds) ? delIds : []));
+        }
+      } catch (e) {}
     }
   } else if (request.method === 'DELETE') {
     const safetyErr = validateMutationSafety(request.method, target, '');
@@ -346,8 +355,7 @@ async function handleRequest(context) {
       });
     }
 
-    const resText = await fbRes.text();
-    return new Response(resText, {
+    return new Response(fbRes.body, {
       status: fbRes.status,
       headers: {
         ...corsHeaders,

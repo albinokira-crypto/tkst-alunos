@@ -168,7 +168,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.56';
+  const APP_DISPLAY_VERSION = 'V-3.57';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -272,24 +272,32 @@ function bootTkstApp() {
   });
 
   // Verificação periódica de nova versão no servidor (auto-upgrade rápido e seguro sem interromper provas/modais)
-  async function checkAppVersionUpdate() {
+  let _lastVersionCheckTs = 0;
+  async function checkAppVersionUpdate(forceCheck = false) {
     try {
+      const nowTs = Date.now();
+      if (!forceCheck && (nowTs - _lastVersionCheckTs < 15000)) {
+        return;
+      }
+      _lastVersionCheckTs = nowTs;
+
       const omrModal = document.getElementById('examOmrScannerModal');
       const isOmrActive = !!omrModal && (omrModal.classList.contains('active') || omrModal.style.display !== 'none');
       const isAnyModalActive = !!document.querySelector('.modal-overlay.active, .modal-backdrop.active, .modal.active');
       const activeTab = typeof currentTab !== 'undefined' ? currentTab : '';
-      const isSafeTab = !activeTab || activeTab === 'dashboard' || activeTab === 'login';
+      const isSafeQuizMenu = activeTab === 'quiz' && !quizActive && (!currentQuizQuestions || currentQuizQuestions.length === 0);
+      const isSafeTab = !activeTab || activeTab === 'dashboard' || activeTab === 'login' || isSafeQuizMenu;
       const skipRerender = typeof shouldSkipRerender === 'function' && shouldSkipRerender();
       const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender && !quizActive && currentQuizQuestions.length === 0;
 
-      // Anti-loop guard: impede recarregamentos repetitivos em menos de 180 segundos
+      // Anti-loop guard: impede recarregamentos repetitivos em menos de 90 segundos
       const lastReloadKey = 'tkst_last_ver_reload_ts';
       const lastReloadTime = Number(sessionStorage.getItem(lastReloadKey) || 0);
-      if (Date.now() - lastReloadTime < 180000) {
+      if (nowTs - lastReloadTime < 90000) {
         return;
       }
 
-      const vRes = await fetch('./assets/data/version.json?_=' + Date.now(), { cache: 'no-store' });
+      const vRes = await fetch('./assets/data/version.json?_=' + nowTs, { cache: 'no-store' });
       if (vRes.ok) {
         const vData = await vRes.json();
         if (vData && vData.version && vData.version !== APP_DISPLAY_VERSION) {
@@ -301,7 +309,7 @@ function bootTkstApp() {
           }
 
           if (isSafeToAutoReload) {
-            sessionStorage.setItem(lastReloadKey, String(Date.now()));
+            sessionStorage.setItem(lastReloadKey, String(nowTs));
             if ('caches' in window) {
               try {
                 const names = await caches.keys();
@@ -314,7 +322,13 @@ function bootTkstApp() {
                 await Promise.all(regs.map(r => r.unregister()));
               } catch (e) { }
             }
-            window.location.reload(true);
+            try {
+              const targetUrl = new URL(window.location.href);
+              targetUrl.searchParams.set('_tkst_v', String(vData.build || nowTs));
+              window.location.replace(targetUrl.toString());
+            } catch (e) {
+              window.location.reload();
+            }
           } else {
             // Se estiver em estudo, modal ou digitando, apenas atualiza o badge e notifica sem fechar a tela
             if (typeof showToast === 'function' && !sessionStorage.getItem('tkst_ver_toast_shown_' + vData.version)) {
@@ -327,9 +341,9 @@ function bootTkstApp() {
     } catch (e) { }
   }
 
-  // Executa checagem rápida após 3.5 segundos e depois a cada 90 segundos
-  setTimeout(checkAppVersionUpdate, 3500);
-  setInterval(checkAppVersionUpdate, 90000);
+  // Executa checagem rápida após 2 segundos e depois a cada 60 segundos
+  setTimeout(() => checkAppVersionUpdate(true), 2000);
+  setInterval(() => checkAppVersionUpdate(false), 60000);
 
   // =========================================================================
   // SISTEMA DE NOTIFICAÇÃO VISUAL (TOAST)
@@ -884,7 +898,14 @@ function bootTkstApp() {
     return '';
   }
 
-  function compressImageSource(src, maxWidth = 400, maxHeight = 400, quality = 0.62) {
+  function compactDetailImageSrc(q) {
+    if (!q || typeof q !== 'object') return '';
+    const src = q.image || '';
+    if (typeof src === 'string' && src && !src.startsWith('data:') && src.length < 1000) {
+      return src;
+    }
+    return '';
+  }
     return new Promise((resolve) => {
       if (!src || typeof src !== 'string' || !src.trim()) {
         return resolve('');
@@ -1232,6 +1253,14 @@ function bootTkstApp() {
       }
     });
 
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) {
       if (!window.location.hash) {
@@ -1366,6 +1395,14 @@ function bootTkstApp() {
       if (typeof clearHomeSlideInterval === 'function') clearHomeSlideInterval();
     }
 
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
 
     // Guard: Require login for private tabs
@@ -1489,6 +1526,14 @@ function bootTkstApp() {
   }
 
   function setupUserDisplay() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     const userNames = document.querySelectorAll('.user-name-display');
     const userBelts = document.querySelectorAll('.user-belt-display');
@@ -1698,7 +1743,15 @@ function bootTkstApp() {
   // Master View Switcher
   function renderView(viewName) {
     try {
-      const user = window.TKST_AUTH.getCurrentUser();
+      try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
+    const user = window.TKST_AUTH.getCurrentUser();
 
       if (!user) {
         document.body.classList.add('login-view-active');
@@ -1798,6 +1851,14 @@ function bootTkstApp() {
   // 1. RENDER STUDENT ACCOUNT (FOR REGULAR STUDENTS)
   // =========================================================================
   function renderStudentAccount() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) {
       renderLogin();
@@ -1853,6 +1914,14 @@ function bootTkstApp() {
   // 2. RENDER LOGIN (PURE SINGLE LOGIN SCREEN WITH NICK EXPLANATION)
   // =========================================================================
   function renderLogin() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     if (user) {
       if (window.TKST_AUTH.isAdmin()) {
@@ -4084,6 +4153,14 @@ function bootTkstApp() {
   }
 
   function renderDashboard() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) { renderLogin(); return; }
 
@@ -6114,6 +6191,14 @@ function bootTkstApp() {
   }
 
   function renderMyExam() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
     const curr = allCurriculums.find(c => c.kyuNumber === selectedBeltKyu) || allCurriculums[0];
@@ -8631,7 +8716,7 @@ function bootTkstApp() {
       quizSubmissionDetails.push({
         id: remQ.id || '',
         question: remQ.question,
-        image: remQ.image || resolveQuestionImage(remQ) || '',
+        image: compactDetailImageSrc(remQ),
         options: remQ.options,
         selectedIndex: -1,
         selectedText: 'Desistência / Não respondida',
@@ -8772,6 +8857,14 @@ function bootTkstApp() {
     if (!quizActive) {
       TKST_AUDIO.stopInterstellarTrack();
     }
+
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
 
     const user = window.TKST_AUTH.getCurrentUser();
     const isAdmin = window.TKST_AUTH.isAdmin();
@@ -9308,7 +9401,7 @@ function bootTkstApp() {
     quizSubmissionDetails.push({
       id: q.id || '',
       question: q.question,
-      image: q.image || resolveQuestionImage(q) || '',
+      image: compactDetailImageSrc(q),
       options: q.options,
       selectedIndex: -1,
       selectedText: `Tempo Esgotado (${secLabel}s)`,
@@ -9380,7 +9473,7 @@ function bootTkstApp() {
     quizSubmissionDetails.push({
       id: q.id || '',
       question: q.question,
-      image: q.image || resolveQuestionImage(q) || '',
+      image: compactDetailImageSrc(q),
       options: q.options,
       selectedIndex: optionIndex,
       selectedText: q.options[optionIndex],
@@ -9751,6 +9844,14 @@ function bootTkstApp() {
   }
 
   function renderMedia() {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
     const user = window.TKST_AUTH.getCurrentUser();
     const isAdmin = window.TKST_AUTH ? window.TKST_AUTH.isAdmin() : false;
     const allMedia = getNormalizedMediaList();
@@ -17317,7 +17418,15 @@ function bootTkstApp() {
     },
 
     openEditProfileModal: () => {
-      const user = window.TKST_AUTH.getCurrentUser();
+      try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('_tkst_v')) {
+        cleanUrl.searchParams.delete('_tkst_v');
+        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
+      }
+    } catch (e) { }
+
+    const user = window.TKST_AUTH.getCurrentUser();
       if (!user) {
         window.TKST_APP.switchTab('login');
         return;
@@ -21625,6 +21734,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   window.addEventListener('online', () => {
     const offBanner = document.getElementById('quizOfflineBanner');
     if (offBanner) offBanner.style.display = 'none';
+    checkAppVersionUpdate(false);
   });
 
   // Pausa o slide, gerencia tolerância do cronômetro do simulado e economiza bateria/CPU ao bloquear a tela
@@ -21652,6 +21762,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
       return;
     }
+
+    checkAppVersionUpdate(false);
 
     if (currentTab === 'dashboard' && typeof setHomeSlidePause === 'function') {
       setHomeSlidePause(false);

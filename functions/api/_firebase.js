@@ -317,16 +317,37 @@ function normalizeBeltForMerge(belt, kyu) {
   return s.trim() || 'geral';
 }
 
+function compactSubmissionDetailsForCloud(sub, keepDetails) {
+  if (!sub || typeof sub !== 'object') return sub;
+  if (!keepDetails || !Array.isArray(sub.details) || sub.details.length === 0) {
+    return (Array.isArray(sub.details) && sub.details.length > 0) ? { ...sub, details: [] } : sub;
+  }
+  let changed = false;
+  const compactDetails = sub.details.map(det => {
+    if (!det || typeof det !== 'object') return det;
+    const img = typeof det.image === 'string' ? det.image : '';
+    if (img && (img.startsWith('data:') || img.length >= 1000)) {
+      changed = true;
+      const { image, ...rest } = det;
+      return rest;
+    }
+    return det;
+  });
+  return changed ? { ...sub, details: compactDetails } : sub;
+}
+
 export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds) {
   const deletedSet = new Set((Array.isArray(deletedSubIds) ? deletedSubIds : []).map(id => String(id)));
   const byId = new Map();
 
   const addList = (arr) => {
     if (!Array.isArray(arr)) return;
-    arr.forEach(item => {
-      if (!item || typeof item !== 'object' || !item.id) return;
-      const id = String(item.id);
-      if (deletedSet.has(id)) return;
+    for (let idx = 0; idx < arr.length; idx++) {
+      const rawItem = arr[idx];
+      if (!rawItem || typeof rawItem !== 'object' || !rawItem.id) continue;
+      const id = String(rawItem.id);
+      if (deletedSet.has(id)) continue;
+      const item = compactSubmissionDetailsForCloud(rawItem, true);
       const prev = byId.get(id);
       if (!prev) {
         byId.set(id, item);
@@ -337,7 +358,7 @@ export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds
           byId.set(id, item);
         }
       }
-    });
+    }
   };
 
   addList(cloudSubs);
@@ -345,35 +366,55 @@ export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds
 
   const sorted = Array.from(byId.values()).sort((a, b) => (new Date(a.date || 0).getTime() || 0) - (new Date(b.date || 0).getTime() || 0));
   const kept = [];
-  for (const item of sorted) {
+  const bucketIndex = new Map();
+
+  const getOwnerKeys = (s) => {
+    const keys = [];
+    const sid = String(s.studentId || '').trim().toLowerCase();
+    const suser = String(s.studentUsername || '').trim().toLowerCase();
+    if (sid) keys.push(sid);
+    if (suser && suser !== sid) keys.push(suser);
+    return keys;
+  };
+
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const item = sorted[idx];
     const itemTime = new Date(item.date || 0).getTime() || 0;
-    const itemStudentId = String(item.studentId || '').trim().toLowerCase();
-    const itemStudentUser = String(item.studentUsername || '').trim().toLowerCase();
+    const minBucket = Math.floor(itemTime / 60000);
+    const ownerKeys = getOwnerKeys(item);
     const itemBeltNorm = normalizeBeltForMerge(item.beltLevel, item.beltKyu);
     const itemScore = Number(item.score);
     const itemTotal = Number(item.total);
 
     let matchIdx = -1;
-    for (let i = 0; i < kept.length; i++) {
-      const k = kept[i];
-      const kTime = new Date(k.date || 0).getTime() || 0;
-      const kStudentId = String(k.studentId || '').trim().toLowerCase();
-      const kStudentUser = String(k.studentUsername || '').trim().toLowerCase();
-      const kBeltNorm = normalizeBeltForMerge(k.beltLevel, k.beltKyu);
-      const sameStudent = (itemStudentId && (itemStudentId === kStudentId || itemStudentId === kStudentUser)) ||
-                          (itemStudentUser && (itemStudentUser === kStudentId || itemStudentUser === kStudentUser));
-      if (sameStudent &&
-          itemBeltNorm === kBeltNorm &&
-          Number(k.score) === itemScore &&
-          Number(k.total) === itemTotal &&
-          Math.abs(itemTime - kTime) <= 60000) {
-        matchIdx = i;
-        break;
+    for (let ok = 0; ok < ownerKeys.length && matchIdx === -1; ok++) {
+      const oKey = ownerKeys[ok];
+      for (let m = minBucket - 1; m <= minBucket + 1; m++) {
+        const bKey = `${oKey}|${itemBeltNorm}|${itemScore}|${itemTotal}|${m}`;
+        const candidates = bucketIndex.get(bKey);
+        if (!candidates) continue;
+        for (let ci = 0; ci < candidates.length; ci++) {
+          const kIdx = candidates[ci];
+          const k = kept[kIdx];
+          const kTime = new Date(k.date || 0).getTime() || 0;
+          if (Math.abs(itemTime - kTime) <= 60000) {
+            matchIdx = kIdx;
+            break;
+          }
+        }
+        if (matchIdx !== -1) break;
       }
     }
 
     if (matchIdx === -1) {
+      const pos = kept.length;
       kept.push(item);
+      for (let ok = 0; ok < ownerKeys.length; ok++) {
+        const bKey = `${ownerKeys[ok]}|${itemBeltNorm}|${itemScore}|${itemTotal}|${minBucket}`;
+        const arr = bucketIndex.get(bKey);
+        if (arr) arr.push(pos);
+        else bucketIndex.set(bKey, [pos]);
+      }
     } else {
       const existing = kept[matchIdx];
       const itemHasDetails = Array.isArray(item.details) && item.details.length > 0;
@@ -386,10 +427,10 @@ export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds
     }
   }
 
+  kept.sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0));
   return kept
-    .sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0))
-    .slice(0, 2000)
-    .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
+    .slice(0, 1200)
+    .map((item, idx) => compactSubmissionDetailsForCloud(item, idx < 200));
 }
 
 function normalizeMistakeKey(q) {

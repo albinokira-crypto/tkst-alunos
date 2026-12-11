@@ -1559,12 +1559,32 @@
     return buildDeletedScoreMatcher(deletedIds)(item, ownerKeys);
   }
 
-  function trimQuizSubmissions(list, maxItems = 2000, keepDetailsCount = 200) {
+  function compactQuizDetailsArray(details) {
+    if (!Array.isArray(details) || details.length === 0) return [];
+    let changed = false;
+    const cleaned = details.map(det => {
+      if (!det || typeof det !== 'object') return det;
+      const img = typeof det.image === 'string' ? det.image : '';
+      if (img && (img.startsWith('data:') || img.length >= 1000)) {
+        changed = true;
+        const { image, ...rest } = det;
+        return rest;
+      }
+      return det;
+    });
+    return changed ? cleaned : details;
+  }
+
+  function trimQuizSubmissions(list, maxItems = 1200, keepDetailsCount = 200) {
     if (!Array.isArray(list)) return [];
     return list.slice(0, maxItems).map((item, idx) => {
       if (!item || typeof item !== 'object') return item;
-      if (idx >= keepDetailsCount && Array.isArray(item.details) && item.details.length > 0) {
-        return { ...item, details: [] };
+      if (idx >= keepDetailsCount) {
+        return (Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item;
+      }
+      if (Array.isArray(item.details) && item.details.length > 0) {
+        const cleanedDetails = compactQuizDetailsArray(item.details);
+        return cleanedDetails !== item.details ? { ...item, details: cleanedDetails } : item;
       }
       return item;
     });
@@ -1679,28 +1699,51 @@
       const deletedSet = new Set(deletedSubIds);
       let fetchedSubs = null;
 
-      // 1. Fonte oficial primária: Firebase sync_state
+      // 1. Fonte oficial primária: Firebase nós leves de simulados + controle de ranking
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
         try {
-          const fbRes = await fetch(`${fbUrl}/sync_state.json?_=${Date.now()}`, { cache: 'no-store' });
-          if (fbRes.ok) {
-            const fbJson = await fbRes.json();
-            if (fbJson && typeof fbJson === 'object') {
-              if (Array.isArray(fbJson.quiz_submissions) && fbJson.quiz_submissions.length > 0) {
-                fetchedSubs = fbJson.quiz_submissions;
-              }
-              if (Array.isArray(fbJson.deletedQuizSubIds)) {
-                fbJson.deletedQuizSubIds.forEach(id => deletedSet.add(id));
-              }
-              if (fbJson.kyu_ranking_reset_at) {
-                const localReset = localStorage.getItem('tkst_kyu_ranking_reset_at');
-                if (!localReset || new Date(fbJson.kyu_ranking_reset_at) > new Date(localReset)) {
-                  localStorage.setItem('tkst_kyu_ranking_reset_at', fbJson.kyu_ranking_reset_at);
-                }
-              }
-              applySyncedKyuPauseState(fbJson);
+          const ts = Date.now();
+          const [subsRes, delRes, resetRes, pausedRes, pausedAtRes, pauseUpdRes] = await Promise.all([
+            fetch(`${fbUrl}/sync_state/quiz_submissions.json?_=${ts}`, { cache: 'no-store' }).catch(() => null),
+            fetch(`${fbUrl}/sync_state/deletedQuizSubIds.json?_=${ts}`, { cache: 'no-store' }).catch(() => null),
+            fetch(`${fbUrl}/sync_state/kyu_ranking_reset_at.json?_=${ts}`, { cache: 'no-store' }).catch(() => null),
+            fetch(`${fbUrl}/sync_state/kyu_ranking_paused.json?_=${ts}`, { cache: 'no-store' }).catch(() => null),
+            fetch(`${fbUrl}/sync_state/kyu_ranking_paused_at.json?_=${ts}`, { cache: 'no-store' }).catch(() => null),
+            fetch(`${fbUrl}/sync_state/kyu_ranking_pause_updated_at.json?_=${ts}`, { cache: 'no-store' }).catch(() => null)
+          ]);
+          if (subsRes && subsRes.ok) {
+            const subsJson = await subsRes.json().catch(() => null);
+            if (Array.isArray(subsJson) && subsJson.length > 0) {
+              fetchedSubs = subsJson;
             }
+          }
+          if (delRes && delRes.ok) {
+            const delJson = await delRes.json().catch(() => null);
+            if (Array.isArray(delJson)) {
+              delJson.forEach(id => deletedSet.add(id));
+            }
+          }
+          if (resetRes && resetRes.ok) {
+            const rReset = await resetRes.json().catch(() => null);
+            if (rReset && rReset !== 'null') {
+              const localReset = localStorage.getItem('tkst_kyu_ranking_reset_at');
+              if (!localReset || new Date(rReset) > new Date(localReset)) {
+                localStorage.setItem('tkst_kyu_ranking_reset_at', String(rReset));
+              }
+            }
+          }
+          const [rPaused, rPausedAt, rPauseUpd] = await Promise.all([
+            pausedRes && pausedRes.ok ? pausedRes.json().catch(() => null) : null,
+            pausedAtRes && pausedAtRes.ok ? pausedAtRes.json().catch(() => null) : null,
+            pauseUpdRes && pauseUpdRes.ok ? pauseUpdRes.json().catch(() => null) : null
+          ]);
+          if (Number(rPauseUpd || 0) > 0) {
+            applySyncedKyuPauseState({
+              kyu_ranking_paused: Boolean(rPaused),
+              kyu_ranking_paused_at: (rPausedAt && rPausedAt !== 'null') ? rPausedAt : null,
+              kyu_ranking_pause_updated_at: Number(rPauseUpd || 0)
+            });
           }
         } catch(e) {}
       }
@@ -5275,7 +5318,7 @@
         passed: Math.round((data.score / data.total) * 100) >= 70,
         perfect: data.score === data.total,
         date: nowIso,
-        details: Array.isArray(data.details) ? data.details : [],
+        details: compactQuizDetailsArray(Array.isArray(data.details) ? data.details : []),
         isOmr: Boolean(data.isOmr),
         isManualGrading: Boolean(data.isManualGrading),
         examCode: data.examCode || '',

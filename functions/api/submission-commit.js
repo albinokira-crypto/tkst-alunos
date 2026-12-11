@@ -242,10 +242,29 @@ export async function onRequestPost(context) {
       }
     });
 
+    const compactSubItem = (item, idx) => {
+      if (!item || typeof item !== 'object') return item;
+      if (idx >= 200 || !Array.isArray(item.details) || item.details.length === 0) {
+        return (Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item;
+      }
+      let changed = false;
+      const cleanDetails = item.details.map(det => {
+        if (!det || typeof det !== 'object') return det;
+        const img = typeof det.image === 'string' ? det.image : '';
+        if (img && (img.startsWith('data:') || img.length >= 1000)) {
+          changed = true;
+          const { image, ...rest } = det;
+          return rest;
+        }
+        return det;
+      });
+      return changed ? { ...item, details: cleanDetails } : item;
+    };
+
     const finalSubmissions = Array.from(subMap.values())
       .sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0))
-      .slice(0, 2000)
-      .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
+      .slice(0, 1200)
+      .map(compactSubItem);
     const finalObject = {
       kyu_ranking_reset_at: kyuRankingResetAt,
       kyu_ranking_paused: kyuRankingPaused,
