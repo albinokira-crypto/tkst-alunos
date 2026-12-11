@@ -166,7 +166,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.54';
+  const APP_DISPLAY_VERSION = 'V-3.55';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -278,7 +278,7 @@ function bootTkstApp() {
       const activeTab = typeof currentTab !== 'undefined' ? currentTab : '';
       const isSafeTab = !activeTab || activeTab === 'dashboard' || activeTab === 'login';
       const skipRerender = typeof shouldSkipRerender === 'function' && shouldSkipRerender();
-      const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender;
+      const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender && !quizActive && currentQuizQuestions.length === 0;
 
       // Anti-loop guard: impede recarregamentos repetitivos em menos de 180 segundos
       const lastReloadKey = 'tkst_last_ver_reload_ts';
@@ -1257,6 +1257,10 @@ function bootTkstApp() {
         targetTab = rawHash;
       } else if (savedTab && validTabs.includes(savedTab)) {
         targetTab = savedTab;
+      }
+
+      if (hasRecoverableQuizSession(user.id)) {
+        targetTab = 'quiz';
       }
 
       if (!window.location.hash || window.location.hash !== '#' + targetTab) {
@@ -3766,47 +3770,148 @@ function bootTkstApp() {
     };
   }
 
-  function openRankingStatementModal(targetStudentId = null) {
+  function openRankingStatementModal(targetStudentId = null, viewMode = null) {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !detailModal) return;
 
-    const isAdmin = window.TKST_AUTH.isAdmin();
+    const canViewGeneral = Boolean(
+      window.TKST_AUTH &&
+      ((typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
+       (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()))
+    );
+
     const { leaderboard, activeRanked, isKyuCandidate } = computeRankingData();
-
-    let resolvedId = targetStudentId;
-    if (!isAdmin) {
-      resolvedId = user.id;
-    } else if (!resolvedId) {
-      const ownMatch = leaderboard.find(e => e.id === user.id || (user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase()));
-      resolvedId = ownMatch ? ownMatch.id : (activeRanked[0] ? activeRanked[0].id : (leaderboard[0] ? leaderboard[0].id : user.id));
-    }
-
-    const entry = leaderboard.find(e =>
-      e.id === resolvedId ||
-      (user && !targetStudentId && user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase())
-    ) || null;
-
     const modalTitle = document.getElementById('detailModalTitle');
     const modalBody = document.getElementById('detailModalBody');
     if (!modalTitle || !modalBody) return;
 
+    // Alunos comuns SEMPRE visualizam exclusivamente o próprio extrato
+    let resolvedMode = canViewGeneral ? (viewMode || (targetStudentId ? 'detail' : 'general')) : 'self';
+    if (!canViewGeneral) {
+      resolvedMode = 'self';
+    }
+
+    if (canViewGeneral && resolvedMode === 'general') {
+      modalTitle.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <i class="fas fa-file-invoice-dollar" style="color: var(--accent-gold);"></i>
+          <span>Extrato Geral do Ranking</span>
+        </div>
+      `;
+
+      const totalParticipants = leaderboard.length;
+      const totalTestsAll = leaderboard.reduce((acc, item) => acc + (item.testsTaken || 0), 0);
+      const totalCorrectAll = leaderboard.reduce((acc, item) => acc + (item.totalCorrect || 0), 0);
+      const totalWrongAll = leaderboard.reduce((acc, item) => acc + (item.totalWrong || 0), 0);
+
+      modalBody.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+          <div style="display: inline-flex; gap: 4px; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 3px;">
+            <button type="button" class="btn btn-sm" style="padding: 4px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: none; background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000;">
+              <i class="fas fa-users"></i> Extrato Geral (${totalParticipants})
+            </button>
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal('${leaderboard[0] ? leaderboard[0].id : user.id}', 'detail')" style="padding: 4px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: none; background: transparent; color: #94A3B8;">
+              <i class="fas fa-user-check"></i> Detalhe por Aluno
+            </button>
+          </div>
+          <span class="badge badge-amarela" style="font-size: 0.66rem;">Exclusivo Master & Admin</span>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 12px;">
+          <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
+            <div style="font-size: 0.64rem; color: #94A3B8;">Alunos Kyu</div>
+            <div style="font-size: 0.96rem; font-weight: 800; color: #FFF;">${totalParticipants}</div>
+          </div>
+          <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
+            <div style="font-size: 0.64rem; color: #94A3B8;">Provas</div>
+            <div style="font-size: 0.96rem; font-weight: 800; color: #FBBF24;">${totalTestsAll}</div>
+          </div>
+          <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
+            <div style="font-size: 0.64rem; color: #94A3B8;">Acertos</div>
+            <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${totalCorrectAll}</div>
+          </div>
+          <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
+            <div style="font-size: 0.64rem; color: #94A3B8;">Erros</div>
+            <div style="font-size: 0.96rem; font-weight: 800; color: #F87171;">-${totalWrongAll}</div>
+          </div>
+        </div>
+
+        <div style="margin-bottom: 10px;">
+          <input type="search" class="form-input" placeholder="Buscar aluno, faixa ou dojô..." style="font-size: 0.82rem; padding: 8px 10px;" oninput="window.TKST_APP.filterGeneralStatementList(this.value)">
+        </div>
+
+        <div id="generalStatementRows" style="display: flex; flex-direction: column; gap: 7px; max-height: 48vh; overflow-y: auto; padding-right: 4px;">
+          ${leaderboard.length === 0 ? `
+            <div style="text-align: center; padding: 20px; color: #94A3B8; font-size: 0.84rem;">
+              Nenhum aluno Kyu registrado ainda.
+            </div>
+          ` : leaderboard.map(item => {
+            const pColor = item.points > 0 ? '#34D399' : (item.points < 0 ? '#F87171' : '#94A3B8');
+            const searchStr = `${item.fullName || ''} ${item.currentBelt || ''} ${item.dojo || ''}`.toLowerCase();
+            return `
+              <div class="general-statement-row" data-search="${searchStr.replace(/"/g, '')}" onclick="window.TKST_APP.openRankingStatementModal('${item.id}', 'detail')" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-left: 3.5px solid ${pColor}; border-radius: 9px; padding: 9px 12px; cursor: pointer;">
+                <div style="min-width: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="badge ${item.rank && item.rank <= 3 ? 'badge-gold' : 'badge-amarela'}" style="font-size: 0.62rem; padding: 1.5px 6px;">
+                      ${item.rank ? `#${item.rank}` : '—'}
+                    </span>
+                    <strong style="color: #F8FAFC; font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.fullName}</strong>
+                  </div>
+                  <div style="font-size: 0.70rem; color: #94A3B8; margin-top: 3px;">
+                    ${item.currentBelt || ''} • ${item.testsTaken} prova(s) • <span style="color: #6EE7B7;">+${item.totalCorrect}</span> / <span style="color: #FCA5A5;">-${item.totalWrong}</span>
+                  </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                  <div style="font-weight: 800; font-size: 0.90rem; color: ${pColor};">${item.points > 0 ? '+' : ''}${item.points} pts</div>
+                  <div style="font-size: 0.64rem; color: #93C5FD;">Ver extrato <i class="fas fa-chevron-right" style="font-size: 0.56rem;"></i></div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      detailModal.classList.add('active');
+      return;
+    }
+
+    let resolvedId = null;
+    if (!canViewGeneral || resolvedMode === 'self') {
+      resolvedId = user.id;
+    } else {
+      resolvedId = targetStudentId;
+      if (!resolvedId) {
+        const ownMatch = leaderboard.find(e => e.id === user.id || (user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase()));
+        resolvedId = ownMatch ? ownMatch.id : (activeRanked[0] ? activeRanked[0].id : (leaderboard[0] ? leaderboard[0].id : user.id));
+      }
+    }
+
+    const entry = (!canViewGeneral || resolvedMode === 'self')
+      ? (leaderboard.find(e => e.id === user.id || (user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase())) || null)
+      : (leaderboard.find(e =>
+          e.id === resolvedId ||
+          (user && !targetStudentId && user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase())
+        ) || null);
+
     modalTitle.innerHTML = `
       <div style="display: flex; align-items: center; gap: 8px;">
         <i class="fas fa-receipt" style="color: var(--accent-gold);"></i>
-        <span>Extrato de Pontos no Ranking</span>
+        <span>${canViewGeneral && resolvedMode !== 'self' ? 'Extrato do Participante' : 'Meu Extrato no Ranking'}</span>
       </div>
     `;
 
-    const isViewingSelfDan = !entry && (!targetStudentId || targetStudentId === user.id) && !isKyuCandidate(user.currentBelt, user.currentKyu, user.role, user.username);
+    const isViewingSelfDan = !entry && (!canViewGeneral || resolvedMode === 'self' || targetStudentId === user.id) && !isKyuCandidate(user.currentBelt, user.currentKyu, user.role, user.username);
 
     let selectorHtml = '';
-    if (isAdmin && leaderboard.length > 0) {
+    if (canViewGeneral && leaderboard.length > 0) {
       selectorHtml = `
-        <div style="margin-bottom: 12px; display: flex; flex-direction: column; gap: 5px;">
-          <label style="font-size: 0.74rem; color: #94A3B8; font-weight: 600;">
-            <i class="fas fa-users" style="color: var(--accent-gold); margin-right: 4px;"></i> Consultar Extrato de Participante Kyu:
-          </label>
-          <select class="form-input" style="font-size: 0.84rem; padding: 8px 10px;" onchange="window.TKST_APP.openRankingStatementModal(this.value)">
+        <div style="margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'general')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); font-weight: 700;">
+              <i class="fas fa-arrow-left"></i> Voltar ao Extrato Geral
+            </button>
+            <span style="font-size: 0.68rem; color: #94A3B8;">Visão Admin / Master</span>
+          </div>
+          <select class="form-input" style="font-size: 0.84rem; padding: 8px 10px;" onchange="window.TKST_APP.openRankingStatementModal(this.value, 'detail')">
             ${leaderboard.map(e => `
               <option value="${e.id}" ${entry && entry.id === e.id ? 'selected' : ''}>
                 ${e.rank ? `#${e.rank} • ` : ''}${e.fullName} (${e.points > 0 ? '+' : ''}${e.points} pts • ${e.testsTaken} provas)
@@ -4141,9 +4246,17 @@ function bootTkstApp() {
               </div>
             </div>
             <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
-              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="Ver extrato detalhado de pontuação no ranking">
-                <i class="fas fa-receipt"></i> Extrato
-              </button>
+              ${(function() {
+                const canAccessGeneral = window.TKST_AUTH && (
+                  (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
+                  (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin())
+                );
+                return `
+                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, '${canAccessGeneral ? 'general' : 'self'}')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="${canAccessGeneral ? 'Abrir Extrato Geral do Ranking (Admin / Master)' : 'Ver meu extrato pessoal no Ranking'}">
+                    <i class="fas fa-receipt"></i> ${canAccessGeneral ? 'Extrato Geral' : 'Meu Extrato'}
+                  </button>
+                `;
+              })()}
               ${(function() {
                 const canRefresh = window.TKST_AUTH && (
                   (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
@@ -7799,7 +7912,15 @@ function bootTkstApp() {
     };
   }
 
-  function getQuestionDurationMs(question) {
+  function getQuestionDurationMs(question, kyuContext = currentQuizKyu) {
+    // Provas de 1º Kyu (Marrom = 1) e Faixas Pretas (1º Dan = 0, Nidan = -1, Sandan = -2 e acima): 60s por questão
+    if (kyuContext !== null && kyuContext !== undefined && kyuContext !== '' && kyuContext !== 'all' && kyuContext !== 'errors') {
+      const kyuNum = Number(kyuContext);
+      if (!isNaN(kyuNum) && kyuNum >= -10 && kyuNum <= 1) {
+        return 60000;
+      }
+    }
+    // Demais Kyus (7º ao 2º Kyu) e Simulado Geral: 20s padrão ou 30s com ilustração
     const hasImg = Boolean(question && (question.image || resolveQuestionImage(question)));
     return hasImg ? 30000 : 20000;
   }
@@ -8109,13 +8230,44 @@ function bootTkstApp() {
     return { byKyu, allStats: byKyu.get('all') || null };
   }
 
+  function preloadQuizImages(questions) {
+    if (!Array.isArray(questions) || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    const seenUrls = new Set();
+    questions.forEach(q => {
+      if (!q) return;
+      const src = q.image || resolveQuestionImage(q);
+      if (!src || typeof src !== 'string' || src.startsWith('data:')) return;
+      if (seenUrls.has(src)) return;
+      seenUrls.add(src);
+      try {
+        const img = new Image();
+        img.src = src;
+      } catch (e) {}
+    });
+  }
+
+  function hasRecoverableQuizSession(userId) {
+    if (!userId) return false;
+    try {
+      const raw = localStorage.getItem(ACTIVE_QUIZ_SESSION_KEY) || sessionStorage.getItem(ACTIVE_QUIZ_SESSION_KEY);
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || saved.userId !== userId || !Array.isArray(saved.questions) || saved.questions.length === 0) return false;
+      if (Date.now() - Number(saved.savedAt || 0) > 2 * 60 * 60 * 1000) return false;
+      return Number(saved.index || 0) < saved.questions.length;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function scheduleTimerWhenQuestionImageReady(renderToken, hasImage) {
     if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
     if (hasImage) {
       const qImgEl = document.getElementById('quizActiveQuestionImg');
       if (qImgEl && !(qImgEl.complete && qImgEl.naturalWidth > 0)) {
+        const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
         const timerBadge = document.getElementById('quizTimerBadge');
-        if (timerBadge) timerBadge.textContent = 'Img...';
+        if (timerBadge) timerBadge.textContent = isOfflineNow ? '...' : 'Img...';
         let timerLaunched = false;
         const launchOnce = () => {
           if (timerLaunched) return;
@@ -8127,7 +8279,7 @@ function bootTkstApp() {
         };
         qImgEl.addEventListener('load', launchOnce, { once: true });
         qImgEl.addEventListener('error', launchOnce, { once: true });
-        quizImageWaitTimeout = setTimeout(launchOnce, 4000);
+        quizImageWaitTimeout = setTimeout(launchOnce, isOfflineNow ? 350 : 4000);
         return;
       }
     }
@@ -8148,7 +8300,7 @@ function bootTkstApp() {
         image: (q.image && q.image.length < 2000) ? q.image : '',
         kyuNumber: q.kyuNumber
       }));
-      sessionStorage.setItem(ACTIVE_QUIZ_SESSION_KEY, JSON.stringify({
+      const serialized = JSON.stringify({
         userId: user.id,
         kyuNumber: currentQuizKyu,
         beltName: currentQuizBelt,
@@ -8163,11 +8315,14 @@ function bootTkstApp() {
         tabLeaveCount: quizTabLeaveCount,
         hiddenPausedAt: quizHiddenPausedAt,
         savedAt: Date.now()
-      }));
+      });
+      try { localStorage.setItem(ACTIVE_QUIZ_SESSION_KEY, serialized); } catch (e) {}
+      try { sessionStorage.removeItem(ACTIVE_QUIZ_SESSION_KEY); } catch (e) {}
     } catch (e) {}
   }
 
   function clearActiveQuizSession() {
+    try { localStorage.removeItem(ACTIVE_QUIZ_SESSION_KEY); } catch (e) {}
     try { sessionStorage.removeItem(ACTIVE_QUIZ_SESSION_KEY); } catch (e) {}
   }
 
@@ -8175,14 +8330,14 @@ function bootTkstApp() {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !user.id) return false;
     try {
-      const raw = sessionStorage.getItem(ACTIVE_QUIZ_SESSION_KEY);
+      const raw = localStorage.getItem(ACTIVE_QUIZ_SESSION_KEY) || sessionStorage.getItem(ACTIVE_QUIZ_SESSION_KEY);
       if (!raw) return false;
       const saved = JSON.parse(raw);
       if (!saved || saved.userId !== user.id || !Array.isArray(saved.questions) || saved.questions.length === 0) {
         clearActiveQuizSession();
         return false;
       }
-      if (Date.now() - Number(saved.savedAt || 0) > 30 * 60 * 1000 || saved.index >= saved.questions.length) {
+      if (Date.now() - Number(saved.savedAt || 0) > 2 * 60 * 60 * 1000 || saved.index >= saved.questions.length) {
         clearActiveQuizSession();
         return false;
       }
@@ -8199,7 +8354,7 @@ function bootTkstApp() {
       quizSubmissionDetails = Array.isArray(saved.details) ? saved.details : [];
       quizExitWarnedOnce = Boolean(saved.exitWarnedOnce);
       const q = currentQuizQuestions[currentQuizIndex];
-      quizQuestionTotalMs = getQuestionDurationMs(q);
+      quizQuestionTotalMs = getQuestionDurationMs(q, currentQuizKyu);
       quizQuestionRemainingMs = Math.max(2500, Math.min(quizQuestionTotalMs, Number(saved.remainingMs || quizQuestionTotalMs)));
       quizTimerEndTime = 0;
       quizHiddenPausedAt = Number(saved.hiddenPausedAt || 0);
@@ -8214,6 +8369,8 @@ function bootTkstApp() {
       }
       quizSavingSubmission = false;
       quizActive = true;
+      preloadQuizImages(currentQuizQuestions);
+      persistActiveQuizSession();
       if (typeof showToast === 'function') {
         showToast('🔄 Simulado restaurado de onde você parou!', 'info');
       }
@@ -8268,6 +8425,7 @@ function bootTkstApp() {
     quizQuestionRemainingMs = quizQuestionTotalMs;
     quizTimerEndTime = 0;
     quizActive = true;
+    preloadQuizImages(currentQuizQuestions);
     persistActiveQuizSession();
     renderQuiz();
   }
@@ -8344,9 +8502,10 @@ function bootTkstApp() {
     quizHiddenPausedAt = 0;
     quizTabLeaveCount = 0;
     quizSavingSubmission = false;
-    quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0]);
+    quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0], kyuNumber);
     quizQuestionRemainingMs = quizQuestionTotalMs;
     quizTimerEndTime = 0;
+    preloadQuizImages(currentQuizQuestions);
 
     if (chosenMode === 'free') {
       quizActive = true;
@@ -8635,7 +8794,7 @@ function bootTkstApp() {
             `}
 
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(255, 183, 3, 0.16); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.42); font-weight: 700;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'self')" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(255, 183, 3, 0.16); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.42); font-weight: 700;">
                 <i class="fas fa-receipt"></i> Ver Meu Extrato
               </button>
               <button type="button" class="btn btn-sm" onclick="window.TKST_APP.goToRankingFromQuiz()" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(59, 130, 246, 0.16); color: #93C5FD; border: 1px solid rgba(59, 130, 246, 0.42); font-weight: 700;">
@@ -8842,7 +9001,7 @@ function bootTkstApp() {
               <button type="button" class="btn btn-sm" onclick="window.TKST_APP.startErrorReviewQuiz()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(239, 68, 68, 0.14); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.42); border-radius: 5px; font-weight: 700; cursor: pointer;" title="Praticar questões que você errou sem alterar o Ranking">
                 <i class="fas fa-book-medical"></i> Caderno de Erros (${userMistakesCount})
               </button>
-              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'self')" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;">
                 <i class="fas fa-receipt"></i> Meu Extrato
               </button>
             </div>
@@ -8851,7 +9010,7 @@ function bootTkstApp() {
             Acerte <strong style="color: var(--accent-gold);">10/10 (100%)</strong> no seu nível para desbloquear as graduações superiores.<br>
             ${isFreeSelected
               ? `<span style="color: #93C5FD;"><i class="fas fa-book-open" style="margin-right: 3px;"></i> <strong>Treino Livre ativo:</strong> Sem cronômetro, revela o gabarito na hora e <strong>não altera o Ranking</strong>.</span>`
-              : `<span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Exame Oficial:</strong> 20s por questão (<strong>30s</strong> com imagem) • 1ª saída com 0 respostas não desconta; demais desistências contam erro.</span>`
+              : `<span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Exame Oficial:</strong> 20s até 2º Kyu (<strong>30s</strong> c/ imagem) • <strong>60s</strong> em 1º Kyu e Faixas Pretas • 1ª saída c/ 0 respostas não desconta.</span>`
             }
           </div>
         </div>
@@ -8901,6 +9060,8 @@ function bootTkstApp() {
     const activeDurationSec = Math.round(activeDurationMs / 1000);
     const isStudyQuestion = quizPracticeMode !== 'official';
 
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
     let html = `
       <div class="section-header" style="justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
         <div class="section-title-group">
@@ -8912,18 +9073,24 @@ function bootTkstApp() {
       </div>
 
       <div class="quiz-card active-quiz">
+        <div id="quizOfflineBanner" style="display: ${isOfflineNow ? 'flex' : 'none'}; align-items: center; gap: 8px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 6px 10px; margin-bottom: 9px; font-size: 0.72rem; color: #FDE68A; line-height: 1.3;">
+          <i class="fas fa-wifi" style="color: #FBBF24; flex-shrink: 0;"></i>
+          <span><strong>Sem internet</strong> — continue respondendo normalmente. Seu andamento está salvo no aparelho e será enviado ao reconectar.</span>
+        </div>
+
         ${isStudyQuestion ? `
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 0.74rem; color: #93C5FD;">
             <span><i class="fas fa-book-open" style="margin-right: 5px;"></i> <strong>Modo Estudo</strong> • Sem cronômetro • Não altera o Ranking</span>
           </div>
         ` : `
-          <!-- Temporizador Visual por Questão (20s normal / 30s com imagem) -->
+          <!-- Temporizador Visual por Questão (20s normal / 30s com imagem / 60s em 1º Kyu e Dans) -->
           <div class="quiz-timer-container">
             <div class="quiz-timer-header">
               <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 <span><i class="fas fa-stopwatch" style="color: var(--accent-gold); margin-right: 4px;"></i> Tempo:</span>
                 <span id="quizTimerBadge" class="quiz-timer-badge">${activeDurationSec}s</span>
-                ${resolvedQImg ? `<span style="font-size: 0.66rem; color: #FCD34D; background: rgba(255, 183, 3, 0.14); border: 1px solid rgba(255, 183, 3, 0.35); padding: 1px 6px; border-radius: 4px;"><i class="fas fa-image"></i> +10s p/ ilustração</span>` : ''}
+                ${resolvedQImg && activeDurationSec < 60 ? `<span style="font-size: 0.66rem; color: #FCD34D; background: rgba(255, 183, 3, 0.14); border: 1px solid rgba(255, 183, 3, 0.35); padding: 1px 6px; border-radius: 4px;"><i class="fas fa-image"></i> +10s p/ ilustração</span>` : ''}
+                ${activeDurationSec >= 60 ? `<span style="font-size: 0.66rem; color: #FCD34D; background: rgba(255, 183, 3, 0.14); border: 1px solid rgba(255, 183, 3, 0.35); padding: 1px 6px; border-radius: 4px;"><i class="fas fa-hourglass-half"></i> Tempo estendido (60s)</span>` : ''}
               </div>
               <button id="quizSoundToggleBtn" class="quiz-sound-toggle ${TKST_AUDIO.isMuted ? 'muted' : ''}" onclick="window.TKST_APP.toggleQuizSound()" title="${TKST_AUDIO.isMuted ? 'Ativar Som do Simulado' : 'Silenciar Som do Simulado'}">
                 <i class="fas ${TKST_AUDIO.isMuted ? 'fa-volume-mute' : 'fa-volume-up'}"></i>
@@ -8944,8 +9111,11 @@ function bootTkstApp() {
 
         ${resolvedQImg ? `
           <div class="quiz-image-box" style="text-align: center; margin: 6px 0 10px 0; background: rgba(0,0,0,0.5); border: 1.5px solid rgba(255, 183, 3, 0.4); border-radius: var(--radius-md); padding: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative;">
-            <img id="quizActiveQuestionImg" src="${resolvedQImg}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Toque para ampliar em tela cheia">
-            <div style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview('${resolvedQImg.replace(/'/g, "\\'")}')">
+            <img id="quizActiveQuestionImg" src="${resolvedQImg}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" onerror="window.TKST_APP.handleQuizImageOfflineError(this)" title="Toque para ampliar em tela cheia">
+            <div id="quizImageOfflineNote" style="display: none; font-size: 0.74rem; color: #FCD34D; padding: 8px 6px;">
+              <i class="fas fa-image" style="margin-right: 4px;"></i> Ilustração indisponível sem internet — leia o enunciado e responda normalmente.
+            </div>
+            <div id="quizImageZoomHint" style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview('${resolvedQImg.replace(/'/g, "\\'")}')">
               <span class="badge badge-gold" style="font-size: 0.72rem; padding: 2px 8px; cursor: pointer;">
                 <i class="fas fa-search-plus"></i> Toque na ilustração para ampliar em tela cheia
               </span>
@@ -12783,6 +12953,23 @@ function bootTkstApp() {
       }
     },
     openRankingStatementModal,
+    filterGeneralStatementList: (query) => {
+      const q = String(query || '').toLowerCase().trim();
+      const container = document.getElementById('generalStatementRows');
+      if (!container) return;
+      container.querySelectorAll('.general-statement-row').forEach(row => {
+        const hay = row.getAttribute('data-search') || '';
+        row.style.display = (!q || hay.includes(q)) ? 'flex' : 'none';
+      });
+    },
+    handleQuizImageOfflineError: (imgEl) => {
+      if (!imgEl) return;
+      imgEl.style.display = 'none';
+      const note = document.getElementById('quizImageOfflineNote');
+      const zoomHint = document.getElementById('quizImageZoomHint');
+      if (note) note.style.display = 'block';
+      if (zoomHint) zoomHint.style.display = 'none';
+    },
     toggleClassMistakesExpanded,
     setAdminQuizSelectedKyu: (kyu) => {
       adminQuizSelectedKyu = parseInt(kyu);
@@ -21133,6 +21320,16 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     } else if (currentTab === 'dashboard') {
       renderDashboard();
     }
+  });
+
+  window.addEventListener('offline', () => {
+    const offBanner = document.getElementById('quizOfflineBanner');
+    if (offBanner) offBanner.style.display = 'flex';
+  });
+
+  window.addEventListener('online', () => {
+    const offBanner = document.getElementById('quizOfflineBanner');
+    if (offBanner) offBanner.style.display = 'none';
   });
 
   // Pausa o slide, gerencia tolerância do cronômetro do simulado e economiza bateria/CPU ao bloquear a tela

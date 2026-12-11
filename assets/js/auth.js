@@ -3777,16 +3777,16 @@
     isAdmin: function() {
       const user = this.getCurrentUser();
       if (!user) return false;
-      const uRole = (user.role || '').toLowerCase();
-      const uName = (user.username || '').toLowerCase();
-      return uRole === 'admin' || uName === 'irons365' || uName === 'admin' || (user.name && user.name.toLowerCase().includes('diego'));
+      const uRole = (user.role || '').toLowerCase().trim();
+      const uName = (user.username || '').toLowerCase().trim();
+      return uRole === 'admin' || uName === 'irons365' || uName === 'admin';
     },
 
     isMasterAdmin: function() {
       const user = this.getCurrentUser();
       if (!user) return false;
-      const uName = (user.username || '').toLowerCase();
-      return uName === 'irons365' || uName === 'admin' || (user.name && user.name.toLowerCase().includes('diego'));
+      const uName = (user.username || '').toLowerCase().trim();
+      return uName === 'irons365' || uName === 'admin';
     },
 
     isStrictMaster: function() {

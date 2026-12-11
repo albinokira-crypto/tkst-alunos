@@ -1,31 +1,31 @@
-const CACHE_NAME = 'tkst-alunos-v354';
+const CACHE_NAME = 'tkst-alunos-v355';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './sincronizar.html',
-  './assets/css/main.css?v=354',
-  './assets/css/components.css?v=354',
-  './assets/js/data-curriculum.js?v=354',
-  './assets/js/data-katas.js?v=354',
-  './assets/js/data-kumite.js?v=354',
-  './assets/js/data-glossary.js?v=354',
-  './assets/js/data-quiz.js?v=354',
-  './assets/js/shotokan-ai-engine.js?v=354',
-  './assets/js/data-media.js?v=354',
-  './assets/js/data-exams.js?v=354',
-  './assets/js/qr-generator.js?v=354',
-  './assets/js/auth.js?v=354',
-  './assets/js/app.js?v=354',
-  './assets/data/kumite-videos.json?v=354',
+  './assets/css/main.css?v=355',
+  './assets/css/components.css?v=355',
+  './assets/js/data-curriculum.js?v=355',
+  './assets/js/data-katas.js?v=355',
+  './assets/js/data-kumite.js?v=355',
+  './assets/js/data-glossary.js?v=355',
+  './assets/js/data-quiz.js?v=355',
+  './assets/js/shotokan-ai-engine.js?v=355',
+  './assets/js/data-media.js?v=355',
+  './assets/js/data-exams.js?v=355',
+  './assets/js/qr-generator.js?v=355',
+  './assets/js/auth.js?v=355',
+  './assets/js/app.js?v=355',
+  './assets/data/kumite-videos.json?v=355',
   './assets/audio/interstellar-ticktock-15s.mp3',
   './assets/images/logo-tkst.png',
   './assets/images/logo-tkst-alunos.png',
   './assets/images/logo-header-tkst.png',
   './assets/images/quadro-citacao-funakoshi.png',
-  './assets/images/icon-192.png?v=354',
-  './assets/images/icon-512.png?v=354',
-  './assets/images/icon-maskable.png?v=354',
-  './assets/images/apple-touch-icon.png?v=354',
+  './assets/images/icon-192.png?v=355',
+  './assets/images/icon-512.png?v=355',
+  './assets/images/icon-maskable.png?v=355',
+  './assets/images/apple-touch-icon.png?v=355',
   './assets/images/tigre.png',
   './assets/images/faixas/quimono-branca.svg',
   './assets/images/faixas/quimono-amarela.svg',
@@ -92,11 +92,22 @@ self.addEventListener('fetch', (event) => {
     return event.respondWith(fetch(event.request));
   }
 
-  // Network-First for ALL assets and navigations: Always fetch freshest files when online, fallback to cache when offline
+  // Network-First com timeout curto para abrir instantaneamente em redes instáveis ou offline
+  const fetchWithTimeout = (request, timeoutMs = 2000) => {
+    if (typeof AbortController === 'undefined') return fetch(request);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  };
+
   event.respondWith(
-    fetch(event.request)
+    fetchWithTimeout(event.request, event.request.mode === 'navigate' ? 2200 : 2500)
       .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+        if (
+          networkResponse &&
+          networkResponse.status === 200 &&
+          (networkResponse.type === 'basic' || (networkResponse.type === 'cors' && event.request.destination === 'image'))
+        ) {
           const responseClone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
         }
