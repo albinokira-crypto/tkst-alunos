@@ -160,22 +160,69 @@ export async function firebaseFetch(env, relativeJsonPath, options = {}) {
   return res;
 }
 
-function mergeScoresList(arrA, arrB) {
+function extractDeletedScoreMatcher(deletedSubIds) {
+  const deletedIds = new Set();
+  const tombstonesByOwner = new Map();
+  (Array.isArray(deletedSubIds) ? deletedSubIds : []).forEach(rawId => {
+    const id = String(rawId || '').trim();
+    if (!id) return;
+    deletedIds.add(id);
+    const m = id.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+    if (m) {
+      const owner = m[1].toLowerCase().trim();
+      const ts = Number(m[3]);
+      if (owner && !isNaN(ts)) {
+        if (!tombstonesByOwner.has(owner)) tombstonesByOwner.set(owner, []);
+        tombstonesByOwner.get(owner).push(ts);
+      }
+    }
+  });
+  return (item, ownerKeys) => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.id && deletedIds.has(String(item.id).trim())) return true;
+    if (!ownerKeys || tombstonesByOwner.size === 0) return false;
+    const itemTime = new Date(item.date || 0).getTime();
+    if (!itemTime || isNaN(itemTime)) return false;
+    for (const rawKey of ownerKeys) {
+      const k = String(rawKey || '').toLowerCase().trim();
+      const list = k ? tombstonesByOwner.get(k) : null;
+      if (list && list.some(ts => Math.abs(itemTime - ts) <= 2000)) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
+function mergeScoresList(arrA, arrB, deletedSubIds = [], ownerKeys = []) {
+  const isDeletedScore = extractDeletedScoreMatcher(deletedSubIds);
   const combined = [...(Array.isArray(arrA) ? arrA : []), ...(Array.isArray(arrB) ? arrB : [])];
   const unique = [];
   for (const item of combined) {
     if (!item || typeof item !== 'object') continue;
+    if (isDeletedScore(item, ownerKeys)) continue;
     const itemTime = new Date(item.date || 0).getTime() || 0;
-    const isDup = unique.some(u => {
+    const itemBelt = normalizeBeltForMerge(item.beltLevel, item.beltKyu);
+    const itemScore = Number(item.score);
+    const itemTotal = Number(item.total !== undefined ? item.total : 10);
+    const matchIdx = unique.findIndex(u => {
+      if (u.id && item.id && String(u.id) === String(item.id)) return true;
       const uTime = new Date(u.date || 0).getTime() || 0;
-      return u.score === item.score && u.total === item.total && Math.abs(uTime - itemTime) <= 60000;
+      const uBelt = normalizeBeltForMerge(u.beltLevel, u.beltKyu);
+      const uScore = Number(u.score);
+      const uTotal = Number(u.total !== undefined ? u.total : 10);
+      return uBelt === itemBelt && uScore === itemScore && uTotal === itemTotal && Math.abs(uTime - itemTime) <= 60000;
     });
-    if (!isDup) unique.push(item);
+    if (matchIdx === -1) {
+      unique.push({ ...item });
+    } else if (!unique[matchIdx].id && item.id) {
+      unique[matchIdx] = { ...unique[matchIdx], id: item.id };
+    }
   }
   return unique;
 }
 
-export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds) {
+export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds, deletedSubIds = []) {
   const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(id => String(id)));
   const byId = new Map();
 
@@ -190,8 +237,12 @@ export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds) 
     delete clean.passwordSalt;
     delete clean.phone;
 
+    const ownerKeys = [sid, clean.username].filter(Boolean);
     const existing = byId.get(sid);
     if (!existing) {
+      if (Array.isArray(clean.quizScores)) {
+        clean.quizScores = mergeScoresList(clean.quizScores, [], deletedSubIds, ownerKeys);
+      }
       byId.set(sid, clean);
       return;
     }
@@ -226,10 +277,8 @@ export function mergeStudentsLists(cloudStudents, incomingStudents, deletedIds) 
       merged.lastActive = inAct;
     }
 
-    const scores = mergeScoresList(existing.quizScores, clean.quizScores);
-    if (scores.length > 0) {
-      merged.quizScores = scores;
-    }
+    const scores = mergeScoresList(existing.quizScores, clean.quizScores, deletedSubIds, [sid, existing.username, merged.username]);
+    merged.quizScores = scores;
 
     byId.set(sid, merged);
   };
@@ -331,13 +380,20 @@ export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds
 
   return kept
     .sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0))
-    .slice(0, 500);
+    .slice(0, 2000)
+    .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
 }
 
-export function mergeProgressMaps(cloudProgress, incomingProgress) {
+export function mergeProgressMaps(cloudProgress, incomingProgress, deletedSubIds = []) {
   const base = (cloudProgress && typeof cloudProgress === 'object' && !Array.isArray(cloudProgress))
     ? { ...cloudProgress }
     : {};
+  Object.keys(base).forEach(uid => {
+    const cEntry = base[uid];
+    if (cEntry && typeof cEntry === 'object' && Array.isArray(cEntry.quizScores)) {
+      base[uid] = { ...cEntry, quizScores: mergeScoresList(cEntry.quizScores, [], deletedSubIds, [uid]) };
+    }
+  });
   if (!incomingProgress || typeof incomingProgress !== 'object' || Array.isArray(incomingProgress)) {
     return base;
   }
@@ -346,13 +402,16 @@ export function mergeProgressMaps(cloudProgress, incomingProgress) {
     if (!inEntry || typeof inEntry !== 'object') return;
     const cEntry = base[uid];
     if (!cEntry || typeof cEntry !== 'object') {
-      base[uid] = { ...inEntry };
+      base[uid] = {
+        ...inEntry,
+        quizScores: mergeScoresList(inEntry.quizScores, [], deletedSubIds, [uid])
+      };
     } else {
       base[uid] = {
         ...cEntry,
         ...inEntry,
         masteredItems: { ...(cEntry.masteredItems || {}), ...(inEntry.masteredItems || {}) },
-        quizScores: mergeScoresList(cEntry.quizScores, inEntry.quizScores)
+        quizScores: mergeScoresList(cEntry.quizScores, inEntry.quizScores, deletedSubIds, [uid])
       };
     }
   });

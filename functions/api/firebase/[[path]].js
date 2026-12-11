@@ -143,22 +143,22 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
     ]));
 
     incoming.deletedStudentIds = mergedDeleted;
-    if (Array.isArray(incoming.students) || Array.isArray(cloudStudents)) {
-      incoming.students = mergeStudentsLists(cloudStudents, incoming.students, mergedDeleted);
-    }
-
     const mergedDeletedSubs = Array.from(new Set([
       ...(Array.isArray(cloudDeletedSubs) ? cloudDeletedSubs : []),
       ...(Array.isArray(incoming.deletedQuizSubIds) ? incoming.deletedQuizSubIds : [])
     ]));
     incoming.deletedQuizSubIds = mergedDeletedSubs;
 
+    if (Array.isArray(incoming.students) || Array.isArray(cloudStudents)) {
+      incoming.students = mergeStudentsLists(cloudStudents, incoming.students, mergedDeleted, mergedDeletedSubs);
+    }
+
     if (Array.isArray(incoming.quiz_submissions) || Array.isArray(cloudQuizSubs)) {
       incoming.quiz_submissions = mergeQuizSubmissionsLists(cloudQuizSubs, incoming.quiz_submissions, mergedDeletedSubs);
     }
 
     if ((incoming.progress && typeof incoming.progress === 'object') || (cloudProgress && typeof cloudProgress === 'object')) {
-      incoming.progress = mergeProgressMaps(cloudProgress, incoming.progress);
+      incoming.progress = mergeProgressMaps(cloudProgress, incoming.progress, mergedDeletedSubs);
     }
 
     if ((cloudGenExams && typeof cloudGenExams === 'object' && !Array.isArray(cloudGenExams)) || (incoming.generated_exams && typeof incoming.generated_exams === 'object')) {

@@ -1498,11 +1498,70 @@
   }
 
   function isKyuCandidate(belt, kyu, role, username) {
-    if (username === 'irons365' || role === 'admin') return false;
+    if (String(username || '').toLowerCase().trim() === 'irons365') return false;
     const b = (belt || '').toLowerCase();
-    if (b.includes('preta') || b.includes('dan') || b.includes('sensei') || b.includes('shodan') || b.includes('nidan') || b.includes('sandan')) return false;
-    if (kyu !== undefined && kyu !== null && Number(kyu) <= 0) return false;
+    if (
+      b.includes('preta') || b.includes('dan') || b.includes('sensei') ||
+      b.includes('shodan') || b.includes('nidan') || b.includes('sandan') ||
+      b.includes('yondan') || b.includes('godan') || b.includes('master')
+    ) return false;
+    if (kyu !== undefined && kyu !== null && String(kyu).trim() !== '' && String(kyu).toLowerCase().trim() !== 'all') {
+      const kNum = Number(kyu);
+      if (!isNaN(kNum) && kNum <= 0) return false;
+    }
     return true;
+  }
+
+  function buildDeletedScoreMatcher(deletedIds) {
+    const rawList = Array.isArray(deletedIds)
+      ? deletedIds
+      : (deletedIds instanceof Set ? Array.from(deletedIds) : (() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || []; } catch(e) { return []; }
+        })());
+    const idSet = new Set();
+    const tombstonesByOwner = new Map();
+    rawList.forEach(raw => {
+      const id = String(raw || '').trim();
+      if (!id) return;
+      idSet.add(id);
+      const m = id.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+      if (m) {
+        const owner = m[1].toLowerCase().trim();
+        const ts = Number(m[3]);
+        if (owner && !isNaN(ts)) {
+          if (!tombstonesByOwner.has(owner)) tombstonesByOwner.set(owner, []);
+          tombstonesByOwner.get(owner).push(ts);
+        }
+      }
+    });
+    return (item, ownerKeys = []) => {
+      if (!item || typeof item !== 'object') return false;
+      if (item.id && idSet.has(String(item.id).trim())) return true;
+      if (tombstonesByOwner.size === 0 || !Array.isArray(ownerKeys) || ownerKeys.length === 0) return false;
+      const itemTime = new Date(item.date || 0).getTime();
+      if (!itemTime || isNaN(itemTime)) return false;
+      for (const rawKey of ownerKeys) {
+        const key = String(rawKey || '').toLowerCase().trim();
+        const tsList = key ? tombstonesByOwner.get(key) : null;
+        if (tsList && tsList.some(ts => Math.abs(itemTime - ts) <= 2000)) return true;
+      }
+      return false;
+    };
+  }
+
+  function isScoreItemDeleted(item, ownerKeys = [], deletedIds = null) {
+    return buildDeletedScoreMatcher(deletedIds)(item, ownerKeys);
+  }
+
+  function trimQuizSubmissions(list, maxItems = 2000, keepDetailsCount = 200) {
+    if (!Array.isArray(list)) return [];
+    return list.slice(0, maxItems).map((item, idx) => {
+      if (!item || typeof item !== 'object') return item;
+      if (idx >= keepDetailsCount && Array.isArray(item.details) && item.details.length > 0) {
+        return { ...item, details: [] };
+      }
+      return item;
+    });
   }
 
   function deduplicateQuizSubmissions(list) {
@@ -1690,11 +1749,11 @@
         }
       });
 
-      const hasEquivalentSubmission = (sid, suser, belt, score, total, date) => {
+      const hasEquivalentSubmission = (sid, suser, belt, beltKyu, score, total, date) => {
         const dtMinute = Math.floor(new Date(date || 0).getTime() / 60000);
         const targetSid = (sid || '').toString().trim().toLowerCase();
         const targetUser = (suser || '').toString().trim().toLowerCase();
-        const targetBelt = normalizeBelt(belt);
+        const targetBelt = normalizeBelt(belt, beltKyu);
         if (targetSid && existingSubIndex.has(`${targetSid}|${targetBelt}|${score}|${total}|${dtMinute}`)) return true;
         if (targetUser && existingSubIndex.has(`${targetUser}|${targetBelt}|${score}|${total}|${dtMinute}`)) return true;
         return false;
@@ -1702,6 +1761,7 @@
 
       // 5. Auto-recupera simulados salvos em tkst_student_progress caso não existam ainda em submissions
       try {
+        const isDeletedScore = buildDeletedScoreMatcher(deletedSet);
         const allProgress = JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS)) || {};
         const allStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
         let recoveredAny = false;
@@ -1711,13 +1771,14 @@
           if (prog && Array.isArray(prog.quizScores)) {
             const student = allStudents.find(s => s && (s.id === uid || s.username === uid)) || { id: uid, name: 'Aluno', username: uid, currentBelt: 'Faixa Branca', currentKyu: 7 };
             prog.quizScores.forEach((qs, qIdx) => {
+              if (!qs || isDeletedScore(qs, [uid, student.id, student.username])) return;
               const score = typeof qs.score === 'number' ? qs.score : 10;
               const total = typeof qs.total === 'number' ? qs.total : 10;
               const belt = qs.beltLevel || student.currentBelt;
               const date = qs.date || new Date().toISOString();
               const subId = `quiz_rec_${uid}_${qIdx}_${new Date(date).getTime()}`;
 
-              if (!hasEquivalentSubmission(student.id, student.username, belt, score, total, date) && !subMap.has(subId) && !deletedSet.has(subId)) {
+              if (!hasEquivalentSubmission(student.id, student.username, belt, qs.beltKyu, score, total, date) && !subMap.has(subId) && !deletedSet.has(subId)) {
                 const recSub = {
                   id: subId,
                   studentId: student.id,
@@ -1746,13 +1807,14 @@
         allStudents.forEach(std => {
           if (std && Array.isArray(std.quizScores)) {
             std.quizScores.forEach((qs, qIdx) => {
+              if (!qs || isDeletedScore(qs, [std.id, std.username])) return;
               const score = typeof qs.score === 'number' ? qs.score : 10;
               const total = typeof qs.total === 'number' ? qs.total : 10;
               const belt = qs.beltLevel || std.currentBelt;
               const date = qs.date || new Date().toISOString();
               const subId = `quiz_std_${std.id}_${qIdx}_${new Date(date).getTime()}`;
 
-              if (!hasEquivalentSubmission(std.id, std.username, belt, score, total, date) && !subMap.has(subId) && !deletedSet.has(subId)) {
+              if (!hasEquivalentSubmission(std.id, std.username, belt, qs.beltKyu, score, total, date) && !subMap.has(subId) && !deletedSet.has(subId)) {
                 const recSub = {
                   id: subId,
                   studentId: std.id,
@@ -1778,7 +1840,7 @@
         });
 
         if (recoveredAny && window.TKST_AUTH && typeof window.TKST_AUTH.isMasterAdmin === 'function' && window.TKST_AUTH.isMasterAdmin()) {
-          const syncList = deduplicateQuizSubmissions(Array.from(subMap.values()));
+          const syncList = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 2000, 200);
           pushQuizSubmissionsToServer(syncList, Array.from(deletedSet));
         }
       } catch(e) {}
@@ -1791,7 +1853,7 @@
         })
         .filter(Boolean);
 
-      const mergedSubs = deduplicateQuizSubmissions(rawMerged).slice(0, 500);
+      const mergedSubs = trimQuizSubmissions(deduplicateQuizSubmissions(rawMerged), 2000, 200);
 
       safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(mergedSubs));
       window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: mergedSubs }));
@@ -2052,7 +2114,8 @@
     }
   }
 
-  function mergeQuizScoresArrays(arrA, arrB) {
+  function mergeQuizScoresArrays(arrA, arrB, ownerKeys = [], deletedSubIds = null) {
+    const isDeletedScore = buildDeletedScoreMatcher(deletedSubIds);
     const combined = [
       ...(Array.isArray(arrA) ? arrA : []),
       ...(Array.isArray(arrB) ? arrB : [])
@@ -2060,35 +2123,50 @@
     if (combined.length === 0) return [];
     const unique = [];
     combined.forEach(item => {
+      if (isDeletedScore(item, ownerKeys)) return;
       const score = typeof item.score === 'number' ? item.score : 0;
       const total = typeof item.total === 'number' ? item.total : 10;
       const belt = normalizeBelt(item.beltLevel, item.beltKyu);
       const t = new Date(item.date || 0).getTime();
-      const dup = unique.some(u => {
+      const matchIdx = unique.findIndex(u => {
+        if (u.id && item.id && String(u.id) === String(item.id)) return true;
         const uBelt = normalizeBelt(u.beltLevel, u.beltKyu);
         const ut = new Date(u.date || 0).getTime();
         return u.score === score && u.total === total && uBelt === belt && (!isNaN(t) && !isNaN(ut) ? Math.abs(t - ut) <= 60000 : t === ut);
       });
-      if (!dup) unique.push(item);
+      if (matchIdx === -1) {
+        unique.push({ ...item });
+      } else if (!unique[matchIdx].id && item.id) {
+        unique[matchIdx] = { ...unique[matchIdx], id: item.id };
+      }
     });
     return unique;
   }
 
-  function mergeProgressMaps(localProg, cloudProg) {
+  function mergeProgressMaps(localProg, cloudProg, deletedSubIds = null) {
     const base = (localProg && typeof localProg === 'object') ? { ...localProg } : {};
+    Object.keys(base).forEach(uid => {
+      const lEntry = base[uid];
+      if (lEntry && typeof lEntry === 'object' && Array.isArray(lEntry.quizScores)) {
+        base[uid] = { ...lEntry, quizScores: mergeQuizScoresArrays(lEntry.quizScores, [], [uid], deletedSubIds) };
+      }
+    });
     if (!cloudProg || typeof cloudProg !== 'object') return base;
     Object.keys(cloudProg).forEach(uid => {
       const cEntry = cloudProg[uid];
       if (!cEntry || typeof cEntry !== 'object') return;
       const lEntry = base[uid];
       if (!lEntry || typeof lEntry !== 'object') {
-        base[uid] = { ...cEntry };
+        base[uid] = {
+          ...cEntry,
+          quizScores: mergeQuizScoresArrays(cEntry.quizScores, [], [uid], deletedSubIds)
+        };
       } else {
         base[uid] = {
           ...lEntry,
           ...cEntry,
           masteredItems: { ...(lEntry.masteredItems || {}), ...(cEntry.masteredItems || {}) },
-          quizScores: mergeQuizScoresArrays(lEntry.quizScores, cEntry.quizScores)
+          quizScores: mergeQuizScoresArrays(lEntry.quizScores, cEntry.quizScores, [uid], deletedSubIds)
         };
       }
     });
@@ -2160,10 +2238,14 @@
       }
       const studentMap = new Map();
 
-      // Keep local students not deleted
+      // Keep local students not deleted (and expunge any tombstoned quiz scores)
       localStudents.forEach(s => {
         if (s && s.id && !localDeleted.includes(s.id)) {
-          studentMap.set(s.id, { ...s });
+          const cleanScores = Array.isArray(s.quizScores)
+            ? mergeQuizScoresArrays(s.quizScores, [], [s.id, s.username], localDeletedSubIds)
+            : [];
+          if (Array.isArray(s.quizScores) && cleanScores.length !== s.quizScores.length) changed = true;
+          studentMap.set(s.id, { ...s, quizScores: cleanScores });
         }
       });
 
@@ -2227,7 +2309,7 @@
               }
             });
             if (Array.isArray(s.quizScores) && s.quizScores.length > 0) {
-              const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores);
+              const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores, [merged.id, merged.username], localDeletedSubIds);
               if (combinedScores.length !== (merged.quizScores ? merged.quizScores.length : 0)) {
                 merged.quizScores = combinedScores;
                 studentModified = true;
@@ -2239,7 +2321,7 @@
             }
             merged.updatedAt = cloudUpdateTime;
           } else if (Array.isArray(s.quizScores) && s.quizScores.length > 0) {
-            const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores);
+            const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores, [merged.id, merged.username], localDeletedSubIds);
             if (combinedScores.length !== (merged.quizScores ? merged.quizScores.length : 0)) {
               merged.quizScores = combinedScores;
               studentModified = true;
@@ -2377,7 +2459,7 @@
     if (cloudData.progress && typeof cloudData.progress === 'object') {
       let localProg = {};
       try { localProg = JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS)) || {}; } catch(e) {}
-      const mergedProg = mergeProgressMaps(localProg, cloudData.progress);
+      const mergedProg = mergeProgressMaps(localProg, cloudData.progress, localDeletedSubIds);
       const pStr = JSON.stringify(mergedProg);
       if (localStorage.getItem(STORAGE_KEY_PROGRESS) !== pStr) {
         safeLocalStorageSet(STORAGE_KEY_PROGRESS, pStr);
@@ -2401,7 +2483,7 @@
           subMap.set(s.id, lightweight);
         }
       });
-      const mergedSubs = deduplicateQuizSubmissions(Array.from(subMap.values())).slice(0, 500);
+      const mergedSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 2000, 200);
       const newSubsStr = JSON.stringify(mergedSubs);
       if (localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) !== newSubsStr) {
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, newSubsStr);
@@ -2894,22 +2976,31 @@
       const deletedSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
       if (deletedSubs.includes(sub.id)) return false;
       let localSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || [];
-      const exists = localSubs.some(s => s && (s.id === sub.id || (s.studentId === sub.studentId && s.beltLevel === sub.beltLevel && s.score === sub.score && s.total === sub.total && Math.abs(new Date(s.date || 0) - new Date(sub.date || 0)) <= 60000)));
+      const exists = localSubs.some(s => s && (s.id === sub.id || (s.studentId === sub.studentId && normalizeBelt(s.beltLevel, s.beltKyu) === normalizeBelt(sub.beltLevel, sub.beltKyu) && s.score === sub.score && s.total === sub.total && Math.abs(new Date(s.date || 0) - new Date(sub.date || 0)) <= 60000)));
       if (!exists) {
         localSubs.unshift(sub);
-        localSubs = deduplicateQuizSubmissions(localSubs).slice(0, 500);
+        localSubs = trimQuizSubmissions(deduplicateQuizSubmissions(localSubs), 2000, 200);
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(localSubs));
 
-        // Atualiza notas do aluno local se existir
+        // Atualiza notas do aluno local se existir (prioridade absoluta por studentId)
         try {
           let students = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
-          const sIdx = students.findIndex(st => st && (st.id === sub.studentId || st.username === sub.studentUsername));
+          let sIdx = sub.studentId ? students.findIndex(st => st && st.id === sub.studentId) : -1;
+          if (sIdx === -1 && sub.studentUsername && String(sub.studentUsername).toLowerCase() !== 'aluno') {
+            const subUserLow = String(sub.studentUsername).toLowerCase().trim();
+            sIdx = students.findIndex(st => st && (st.username || '').toLowerCase().trim() === subUserLow);
+          }
           if (sIdx !== -1) {
             const st = students[sIdx];
             if (!Array.isArray(st.quizScores)) st.quizScores = [];
-            const alreadyInProfile = st.quizScores.some(qs => qs && qs.score === sub.score && qs.total === sub.total && Math.abs(new Date(qs.date || 0) - new Date(sub.date || 0)) <= 60000);
+            const subBeltNorm = normalizeBelt(sub.beltLevel, sub.beltKyu);
+            const alreadyInProfile = st.quizScores.some(qs => qs && (
+              (qs.id && sub.id && qs.id === sub.id) ||
+              (normalizeBelt(qs.beltLevel, qs.beltKyu) === subBeltNorm && qs.score === sub.score && qs.total === sub.total && Math.abs(new Date(qs.date || 0) - new Date(sub.date || 0)) <= 60000)
+            ));
             if (!alreadyInProfile) {
               st.quizScores.push({
+                id: sub.id,
                 date: sub.date,
                 score: sub.score,
                 total: sub.total,
@@ -3255,12 +3346,15 @@
       students[adminIndex] = { ...masterAdminDefault, ...students[adminIndex] };
     }
 
-    // Ensure João Gabriel Fonseca da Silva is ALWAYS present and approved
-    const joaoIndex = students.findIndex(s => 
-      (s.username && s.username.toLowerCase().includes('joaogabriel')) ||
-      (s.email && s.email.toLowerCase().includes('joaogabriel')) ||
-      (s.name && s.name.toLowerCase().includes('joão gabriel'))
-    );
+    // Ensure João Gabriel Fonseca da Silva is ALWAYS present and approved (match strictly to prevent homonym collision)
+    const joaoIndex = students.findIndex(s => {
+      if (!s) return false;
+      if (s.id === 'std_joaogabriel') return true;
+      if (s.username && s.username.toLowerCase().trim() === 'joaogabriel.dasilva3150@gmail.com') return true;
+      if (s.email && s.email.toLowerCase().trim() === 'joaogabriel.dasilva3150@gmail.com') return true;
+      const fullNorm = String(s.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      return fullNorm === 'joao gabriel fonseca da silva';
+    });
     const joaoGabrielDefault = {
       id: 'std_joaogabriel',
       username: 'joaogabriel.dasilva3150@gmail.com',
@@ -3276,15 +3370,15 @@
       status: 'approved',
       approvedAt: '2026-08-20T15:30:00.000Z',
       createdAt: '2026-08-20T15:08:00.000Z',
-      updatedAt: Date.now(),
-      statusUpdatedAt: Date.now(),
+      updatedAt: 1,
+      statusUpdatedAt: 1,
       notes: 'Aluno matriculado na unidade TKST Santo Aleixo. Acesso liberado pelo Sensei Diego.'
     };
 
     if (joaoIndex === -1) {
       students.push(joaoGabrielDefault);
     } else {
-      students[joaoIndex] = { ...students[joaoIndex], ...joaoGabrielDefault, status: 'approved' };
+      students[joaoIndex] = { ...joaoGabrielDefault, ...students[joaoIndex], id: 'std_joaogabriel', status: 'approved' };
     }
 
     // Default sample students
@@ -4244,7 +4338,7 @@
         .toLowerCase()
         .replace(/\s+/g, ' ');
 
-      // Procura na base se já existe algum aluno cadastrado com este nome ou parte do nome
+      // Procura na base somente por nome completo exato normalizado (evita colisão entre homônimos)
       let matchedExistingStudent = null;
       if (normInput.length >= 3) {
         matchedExistingStudent = students.find(s => {
@@ -4255,15 +4349,7 @@
             .toLowerCase()
             .replace(/\s+/g, ' ');
 
-          if (normInput === normExisting) return true;
-          if (normInput.length >= 4 && normExisting.length >= 4 && (normExisting.includes(normInput) || normInput.includes(normExisting))) return true;
-
-          const inParts = normInput.split(' ');
-          const exParts = normExisting.split(' ');
-          if (inParts.length >= 2 && exParts.length >= 2) {
-            if (inParts[0] === exParts[0] && inParts[inParts.length - 1] === exParts[exParts.length - 1]) return true;
-          }
-          return false;
+          return normInput === normExisting;
         });
       }
 
@@ -4880,12 +4966,13 @@
       const normDataUser = normName(data.studentUsername);
 
       const nowIso = new Date().toISOString();
+      const submissionId = 'quiz_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
       const allStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
       const matchedAccount =
         (data.studentId && allStudents.find(s => s && s.id === data.studentId)) ||
+        (normDataUser && normDataUser !== 'aluno' && allStudents.find(s => s && normName(s.username) === normDataUser)) ||
         (data.studentName && allStudents.find(s => s && (s.name === data.studentName || s.username === data.studentName))) ||
         (normDataName && allStudents.find(s => s && (normName(s.name) === normDataName || normName(s.username) === normDataName))) ||
-        (normDataUser && normDataUser !== 'aluno' && allStudents.find(s => s && normName(s.username) === normDataUser)) ||
         null;
 
       const evaluatedUser = matchedAccount || (isExamCorrection && (data.studentName || data.studentId)
@@ -4907,6 +4994,7 @@
         allProgress[evaluatedUser.id].quizScores = [];
       }
       const scoreItem = {
+        id: submissionId,
         date: nowIso,
         score: data.score,
         total: data.total,
@@ -4942,7 +5030,7 @@
       } catch(e) { submissions = []; }
 
       const submission = {
-        id: 'quiz_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+        id: submissionId,
         studentId: evaluatedUser.id,
         studentName: evaluatedUser.name || evaluatedUser.username,
         studentUsername: evaluatedUser.username || evaluatedUser.name,
@@ -4969,7 +5057,7 @@
       };
 
       submissions.unshift(submission);
-      submissions = deduplicateQuizSubmissions(submissions).slice(0, 500);
+      submissions = trimQuizSubmissions(deduplicateQuizSubmissions(submissions), 2000, 200);
       safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(submissions));
       this._cachedSubs = submissions;
       this._cachedSubsRaw = JSON.stringify(submissions);
@@ -5004,12 +5092,14 @@
           if (s && s.id && !deletedSet.has(s.id)) subMap.set(s.id, s);
         });
 
-        // Auto-recupera de allStudents.quizScores (garante que provas salvas nos perfis nunca fiquem invisíveis)
+        // Auto-recupera de allStudents.quizScores (respeitando exclusões e tombstones)
         try {
+          const isDeletedScore = buildDeletedScoreMatcher(deletedSet);
           const allStudents = this.getAllStudents();
           allStudents.forEach(std => {
             if (std && Array.isArray(std.quizScores)) {
               std.quizScores.forEach((qs, qIdx) => {
+                if (!qs || isDeletedScore(qs, [std.id, std.username])) return;
                 const score = typeof qs.score === 'number' ? qs.score : 10;
                 const total = typeof qs.total === 'number' ? qs.total : 10;
                 const pct = typeof qs.percentage === 'number' ? qs.percentage : Math.round((score / total) * 100);
@@ -5049,7 +5139,7 @@
         this._cachedSubsDelRaw = rawDel;
 
         if (result.length !== subs.length) {
-          const slicedStr = JSON.stringify(result.slice(0, 500));
+          const slicedStr = JSON.stringify(trimQuizSubmissions(result, 2000, 200));
           this._cachedSubsRaw = slicedStr;
           safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, slicedStr);
         }
@@ -5062,19 +5152,98 @@
     deleteQuizSubmission: function(subId) {
       if (!this.isAdmin()) return { success: false, error: 'Apenas o administrador pode excluir simulados.' };
 
+      const rawSubmissions = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || [];
+      const cachedSubs = Array.isArray(this._cachedSubs) ? this._cachedSubs : [];
+      const targetSub = rawSubmissions.find(s => s && s.id === subId) || cachedSubs.find(s => s && s.id === subId) || null;
+
       let deletedSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
       if (!deletedSubs.includes(subId)) deletedSubs.push(subId);
+      if (targetSub && targetSub.studentId && targetSub.date) {
+        const ts = new Date(targetSub.date).getTime();
+        if (!isNaN(ts)) {
+          const tombstoneId = `quiz_std_${targetSub.studentId}_0_${ts}`;
+          if (!deletedSubs.includes(tombstoneId)) deletedSubs.push(tombstoneId);
+        }
+      }
       localStorage.setItem(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(deletedSubs));
 
-      let submissions = (JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || []).filter(s => s.id !== subId);
-      localStorage.setItem(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(submissions));
+      const submissions = rawSubmissions.filter(s => s && s.id !== subId);
+      safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(submissions));
+
+      const isDeletedScore = buildDeletedScoreMatcher(deletedSubs);
+      const matchesDeletedSub = (qs, ownerKeys) => {
+        if (!qs) return false;
+        if (isDeletedScore(qs, ownerKeys)) return true;
+        if (!targetSub) return false;
+        const qsBelt = normalizeBelt(qs.beltLevel, qs.beltKyu);
+        const subBelt = normalizeBelt(targetSub.beltLevel, targetSub.beltKyu);
+        const qTs = new Date(qs.date || 0).getTime();
+        const sTs = new Date(targetSub.date || 0).getTime();
+        return Number(qs.score) === Number(targetSub.score) &&
+               Number(qs.total || 10) === Number(targetSub.total || 10) &&
+               qsBelt === subBelt &&
+               Math.abs(qTs - sTs) <= 60000;
+      };
+
+      // Remove também das fichas de alunos e dos caches de progresso para não ressuscitar pontos no ranking
+      let studentsUpdated = false;
+      try {
+        const allStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
+        allStudents.forEach(st => {
+          if (!st || !Array.isArray(st.quizScores)) return;
+          const matchesOwner = !targetSub ||
+            st.id === targetSub.studentId ||
+            (targetSub.studentUsername && st.username && st.username.toLowerCase() === targetSub.studentUsername.toLowerCase());
+          if (!matchesOwner) return;
+          const prevLen = st.quizScores.length;
+          st.quizScores = st.quizScores.filter(qs => !matchesDeletedSub(qs, [st.id, st.username]));
+          if (st.quizScores.length !== prevLen) {
+            st.updatedAt = Date.now();
+            studentsUpdated = true;
+          }
+        });
+        if (studentsUpdated) {
+          localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
+          this._cachedStudents = null;
+          this._cachedStudentsRaw = null;
+          const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
+          pushStudentsToServer(allStudents, deletedStudentIds);
+        }
+      } catch (e) {}
+
+      [STORAGE_KEY_PROGRESS, 'tkst_progress_v2'].forEach(pKey => {
+        try {
+          const pRaw = localStorage.getItem(pKey);
+          if (!pRaw) return;
+          const pObj = JSON.parse(pRaw);
+          if (!pObj || typeof pObj !== 'object') return;
+          let pChanged = false;
+          Object.keys(pObj).forEach(uid => {
+            if (!pObj[uid] || !Array.isArray(pObj[uid].quizScores)) return;
+            const matchesOwner = !targetSub ||
+              uid === targetSub.studentId ||
+              (targetSub.studentUsername && uid.toLowerCase() === targetSub.studentUsername.toLowerCase());
+            if (!matchesOwner) return;
+            const prevLen = pObj[uid].quizScores.length;
+            pObj[uid].quizScores = pObj[uid].quizScores.filter(qs => !matchesDeletedSub(qs, [uid]));
+            if (pObj[uid].quizScores.length !== prevLen) pChanged = true;
+          });
+          if (pChanged) safeLocalStorageSet(pKey, JSON.stringify(pObj));
+        } catch (e) {}
+      });
+
+      this._cachedSubs = null;
+      this._cachedSubsRaw = null;
+      this._cachedSubsDelRaw = null;
 
       pushQuizSubmissionsToServer(submissions, deletedSubs);
       pushToCloud();
+      window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: submissions }));
       return { success: true, remaining: submissions.length };
     },
 
     isKyuCandidate: isKyuCandidate,
+    isScoreDeleted: isScoreItemDeleted,
 
     getKyuRankingResetAt: function() {
       return localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
@@ -5267,7 +5436,7 @@
             if (!s || !s.id || deletedStudentIds.has(s.id)) return;
             const prev = studentMap.get(s.id);
             if (!prev) {
-              studentMap.set(s.id, { ...s, quizScores: Array.isArray(s.quizScores) ? [...s.quizScores] : [] });
+              studentMap.set(s.id, { ...s, quizScores: mergeQuizScoresArrays(s.quizScores, [], [s.id, s.username], deletedSubIds) });
             } else {
               const newer = (s.updatedAt || 0) >= (prev.updatedAt || 0) ? s : prev;
               const older = newer === s ? prev : s;
@@ -5277,7 +5446,7 @@
                 merged.role = rNewer.username === 'irons365' ? 'admin' : rNewer.role;
                 if (rNewer.roleUpdatedAt) merged.roleUpdatedAt = rNewer.roleUpdatedAt;
               }
-              merged.quizScores = mergeQuizScoresArrays(prev.quizScores, s.quizScores);
+              merged.quizScores = mergeQuizScoresArrays(prev.quizScores, s.quizScores, [s.id, prev.username, s.username], deletedSubIds);
               studentMap.set(s.id, merged);
             }
           });
@@ -5317,14 +5486,15 @@
         try {
           mergedProgress = mergeProgressMaps(
             JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS) || '{}'),
-            JSON.parse(localStorage.getItem('tkst_progress_v2') || '{}')
+            JSON.parse(localStorage.getItem('tkst_progress_v2') || '{}'),
+            deletedSubIds
           );
         } catch(e) { mergedProgress = {}; }
         if (fbSyncState && fbSyncState.progress) {
-          mergedProgress = mergeProgressMaps(mergedProgress, fbSyncState.progress);
+          mergedProgress = mergeProgressMaps(mergedProgress, fbSyncState.progress, deletedSubIds);
         }
         if (apiSyncJson && apiSyncJson.data && apiSyncJson.data.progress) {
-          mergedProgress = mergeProgressMaps(mergedProgress, apiSyncJson.data.progress);
+          mergedProgress = mergeProgressMaps(mergedProgress, apiSyncJson.data.progress, deletedSubIds);
         }
 
         // 4. Mescla todas as submissões de simulados conhecidas
@@ -5408,6 +5578,7 @@
 
         const promoteScoreItem = (prefix, ownerKey, stObj, qs, idx) => {
           if (!qs || (!stObj && deletedStudentIds.has(ownerKey))) return;
+          if (isScoreItemDeleted(qs, [ownerKey, stObj && stObj.id, stObj && stObj.username], deletedSubIds)) return;
           const score = typeof qs.score === 'number' ? qs.score : Number(qs.score);
           const total = typeof qs.total === 'number' ? qs.total : (Number(qs.total) || 10);
           if (isNaN(score)) return;
@@ -5452,13 +5623,14 @@
 
           if (stObj) {
             stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
+              id: subId,
               date: date,
               score: score,
               total: total,
               percentage: pct,
               beltLevel: belt,
               beltKyu: recSub.beltKyu
-            }]);
+            }], [stObj.id, stObj.username], deletedSubIds);
           }
         };
 
@@ -5509,19 +5681,20 @@
           if (!stObj || !isEligibleKyuStudent(stObj, sub.studentBelt, sub.studentKyu, sub.studentUsername)) return;
           const prevLen = Array.isArray(stObj.quizScores) ? stObj.quizScores.length : 0;
           stObj.quizScores = mergeQuizScoresArrays(stObj.quizScores, [{
+            id: sub.id,
             date: sub.date,
             score: sub.score,
             total: sub.total,
             percentage: sub.percentage,
             beltLevel: sub.beltLevel,
             beltKyu: sub.beltKyu
-          }]);
+          }], [stObj.id, stObj.username], deletedSubIds);
           if (stObj.quizScores.length !== prevLen) {
             updatedStudentProfiles = true;
           }
         });
 
-        const finalSubs = deduplicateQuizSubmissions(Array.from(subMap.values())).slice(0, 500);
+        const finalSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 2000, 200);
         const deletedArr = Array.from(deletedSubIds);
 
         // Compara somente submissões Kyu elegíveis válidas após a deduplicação final

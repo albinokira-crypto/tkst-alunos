@@ -137,7 +137,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.49';
+  const APP_DISPLAY_VERSION = 'V-3.50';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -3276,16 +3276,60 @@ function bootTkstApp() {
 
     // ==========================================
     // TOP 10 QUIZ RANKING CALCULATION
-    // Regra Oficial: Apenas alunos de graduação Kyu (Faixa Branca 7º Kyu até Faixa Marrom 1º Kyu).
-    // Faixas Pretas (Dans) e Sensei Master não entram no ranking.
+    // Regra Oficial: Todos os participantes de graduação Kyu (Faixa Branca 7º Kyu até Faixa Marrom 1º Kyu),
+    // inclusive administradores que ainda forem Kyu. Somente Faixas Pretas (Dans) e Sensei Master ficam fora.
     // Acerto = +1 pt, Erro = -1 pt.
     // ==========================================
     const isKyuCandidate = (window.TKST_AUTH && window.TKST_AUTH.isKyuCandidate) ? window.TKST_AUTH.isKyuCandidate : ((belt, kyu, role, username) => {
-      if (username === 'irons365' || role === 'admin') return false;
+      if (String(username || '').toLowerCase().trim() === 'irons365') return false;
       const b = (belt || '').toLowerCase();
-      if (b.includes('preta') || b.includes('dan') || b.includes('sensei') || b.includes('shodan') || b.includes('nidan') || b.includes('sandan')) return false;
-      if (kyu !== undefined && kyu !== null && Number(kyu) <= 0) return false;
+      if (
+        b.includes('preta') || b.includes('dan') || b.includes('sensei') ||
+        b.includes('shodan') || b.includes('nidan') || b.includes('sandan') ||
+        b.includes('yondan') || b.includes('godan') || b.includes('master')
+      ) return false;
+      if (kyu !== undefined && kyu !== null && String(kyu).trim() !== '' && String(kyu).toLowerCase().trim() !== 'all') {
+        const kNum = Number(kyu);
+        if (!isNaN(kNum) && kNum <= 0) return false;
+      }
       return true;
+    });
+
+    const deletedStudentSet = new Set((() => {
+      try { return JSON.parse(localStorage.getItem('tkst_deleted_students') || '[]') || []; } catch (e) { return []; }
+    })().map(id => String(id || '').trim()).filter(Boolean));
+    const deletedQuizSubIds = (() => {
+      try { return JSON.parse(localStorage.getItem('tkst_deleted_quiz_submissions') || '[]') || []; } catch (e) { return []; }
+    })();
+    const deletedQuizSubIdSet = new Set(deletedQuizSubIds.map(id => String(id || '').trim()).filter(Boolean));
+    const isScoreDeleted = (window.TKST_AUTH && typeof window.TKST_AUTH.isScoreDeleted === 'function')
+      ? ((item, ownerKeys) => window.TKST_AUTH.isScoreDeleted(item, ownerKeys, deletedQuizSubIds))
+      : ((item, ownerKeys) => {
+          if (!item || typeof item !== 'object') return false;
+          if (item.id && deletedQuizSubIdSet.has(String(item.id).trim())) return true;
+          const itemTime = new Date(item.date || 0).getTime();
+          if (!itemTime || isNaN(itemTime) || !Array.isArray(ownerKeys)) return false;
+          for (const rawDelId of deletedQuizSubIdSet) {
+            const m = rawDelId.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+            if (m) {
+              const owner = m[1].toLowerCase().trim();
+              const ts = Number(m[3]);
+              if (ownerKeys.some(k => String(k || '').toLowerCase().trim() === owner) && Math.abs(itemTime - ts) <= 2000) {
+                return true;
+              }
+            }
+          }
+          return false;
+        });
+
+    const allStudentsByKey = new Map();
+    students.forEach(s => {
+      if (!s) return;
+      if (s.id) allStudentsByKey.set(s.id, s);
+      if (s.username) {
+        const u = s.username.toLowerCase().trim();
+        if (u && u !== 'aluno') allStudentsByKey.set(u, s);
+      }
     });
 
     const rankingResetAt = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
@@ -3362,9 +3406,14 @@ function bootTkstApp() {
       });
     });
 
-    // Inclui também participantes encontrados nas submissões de simulados (somente Kyus)
+    // Inclui também participantes encontrados nas submissões de simulados (somente Kyus não excluídos)
     submissions.forEach(sub => {
-      if (!sub || !isKyuCandidate(sub.studentBelt, sub.studentKyu, '', sub.studentUsername)) return;
+      if (!sub || (sub.id && deletedQuizSubIdSet.has(sub.id))) return;
+      if (sub.studentId && deletedStudentSet.has(sub.studentId)) return;
+      const subUserLow = (sub.studentUsername || '').toLowerCase().trim();
+      const knownStudent = (sub.studentId && allStudentsByKey.get(sub.studentId)) || (subUserLow && allStudentsByKey.get(subUserLow)) || null;
+      if (knownStudent && !isKyuCandidate(knownStudent.currentBelt, knownStudent.currentKyu, knownStudent.role, knownStudent.username)) return;
+      if (!knownStudent && !isKyuCandidate(sub.studentBelt, sub.studentKyu, '', sub.studentUsername)) return;
       const existingKey = resolveStudentMapKey(sub.studentId, sub.studentUsername, sub.studentName);
       if (existingKey) return;
       const key = sub.studentId || sub.studentUsername || sub.studentName;
@@ -3374,14 +3423,15 @@ function bootTkstApp() {
           fullName: (sub.studentName || sub.studentUsername || 'Aluno').trim(),
           username: sub.studentUsername || '',
           dojo: 'TKST',
-          currentBelt: sub.studentBelt || 'Faixa Branca',
-          currentKyu: sub.studentKyu !== undefined ? sub.studentKyu : 7
+          currentBelt: (knownStudent && knownStudent.currentBelt) || sub.studentBelt || 'Faixa Branca',
+          currentKyu: (knownStudent && knownStudent.currentKyu !== undefined) ? knownStudent.currentKyu : (sub.studentKyu !== undefined ? sub.studentKyu : 7)
         });
       }
     });
 
     // Inclui também notas órfãs salvas apenas em tkst_student_progress / tkst_progress_v2
     Object.keys(allProgress).forEach(uid => {
+      if (deletedStudentSet.has(uid)) return;
       const prog = allProgress[uid];
       if (!prog || !Array.isArray(prog.quizScores) || prog.quizScores.length === 0) return;
       if (resolveStudentMapKey(uid, uid, '')) return;
@@ -3445,25 +3495,30 @@ function bootTkstApp() {
       const normStdUser = (student.username || '').toLowerCase().trim();
 
       const matchedSubsSet = new Set();
+      const canAttachSubToStudent = (s) => {
+        if (!s || (s.id && deletedQuizSubIdSet.has(s.id))) return false;
+        return !s.studentId || s.studentId === student.id || !allStudentsByKey.has(s.studentId);
+      };
       if (student.id && subsByIdMap.has(student.id)) {
-        subsByIdMap.get(student.id).forEach(s => matchedSubsSet.add(s));
+        subsByIdMap.get(student.id).forEach(s => { if (!s.id || !deletedQuizSubIdSet.has(s.id)) matchedSubsSet.add(s); });
       }
       if (student.username) {
         if (subsByIdMap.has(student.username)) {
-          subsByIdMap.get(student.username).forEach(s => matchedSubsSet.add(s));
+          subsByIdMap.get(student.username).forEach(s => { if (canAttachSubToStudent(s)) matchedSubsSet.add(s); });
         }
         if (subsByUserMap.has(normStdUser)) {
-          subsByUserMap.get(normStdUser).forEach(s => matchedSubsSet.add(s));
+          subsByUserMap.get(normStdUser).forEach(s => { if (canAttachSubToStudent(s)) matchedSubsSet.add(s); });
         }
       }
       if (normStdName && subsByNameMap.has(normStdName)) {
-        subsByNameMap.get(normStdName).forEach(s => matchedSubsSet.add(s));
+        subsByNameMap.get(normStdName).forEach(s => { if (canAttachSubToStudent(s)) matchedSubsSet.add(s); });
       }
 
       const studentSubs = Array.from(matchedSubsSet);
 
       // Coleta submissões e notas diretas do perfil e do progresso sem ignorar nenhuma fonte
       const rawStudentObj = (student.id && studentsMapFast.get(student.id)) || (normStdUser && studentsMapFast.get(normStdUser));
+      const scoreOwnerKeys = [student.id, student.username, normStdUser].filter(Boolean);
       const directScores = [];
       const seenScoreArrays = new Set();
       [
@@ -3474,7 +3529,11 @@ function bootTkstApp() {
       ].forEach(arr => {
         if (Array.isArray(arr) && !seenScoreArrays.has(arr)) {
           seenScoreArrays.add(arr);
-          directScores.push(...arr);
+          arr.forEach(item => {
+            if (item && !isScoreDeleted(item, scoreOwnerKeys)) {
+              directScores.push(item);
+            }
+          });
         }
       });
       const finalScoresList = [...studentSubs, ...directScores];
@@ -3482,7 +3541,7 @@ function bootTkstApp() {
       // Deduplica submissões com timestamp pré-calculado e faixa normalizada
       const uniqueScores = [];
       finalScoresList.forEach(item => {
-        if (!item) return;
+        if (!item || isScoreDeleted(item, scoreOwnerKeys)) return;
         const score = typeof item.score === 'number' ? item.score : 0;
         const total = typeof item.total === 'number' ? item.total : 10;
         const belt = normalizeRankBelt(item.beltLevel || item.beltKyu, item.beltKyu);

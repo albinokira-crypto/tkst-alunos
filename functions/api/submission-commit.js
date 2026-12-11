@@ -221,7 +221,10 @@ export async function onRequestPost(context) {
       }
     });
 
-    const finalSubmissions = Array.from(subMap.values()).slice(0, 500);
+    const finalSubmissions = Array.from(subMap.values())
+      .sort((a, b) => (new Date(b.date || 0).getTime() || 0) - (new Date(a.date || 0).getTime() || 0))
+      .slice(0, 2000)
+      .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
     const finalObject = {
       kyu_ranking_reset_at: kyuRankingResetAt,
       quiz_submissions: finalSubmissions,
