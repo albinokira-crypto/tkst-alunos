@@ -102,7 +102,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudDeletedSubsRes,
       cloudProgressRes,
       cloudGenExamsRes,
-      cloudResetAtRes
+      cloudResetAtRes,
+      cloudPausedRes,
+      cloudPausedAtRes,
+      cloudPauseUpdRes
     ] = await Promise.all([
       firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null),
@@ -110,7 +113,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       firebaseFetch(env, 'sync_state/deletedQuizSubIds.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/progress.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/generated_exams.json', { method: 'GET' }).catch(() => null),
-      firebaseFetch(env, 'sync_state/kyu_ranking_reset_at.json', { method: 'GET' }).catch(() => null)
+      firebaseFetch(env, 'sync_state/kyu_ranking_reset_at.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/kyu_ranking_paused.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/kyu_ranking_paused_at.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/kyu_ranking_pause_updated_at.json', { method: 'GET' }).catch(() => null)
     ]);
 
     const readJsonOr = async (res, fallback) => {
@@ -126,7 +132,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudDeletedSubs,
       cloudProgress,
       cloudGenExams,
-      cloudResetAt
+      cloudResetAt,
+      cloudPaused,
+      cloudPausedAt,
+      cloudPauseUpdatedAt
     ] = await Promise.all([
       readJsonOr(cloudStudentsRes, []),
       readJsonOr(cloudDeletedRes, []),
@@ -134,7 +143,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       readJsonOr(cloudDeletedSubsRes, []),
       readJsonOr(cloudProgressRes, {}),
       readJsonOr(cloudGenExamsRes, {}),
-      readJsonOr(cloudResetAtRes, null)
+      readJsonOr(cloudResetAtRes, null),
+      readJsonOr(cloudPausedRes, false),
+      readJsonOr(cloudPausedAtRes, null),
+      readJsonOr(cloudPauseUpdRes, 0)
     ]);
 
     const mergedDeleted = Array.from(new Set([
@@ -178,6 +190,18 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       const cMs = cloudResetAt ? new Date(cloudResetAt).getTime() : 0;
       const iMs = incoming.kyu_ranking_reset_at ? new Date(incoming.kyu_ranking_reset_at).getTime() : 0;
       incoming.kyu_ranking_reset_at = cMs > iMs ? cloudResetAt : (incoming.kyu_ranking_reset_at || cloudResetAt);
+    }
+
+    const cPauseUpd = Number(cloudPauseUpdatedAt || 0);
+    const iPauseUpd = Number(incoming.kyu_ranking_pause_updated_at || 0);
+    if (cPauseUpd > iPauseUpd) {
+      incoming.kyu_ranking_paused = Boolean(cloudPaused);
+      incoming.kyu_ranking_paused_at = cloudPausedAt || null;
+      incoming.kyu_ranking_pause_updated_at = cPauseUpd;
+    } else if (iPauseUpd > 0) {
+      incoming.kyu_ranking_paused = Boolean(incoming.kyu_ranking_paused);
+      incoming.kyu_ranking_paused_at = incoming.kyu_ranking_paused ? (incoming.kyu_ranking_paused_at || null) : null;
+      incoming.kyu_ranking_pause_updated_at = iPauseUpd;
     }
 
     return JSON.stringify(incoming);

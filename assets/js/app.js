@@ -144,6 +144,8 @@ function bootTkstApp() {
   const ACTIVE_QUIZ_SESSION_KEY = 'tkst_active_quiz_state_v1';
   const MISTAKES_STORAGE_PREFIX = 'tkst_quiz_mistakes_v1_';
   const RECENT_QUIZ_STORAGE_PREFIX = 'tkst_quiz_recent_qids_v1_';
+  const _statementExamLookup = new Map();
+  let _quizDetailBackContext = null;
 
   window.addEventListener('beforeunload', (e) => {
     if (
@@ -166,7 +168,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.55';
+  const APP_DISPLAY_VERSION = 'V-3.56';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1657,6 +1659,8 @@ function bootTkstApp() {
         scheduleRerender(() => renderDashboard());
       } else if (currentTab === 'admin' && adminSubTab === 'quizzes') {
         scheduleRerender(() => renderAdminMaster());
+      } else if (currentTab === 'quiz' && !quizActive && currentQuizQuestions.length === 0) {
+        scheduleRerender(() => renderQuiz());
       }
     });
 
@@ -2739,8 +2743,8 @@ function bootTkstApp() {
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? `
-                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Zerar Ranking dos Kyus do Simulado (Exclusivo Master)">
-                    <i class="fas fa-undo-alt"></i> Zerar Ranking dos Kyus
+                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? '#FCD34D' : '#EF4444'}; border-color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.55)' : 'rgba(239, 68, 68, 0.5)'}; background: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.12)'}; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Pausar, Retomar ou Zerar Ranking dos Kyus (Exclusivo Master)">
+                    <i class="fas ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'fa-pause-circle' : 'fa-undo-alt'}"></i> ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'Ranking Pausado' : 'Zerar Ranking dos Kyus'}
                   </button>
                 ` : ''}
               <button type="button" class="btn btn-sm btn-gold" onclick="window.TKST_APP.openExamCameraScanner()" style="font-size: 0.78rem; padding: 6px 14px; font-weight: 800; background: #F5BE00; color: #000; border: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(245, 190, 0, 0.35);" title="Corrigir Prova">
@@ -3477,6 +3481,14 @@ function bootTkstApp() {
 
     const rankingResetAt = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
     const rankingResetTime = rankingResetAt ? new Date(rankingResetAt).getTime() : 0;
+    const rankingPaused = (auth && typeof auth.isKyuRankingPaused === 'function')
+      ? auth.isKyuRankingPaused()
+      : (localStorage.getItem('tkst_kyu_ranking_paused') === 'true');
+    const rankingPausedAt = rankingPaused
+      ? ((auth && typeof auth.getKyuRankingPausedAt === 'function') ? auth.getKyuRankingPausedAt() : (localStorage.getItem('tkst_kyu_ranking_paused_at') || null))
+      : null;
+    const rankingPausedTime = rankingPaused && rankingPausedAt ? new Date(rankingPausedAt).getTime() : 0;
+    let totalFrozenTestsCount = 0;
 
     const submissions = (auth ? auth.getAllQuizSubmissions() : []) || [];
     const allProgress = {};
@@ -3632,6 +3644,7 @@ function bootTkstApp() {
       let totalCorrect = 0;
       let totalWrong = 0;
       let testsTaken = 0;
+      let frozenTestsCount = 0;
 
       const firstName = (student.fullName || 'Aluno').split(' ')[0] || 'Aluno';
       const normStdName = normalizeRankName(student.fullName);
@@ -3712,13 +3725,24 @@ function bootTkstApp() {
         const score = typeof item.score === 'number' ? item.score : 0;
         const total = typeof item.total === 'number' ? item.total : 10;
         const wrong = Math.max(0, total - score);
-        totalCorrect += score;
-        totalWrong += wrong;
-        testsTaken++;
+        const isFrozenDuringPause = Boolean(rankingPaused && rankingPausedTime > 0 && itemTime > rankingPausedTime);
+        if (isFrozenDuringPause) {
+          frozenTestsCount++;
+          totalFrozenTestsCount++;
+        } else {
+          totalCorrect += score;
+          totalWrong += wrong;
+          testsTaken++;
+        }
         const hasQuitDetails = Array.isArray(item.details) && item.details.some(d => d && String(d.selectedText || '').includes('Desistência'));
         const isQuitPenalty = hasQuitDetails || (score === 0 && total > 0 && Number(item.percentage || 0) === 0);
         statementItems.push({
           id: item.id || `legacy_${student.id}_${normalizeRankBelt(item.beltLevel || item.beltKyu, item.beltKyu).replace(/[^a-z0-9]/g, '') || 'all'}_${itemTime}`,
+          subId: item.id || '',
+          studentId: student.id,
+          studentUsername: student.username || '',
+          studentName: student.fullName,
+          studentBelt: student.currentBelt || 'Faixa Branca',
           date: item.date || '',
           _t: itemTime,
           beltLevel: item.beltLevel || student.currentBelt || 'Geral',
@@ -3727,7 +3751,9 @@ function bootTkstApp() {
           total,
           wrong,
           netPoints: score - wrong,
-          isQuitPenalty
+          isQuitPenalty,
+          isFrozenDuringPause,
+          details: Array.isArray(item.details) ? item.details : []
         });
       });
 
@@ -3745,6 +3771,7 @@ function bootTkstApp() {
         totalCorrect,
         totalWrong,
         testsTaken,
+        frozenTestsCount,
         points: netPoints,
         statementItems
       };
@@ -3766,7 +3793,10 @@ function bootTkstApp() {
       leaderboard: sortedAll,
       activeRanked,
       top10Leaderboard: activeRanked.slice(0, 10),
-      isKyuCandidate
+      isKyuCandidate,
+      rankingPaused,
+      rankingPausedAt,
+      totalFrozenTestsCount
     };
   }
 
@@ -3780,7 +3810,7 @@ function bootTkstApp() {
        (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()))
     );
 
-    const { leaderboard, activeRanked, isKyuCandidate } = computeRankingData();
+    const { leaderboard, activeRanked, isKyuCandidate, rankingPaused, totalFrozenTestsCount } = computeRankingData();
     const modalTitle = document.getElementById('detailModalTitle');
     const modalBody = document.getElementById('detailModalBody');
     if (!modalTitle || !modalBody) return;
@@ -3984,36 +4014,68 @@ function bootTkstApp() {
         </div>
       </div>
 
+      ${rankingPaused && entry.frozenTestsCount > 0 ? `
+        <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 9px; padding: 8px 12px; margin-bottom: 10px; font-size: 0.76rem; color: #FDE68A;">
+          <i class="fas fa-pause-circle" style="color: #FBBF24; margin-right: 4px;"></i>
+          Ranking pausado: ${entry.frozenTestsCount} prova(s) marcada(s) abaixo entrarão automaticamente na pontuação ao despausar.
+        </div>
+      ` : ''}
+
       ${entry.statementItems.length === 0 ? `
         <div style="text-align: center; padding: 18px; color: #94A3B8; font-size: 0.84rem;">
           Nenhuma tentativa registrada ainda no ciclo atual.
         </div>
       ` : `
         <div style="display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; padding-right: 4px;">
-          ${entry.statementItems.map((it, idx) => {
-            const dtStr = it.date ? new Date(it.date).toLocaleString('pt-BR') : 'Data não registrada';
-            const deltaColor = it.netPoints > 0 ? '#34D399' : (it.netPoints < 0 ? '#F87171' : '#94A3B8');
-            return `
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-left: 3.5px solid ${deltaColor}; border-radius: 8px; padding: 9px 12px;">
-                <div style="min-width: 0; flex: 1;">
-                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <span style="font-weight: 700; color: #F8FAFC; font-size: 0.84rem;">${it.beltLevel}</span>
-                    ${it.isQuitPenalty ? `<span class="badge badge-vermelha" style="font-size: 0.62rem; padding: 1px 6px;">Desistência</span>` : ''}
-                    ${it.score === it.total && it.total > 0 ? `<span class="badge badge-gold" style="font-size: 0.62rem; padding: 1px 6px;">100%</span>` : ''}
+          ${(() => {
+            _statementExamLookup.clear();
+            return entry.statementItems.map((it, idx) => {
+              const dtStr = it.date ? new Date(it.date).toLocaleString('pt-BR') : 'Data não registrada';
+              const deltaColor = it.netPoints > 0 ? '#34D399' : (it.netPoints < 0 ? '#F87171' : '#94A3B8');
+              const rowKey = `st_${idx}_${it.id}`;
+              _statementExamLookup.set(rowKey, {
+                subId: it.subId || it.id,
+                fallbackSub: {
+                  id: it.id,
+                  studentId: it.studentId || entry.id,
+                  studentUsername: it.studentUsername || entry.username,
+                  studentName: it.studentName || entry.fullName,
+                  studentBelt: it.studentBelt || entry.currentBelt,
+                  beltLevel: it.beltLevel,
+                  beltKyu: it.beltKyu,
+                  score: it.score,
+                  total: it.total,
+                  percentage: it.total > 0 ? Math.round((it.score / it.total) * 100) : 0,
+                  passed: it.total > 0 ? (it.score / it.total) >= 0.7 : false,
+                  date: it.date,
+                  details: Array.isArray(it.details) ? it.details : []
+                },
+                entryId: entry.id,
+                returnMode: resolvedMode
+              });
+              return `
+                <div onclick="window.TKST_APP.openStatementExamDetail('${rowKey}')" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-left: 3.5px solid ${it.isFrozenDuringPause ? '#F59E0B' : deltaColor}; border-radius: 8px; padding: 9px 12px; cursor: pointer;" title="Toque para abrir os detalhes e questões desta prova">
+                  <div style="min-width: 0; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <span style="font-weight: 700; color: #F8FAFC; font-size: 0.84rem;">${it.beltLevel}</span>
+                      ${it.isFrozenDuringPause ? `<span class="badge badge-amarela" style="font-size: 0.60rem; padding: 1px 6px;">⏸️ Na pausa</span>` : ''}
+                      ${it.isQuitPenalty ? `<span class="badge badge-vermelha" style="font-size: 0.62rem; padding: 1px 6px;">Desistência</span>` : ''}
+                      ${it.score === it.total && it.total > 0 ? `<span class="badge badge-gold" style="font-size: 0.62rem; padding: 1px 6px;">100%</span>` : ''}
+                    </div>
+                    <div style="font-size: 0.72rem; color: #94A3B8; margin-top: 2px;">
+                      ${dtStr} • Nota: <strong style="color: #E2E8F0;">${it.score}/${it.total}</strong> (${it.score} acertos, ${it.wrong} erros)
+                    </div>
                   </div>
-                  <div style="font-size: 0.72rem; color: #94A3B8; margin-top: 2px;">
-                    ${dtStr} • Nota: <strong style="color: #E2E8F0;">${it.score}/${it.total}</strong> (${it.score} acertos, ${it.wrong} erros)
+                  <div style="text-align: right; flex-shrink: 0;">
+                    <div style="font-weight: 800; font-size: 0.92rem; color: ${it.isFrozenDuringPause ? '#FCD34D' : deltaColor};">
+                      ${it.netPoints > 0 ? '+' : ''}${it.netPoints} pts
+                    </div>
+                    <div style="font-size: 0.64rem; color: #93C5FD;">Ver prova <i class="fas fa-chevron-right" style="font-size: 0.54rem;"></i></div>
                   </div>
                 </div>
-                <div style="text-align: right; flex-shrink: 0;">
-                  <div style="font-weight: 800; font-size: 0.92rem; color: ${deltaColor};">
-                    ${it.netPoints > 0 ? '+' : ''}${it.netPoints} pts
-                  </div>
-                  <div style="font-size: 0.62rem; color: #64748B;">#${entry.statementItems.length - idx}</div>
-                </div>
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       `}
     `;
@@ -4052,7 +4114,7 @@ function bootTkstApp() {
       return !key || !dismissedTodayIds.has(key);
     });
 
-    const { top10Leaderboard } = computeRankingData();
+    const { top10Leaderboard, rankingPaused, totalFrozenTestsCount } = computeRankingData();
 
     const MESES_NOMES = [
       "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -4237,48 +4299,56 @@ function bootTkstApp() {
         <!-- Lado Direito: Rank do Simulado -->
         <div class="stat-card ranking-card">
           <div class="ranking-header">
-            <div class="ranking-header-title">
-              <div class="ranking-header-icon">
-                <i class="fas fa-trophy"></i>
+            <div class="ranking-header-top">
+              <div class="ranking-header-title">
+                <div class="ranking-header-icon">
+                  <i class="fas fa-trophy"></i>
+                </div>
+                <div style="min-width: 0;">
+                  <h3 class="ranking-title">Rank do Simulado</h3>
+                </div>
               </div>
-              <div style="min-width: 0;">
-                <h3 class="ranking-title">Rank do Simulado</h3>
-              </div>
+              <span class="ranking-header-tag ${rankingPaused ? 'paused' : ''}">
+                <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-award'}"></i> ${rankingPaused ? 'Pausado' : 'Oficial'}
+              </span>
             </div>
-            <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
+
+            <div class="ranking-actions-bar">
               ${(function() {
                 const canAccessGeneral = window.TKST_AUTH && (
                   (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
                   (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin())
                 );
-                return `
-                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, '${canAccessGeneral ? 'general' : 'self'}')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="${canAccessGeneral ? 'Abrir Extrato Geral do Ranking (Admin / Master)' : 'Ver meu extrato pessoal no Ranking'}">
-                    <i class="fas fa-receipt"></i> ${canAccessGeneral ? 'Extrato Geral' : 'Meu Extrato'}
-                  </button>
-                `;
-              })()}
-              ${(function() {
                 const canRefresh = window.TKST_AUTH && (
                   (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
                   (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster())
                 );
                 const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
                 return `
+                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, '${canAccessGeneral ? 'general' : 'self'}')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="${canAccessGeneral ? 'Abrir Extrato Geral do Ranking (Admin / Master)' : 'Ver meu extrato pessoal no Ranking'}">
+                    <i class="fas fa-receipt"></i> ${canAccessGeneral ? 'Extrato Geral' : 'Meu Extrato'}
+                  </button>
                   ${canRefresh ? `
                     <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
                       <i class="fas fa-sync-alt"></i> Atualizar
                     </button>
                   ` : ''}
                   ${isStrictMasterUser ? `
-                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(239, 68, 68, 0.18); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(239, 68, 68, 0.2);" title="Zerar Rank do Simulado (Exclusivo Master)">
-                      <i class="fas fa-trash-alt"></i> Zerar Ranking
+                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: ${rankingPaused ? 'rgba(245, 158, 11, 0.2)' : 'rgba(239, 68, 68, 0.18)'}; color: ${rankingPaused ? '#FCD34D' : '#EF4444'}; border: 1px solid ${rankingPaused ? 'rgba(245, 158, 11, 0.5)' : 'rgba(239, 68, 68, 0.45)'}; border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Pausar, Retomar ou Zerar Ranking (Exclusivo Master)">
+                      <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-trash-alt'}"></i> ${rankingPaused ? 'Ranking Pausado' : 'Zerar Ranking'}
                     </button>
                   ` : ''}
                 `;
               })()}
-              <span><i class="fas fa-award"></i> Oficial</span>
             </div>
           </div>
+
+          ${rankingPaused ? `
+            <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 0.72rem; color: #FDE68A; line-height: 1.35; display: flex; align-items: center; gap: 8px;">
+              <i class="fas fa-pause-circle" style="color: #FBBF24; flex-shrink: 0;"></i>
+              <span><strong>Ranking pausado pelo Sensei</strong> — você pode fazer simulados normalmente${totalFrozenTestsCount > 0 ? ` (${totalFrozenTestsCount} prova(s) aguardando retomada para computar)` : '; os pontos entrarão ao despausar'}.</span>
+            </div>
+          ` : ''}
 
           <div class="ranking-list">
             ${top10Leaderboard.length === 0 ? `
@@ -4289,7 +4359,7 @@ function bootTkstApp() {
             ` : top10Leaderboard.map((item, idx) => {
               const canOpenStatement = isAdmin || (user && item.id === user.id);
               return `
-              <div class="ranking-single-row ${idx === 0 ? 'top-1' : (idx === 1 ? 'top-2' : (idx === 2 ? 'top-3' : ''))}" ${canOpenStatement ? `onclick="window.TKST_APP.openRankingStatementModal('${item.id}')" style="cursor: pointer;" title="Toque para abrir o extrato detalhado"` : ''}>
+              <div class="ranking-single-row ${idx === 0 ? 'top-1' : (idx === 1 ? 'top-2' : (idx === 2 ? 'top-3' : ''))}" ${canOpenStatement ? `onclick="window.TKST_APP.openRankingStatementModal('${item.id}', 'detail')"` + ` style="cursor: pointer;" title="Toque para abrir o extrato detalhado"` : ''}>
                 <!-- Linha 1: Somente Posição/Medalha e Nome Completo (100% livre) -->
                 <div class="ranking-row-line-1">
                   <div class="ranking-row-user-block">
@@ -8743,20 +8813,27 @@ function bootTkstApp() {
         const pendingSyncCount = (window.TKST_AUTH && typeof window.TKST_AUTH.getPendingQuizSubmissionCount === 'function')
           ? window.TKST_AUTH.getPendingQuizSubmissionCount()
           : 0;
+        const isPausedNow = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isKyuRankingPaused === 'function' && window.TKST_AUTH.isKyuRankingPaused());
         const deltaColor = netAttemptDelta > 0 ? '#34D399' : (netAttemptDelta < 0 ? '#F87171' : '#E2E8F0');
         const deltaLabel = `${netAttemptDelta > 0 ? '+' : ''}${netAttemptDelta} pts`;
 
         rankingSnapshotHtml = `
-          <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${pendingSyncCount > 0 ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'}; border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 18px; text-align: left;">
+          <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${(pendingSyncCount > 0 || isPausedNow) ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'}; border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 18px; text-align: left;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
               <span style="font-size: 0.82rem; font-weight: 800; color: #FFF; display: inline-flex; align-items: center; gap: 6px;">
                 <i class="fas fa-trophy" style="color: var(--accent-gold);"></i> Impacto no Ranking Oficial
               </span>
-              <span class="badge ${pendingSyncCount > 0 ? 'badge-amarela' : 'badge-verde'}" style="font-size: 0.68rem;">
-                <i class="fas ${pendingSyncCount > 0 ? 'fa-cloud-upload-alt' : 'fa-check-double'}"></i>
-                ${pendingSyncCount > 0 ? 'Salvo no aparelho (aguardando envio)' : 'Gravado na nuvem'}
+              <span class="badge ${(pendingSyncCount > 0 || isPausedNow) ? 'badge-amarela' : 'badge-verde'}" style="font-size: 0.68rem;">
+                <i class="fas ${pendingSyncCount > 0 ? 'fa-cloud-upload-alt' : (isPausedNow ? 'fa-pause-circle' : 'fa-check-double')}"></i>
+                ${pendingSyncCount > 0 ? 'Salvo no aparelho (aguardando envio)' : (isPausedNow ? 'Salvo • Aguardando retomada do Ranking' : 'Gravado na nuvem')}
               </span>
             </div>
+
+            ${isPausedNow && isKyuParticipant ? `
+              <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 7px; padding: 7px 10px; font-size: 0.74rem; color: #FDE68A; margin-bottom: 10px;">
+                <i class="fas fa-info-circle" style="margin-right: 4px;"></i> O Ranking está pausado pelo Sensei. Sua nota já está salva e entrará no placar assim que o Ranking for despausado!
+              </div>
+            ` : ''}
 
             ${isKyuParticipant ? `
               <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 10px;">
@@ -8928,6 +9005,7 @@ function bootTkstApp() {
       const pendingSyncCount = (window.TKST_AUTH && typeof window.TKST_AUTH.getPendingQuizSubmissionCount === 'function')
         ? window.TKST_AUTH.getPendingQuizSubmissionCount()
         : 0;
+      const isPausedMenu = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isKyuRankingPaused === 'function' && window.TKST_AUTH.isKyuRankingPaused());
 
       let html = `
         <div class="section-header" style="margin-bottom: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
@@ -8950,6 +9028,13 @@ function bootTkstApp() {
             <button type="button" class="btn btn-sm" onclick="window.TKST_APP.syncPendingQuizzesNow()" style="padding: 2px 8px; font-size: 0.66rem; background: rgba(245, 158, 11, 0.25); color: #FFF; border: 1px solid rgba(245, 158, 11, 0.5); font-weight: 700;">
               Enviar agora
             </button>
+          </div>
+        ` : ''}
+
+        ${isPausedMenu ? `
+          <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.42); border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; font-size: 0.72rem; color: #FDE68A; line-height: 1.35; display: flex; align-items: center; gap: 7px;">
+            <i class="fas fa-pause-circle" style="color: #FBBF24; flex-shrink: 0;"></i>
+            <span><strong>Ranking pausado pelo Sensei:</strong> faça seus simulados normalmente — sua pontuação ficará salva e entrará no Ranking assim que for despausado.</span>
           </div>
         ` : ''}
 
@@ -11620,38 +11705,157 @@ function bootTkstApp() {
   // 7. PUBLIC APPLICATION API (Attached to window.TKST_APP)
   // =========================================================================
   window.TKST_APP = {
-    promptResetKyuRanking: async function () {
+    promptResetKyuRanking: async function (showResetConfirm = false) {
       const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
 
       if (!isStrictMasterUser) {
-        alert('⚠️ Acesso restrito: Somente o login Master tem autorização para zerar o ranking dos Kyus.');
+        alert('⚠️ Acesso restrito: Somente o login Master tem autorização para gerenciar o ranking dos Kyus.');
         return;
       }
 
-      const confirmReset = confirm(
-        '🥋 CONFIRMAÇÃO DO SENSEI DIEGO:\n\n' +
-        'Deseja realmente ZERAR todo o Ranking Oficial de Kyus do Simulado?\n\n' +
-        '• Todas as notas e classificações atuais dos alunos Kyu no ranking serão zeradas.\n' +
-        '• A contagem do ranking começará do zero para novos simulados a partir de agora.\n\n' +
-        'Clique em OK para confirmar o zeramento.'
-      );
+      const existing = document.getElementById('manageKyuRankingModal');
+      if (existing) existing.remove();
 
-      if (!confirmReset) return;
+      const { rankingPaused, rankingPausedAt, totalFrozenTestsCount } = computeRankingData();
+      const pausedAtLabel = rankingPausedAt ? new Date(rankingPausedAt).toLocaleString('pt-BR') : '';
 
-      try {
-        const success = await window.TKST_AUTH.resetKyuRanking();
-        if (success) {
-          alert('✅ Ranking Oficial dos Kyus zerado com sucesso!');
-          if (currentTab === 'dashboard' && typeof renderDashboard === 'function') {
-            renderDashboard();
+      const overlay = document.createElement('div');
+      overlay.id = 'manageKyuRankingModal';
+      overlay.style.cssText = 'position: fixed; inset: 0; z-index: 10060; background: rgba(2, 6, 23, 0.86); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px;';
+
+      overlay.innerHTML = `
+        <div style="width: 100%; max-width: 450px; background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%); border: 1.5px solid rgba(255, 183, 3, 0.45); border-radius: 14px; padding: 20px; box-shadow: 0 22px 55px rgba(0,0,0,0.7); color: #F8FAFC;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(255, 183, 3, 0.16); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); display: flex; align-items: center; justify-content: center; font-size: 1.05rem;">
+                <i class="fas fa-trophy"></i>
+              </div>
+              <div>
+                <h3 style="margin: 0; font-size: 1.02rem; font-family: var(--font-heading); color: #FFF;">Gerenciar Ranking Oficial</h3>
+                <div style="font-size: 0.72rem; color: #94A3B8;">Controle exclusivo do Master</div>
+              </div>
+            </div>
+            <span class="badge ${rankingPaused ? 'badge-amarela' : 'badge-verde'}" style="font-size: 0.68rem;">
+              ${rankingPaused ? '⏸️ Pausado' : '✅ Ativo'}
+            </span>
+          </div>
+
+          ${rankingPaused ? `
+            <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 10px; padding: 11px 12px; font-size: 0.78rem; color: #FDE68A; margin-bottom: 14px; line-height: 1.45;">
+              <strong>Ranking pausado</strong>${pausedAtLabel ? ` desde ${pausedAtLabel}` : ''}.<br>
+              ${totalFrozenTestsCount > 0
+                ? `Há <strong>${totalFrozenTestsCount} prova(s) congelada(s)</strong> feita(s) durante a pausa que entrarão automaticamente ao despausar (ou logo após zerar, se preferir).`
+                : 'Os alunos podem fazer simulados normalmente; todas as novas notas entrarão ao despausar.'
+              }
+            </div>
+          ` : `
+            <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; padding: 11px 12px; font-size: 0.78rem; color: #CBD5E1; margin-bottom: 14px; line-height: 1.45;">
+              Escolha se deseja <strong>Pausar</strong> temporariamente a contagem pública do Ranking ou <strong>Zerar</strong> todas as pontuações para iniciar um novo ciclo.
+            </div>
+          `}
+
+          ${!showResetConfirm ? `
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <button type="button" id="manageRankingPauseBtn" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 11px 14px; font-weight: 800; background: ${rankingPaused ? 'linear-gradient(135deg, #10B981 0%, #059669 100%)' : 'linear-gradient(135deg, #F59E0B 0%, #D97706 100%)'}; color: ${rankingPaused ? '#FFF' : '#000'}; border: none;">
+                <i class="fas ${rankingPaused ? 'fa-play-circle' : 'fa-pause-circle'}" style="margin-right: 6px;"></i>
+                ${rankingPaused
+                  ? `Despausar Ranking${totalFrozenTestsCount > 0 ? ` e Computar ${totalFrozenTestsCount} Prova(s)` : ''}`
+                  : 'Pausar Ranking Temporariamente'}
+              </button>
+
+              <button type="button" id="manageRankingShowResetBtn" class="btn btn-danger" style="width: 100%; justify-content: center; padding: 11px 14px; font-weight: 800; background: rgba(239, 68, 68, 0.18); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.5);">
+                <i class="fas fa-trash-alt" style="margin-right: 6px;"></i> Zerar Ranking do Simulado
+              </button>
+
+              <button type="button" id="manageRankingCloseBtn" class="btn btn-secondary" style="width: 100%; justify-content: center; padding: 9px 14px; font-weight: 700;">
+                Fechar
+              </button>
+            </div>
+          ` : `
+            <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 0.80rem; color: #FECACA; line-height: 1.45;">
+              <strong style="color: #FCA5A5;"><i class="fas fa-exclamation-triangle"></i> Confirmação de Zeramento:</strong><br>
+              ${rankingPaused
+                ? 'Serão zeradas somente as pontuações anteriores ao início da pausa. Provas feitas durante a pausa serão preservadas!'
+                : 'Todas as notas e classificações atuais dos alunos Kyu no Ranking serão zeradas e a contagem recomeçará do zero.'}
+            </div>
+
+            ${rankingPaused ? `
+              <label style="display: flex; align-items: flex-start; gap: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 9px 11px; margin-bottom: 14px; font-size: 0.76rem; color: #A7F3D0; cursor: pointer;">
+                <input type="checkbox" id="unpauseAfterResetCheck" checked style="margin-top: 2px; accent-color: #10B981;">
+                <span>Retomar (despausar) o Ranking logo após zerar para computar ${totalFrozenTestsCount > 0 ? `as <strong>${totalFrozenTestsCount} prova(s) congelada(s)</strong>` : 'eventuais provas da pausa'} no novo ranking</span>
+              </label>
+            ` : ''}
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <button type="button" id="manageRankingBackBtn" class="btn btn-secondary" style="justify-content: center; padding: 10px 12px; font-weight: 700;">
+                Voltar
+              </button>
+              <button type="button" id="manageRankingConfirmResetBtn" class="btn btn-danger" style="justify-content: center; padding: 10px 12px; font-weight: 800;">
+                <i class="fas fa-check"></i> Confirmar Zerar
+              </button>
+            </div>
+          `}
+        </div>
+      `;
+
+      document.body.appendChild(overlay);
+
+      const closeModal = () => overlay.remove();
+      overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
+
+      if (!showResetConfirm) {
+        overlay.querySelector('#manageRankingCloseBtn').onclick = closeModal;
+        overlay.querySelector('#manageRankingShowResetBtn').onclick = () => {
+          closeModal();
+          window.TKST_APP.promptResetKyuRanking(true);
+        };
+        overlay.querySelector('#manageRankingPauseBtn').onclick = async () => {
+          const btn = overlay.querySelector('#manageRankingPauseBtn');
+          if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
+          try {
+            const nextPaused = !rankingPaused;
+            await window.TKST_AUTH.setKyuRankingPaused(nextPaused);
+            closeModal();
+            if (typeof showToast === 'function') {
+              showToast(nextPaused ? '⏸️ Ranking Oficial pausado! Alunos continuam fazendo provas normalmente.' : '▶️ Ranking retomado! Todas as pontuações congeladas foram computadas.', 'success', 4500);
+            }
+            if (currentTab === 'dashboard') renderDashboard();
+            if (currentTab === 'admin') renderAdminMaster();
+            if (currentTab === 'quiz' && !quizActive) renderQuiz();
+          } catch (err) {
+            alert('Erro ao atualizar pausa do ranking. Tente novamente.');
+            closeModal();
           }
-          if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
-            renderAdminMaster();
+        };
+      } else {
+        overlay.querySelector('#manageRankingBackBtn').onclick = () => {
+          closeModal();
+          window.TKST_APP.promptResetKyuRanking(false);
+        };
+        overlay.querySelector('#manageRankingConfirmResetBtn').onclick = async () => {
+          const btn = overlay.querySelector('#manageRankingConfirmResetBtn');
+          const unpauseCheck = document.getElementById('unpauseAfterResetCheck');
+          const shouldUnpause = unpauseCheck ? Boolean(unpauseCheck.checked) : true;
+          if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Zerando...'; }
+          try {
+            const success = await window.TKST_AUTH.resetKyuRanking({ unpauseAfterReset: shouldUnpause });
+            closeModal();
+            if (success) {
+              if (typeof showToast === 'function') {
+                showToast('✅ Ranking Oficial dos Kyus zerado com sucesso!', 'success', 4000);
+              } else {
+                alert('✅ Ranking Oficial dos Kyus zerado com sucesso!');
+              }
+              if (currentTab === 'dashboard') renderDashboard();
+              if (currentTab === 'admin') renderAdminMaster();
+              if (currentTab === 'quiz' && !quizActive) renderQuiz();
+            }
+          } catch (err) {
+            console.error('Erro ao zerar ranking:', err);
+            alert('Erro ao processar o zeramento do ranking. Tente novamente.');
+            closeModal();
           }
-        }
-      } catch (err) {
-        console.error('Erro ao zerar ranking:', err);
-        alert('Erro ao processar o zeramento do ranking. Tente novamente.');
+        };
       }
     },
 
@@ -16347,22 +16551,111 @@ function bootTkstApp() {
       }
     },
 
-    openQuizDetailModal: async (submissionId, filterMode = null) => {
+    openStatementExamDetail: async (rowKey) => {
+      const rec = _statementExamLookup.get(rowKey);
+      if (!rec) {
+        alert('Prova não encontrada no extrato.');
+        return;
+      }
+      const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+      const canViewGeneral = Boolean(
+        window.TKST_AUTH &&
+        ((typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
+         (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()))
+      );
+      if (!canViewGeneral && user && rec.fallbackSub) {
+        const uLow = String(user.username || '').toLowerCase().trim();
+        const sLow = String(rec.fallbackSub.studentUsername || '').toLowerCase().trim();
+        const owns = (rec.fallbackSub.studentId && rec.fallbackSub.studentId === user.id) || (uLow && sLow === uLow);
+        if (!owns) {
+          alert('⚠️ Acesso restrito ao seu próprio extrato.');
+          return;
+        }
+      }
+
+      const localSubmissions = window.TKST_AUTH ? (window.TKST_AUTH.getAllQuizSubmissions() || []) : [];
+      const normBeltFn = (window.TKST_AUTH && window.TKST_AUTH.normalizeBelt) ? window.TKST_AUTH.normalizeBelt : (b => String(b || '').toLowerCase());
+      const fb = rec.fallbackSub || {};
+      const fbBelt = normBeltFn(fb.beltLevel, fb.beltKyu);
+      const fbTs = fb.date ? new Date(fb.date).getTime() : 0;
+
+      const matched = localSubmissions.find(s => s && s.id === rec.subId) ||
+        localSubmissions.find(s => {
+          if (!s) return false;
+          const sameUser = (fb.studentId && s.studentId === fb.studentId) || (fb.studentUsername && s.studentUsername === fb.studentUsername);
+          return sameUser &&
+            normBeltFn(s.beltLevel, s.beltKyu) === fbBelt &&
+            Number(s.score) === Number(fb.score) &&
+            Number(s.total || 10) === Number(fb.total || 10) &&
+            Math.abs((s.date ? new Date(s.date).getTime() : 0) - fbTs) <= 60000;
+        }) || fb;
+
+      await window.TKST_APP.openQuizDetailModal(matched, null, {
+        studentId: rec.entryId,
+        viewMode: rec.returnMode || 'detail'
+      });
+    },
+
+    openQuizDetailModal: async (submissionOrId, filterMode = null, backContext = null) => {
+      const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+      const canManageSubs = Boolean(
+        window.TKST_AUTH &&
+        ((typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
+         (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()))
+      );
+      if (backContext !== undefined && backContext !== null) {
+        _quizDetailBackContext = backContext;
+      } else if (typeof submissionOrId === 'string' && filterMode === null) {
+        _quizDetailBackContext = null;
+      }
+
       const localSubmissions = window.TKST_AUTH.getAllQuizSubmissions();
-      const baseSub = localSubmissions.find(s => s.id === submissionId);
+      let baseSub = null;
+      if (submissionOrId && typeof submissionOrId === 'object') {
+        baseSub = submissionOrId;
+      } else {
+        baseSub = localSubmissions.find(s => s.id === submissionOrId) || null;
+        if (!baseSub && _statementExamLookup.size > 0) {
+          for (const rec of _statementExamLookup.values()) {
+            if (rec && (rec.subId === submissionOrId || (rec.fallbackSub && rec.fallbackSub.id === submissionOrId))) {
+              baseSub = rec.fallbackSub;
+              break;
+            }
+          }
+        }
+      }
       if (!baseSub) {
         alert('Prova não encontrada.');
         return;
       }
 
+      if (!canManageSubs && user) {
+        const uLow = String(user.username || '').toLowerCase().trim();
+        const sLow = String(baseSub.studentUsername || '').toLowerCase().trim();
+        const ownsSub = (baseSub.studentId && baseSub.studentId === user.id) || (uLow && sLow === uLow);
+        if (!ownsSub) {
+          alert('⚠️ Você só pode visualizar detalhes das suas próprias provas.');
+          return;
+        }
+      }
+
       const modalTitle = document.getElementById('detailModalTitle');
       const modalBody = document.getElementById('detailModalBody');
       const dateStr = baseSub.date ? new Date(baseSub.date).toLocaleString('pt-BR') : '-';
+      const activeBackCtx = _quizDetailBackContext;
+      const backBtnHtml = activeBackCtx && activeBackCtx.studentId ? `
+        <div style="margin-bottom: 12px;">
+          <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal('${activeBackCtx.studentId}', '${activeBackCtx.viewMode || 'detail'}')" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); font-weight: 700;">
+            <i class="fas fa-arrow-left"></i> Voltar ao Extrato
+          </button>
+        </div>
+      ` : '';
       const headerHtml = `
+        ${backBtnHtml}
         <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px; margin-bottom: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
             <div>
-              <div style="font-size: 1.15rem; color: #FFF; font-weight: 700;">${baseSub.studentName} (@${baseSub.studentUsername})</div>
+              <div style="font-size: 1.15rem; color: #FFF; font-weight: 700;">${baseSub.studentName} (@${baseSub.studentUsername || 'aluno'})</div>
               <div style="font-size: 0.85rem; color: #94A3B8; margin-top: 2px;">
                 Graduação: <span class="badge ${getBeltBadgeClass(baseSub.studentBelt)}" style="font-size: 0.72rem;">${baseSub.studentBelt}</span> • Data: ${dateStr}
               </div>
@@ -16379,7 +16672,7 @@ function bootTkstApp() {
         </div>
       `;
 
-      modalTitle.innerHTML = `<span><i class="fas fa-file-alt" style="color: var(--accent-gold);"></i> Prova de ${baseSub.studentName} (@${baseSub.studentUsername})</span>`;
+      modalTitle.innerHTML = `<span><i class="fas fa-file-alt" style="color: var(--accent-gold);"></i> Prova de ${baseSub.studentName} (@${baseSub.studentUsername || 'aluno'})</span>`;
 
       let resolvedDetails = Array.isArray(baseSub.details) ? baseSub.details : [];
       if (resolvedDetails.length === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function') {
@@ -16453,7 +16746,7 @@ function bootTkstApp() {
           ` : (itemsToRender.length === 0 ? `
             <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 18px 16px; color: #6EE7B7; font-size: 0.88rem; text-align: center;">
               <i class="fas fa-trophy" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
-              Nenhuma questão errada! O aluno acertou 100% desta prova.
+              Nenhuma questão errada! ${canManageSubs ? 'O aluno acertou' : 'Você acertou'} 100% desta prova.
             </div>
           ` : itemsToRender.map(({ det, origNum }) => {
             const detImg = det.image || resolveQuestionImage(det);
@@ -16486,10 +16779,12 @@ function bootTkstApp() {
           `; }).join(''))}
         </div>
 
-        <div style="margin-top: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <button class="btn btn-danger" onclick="window.TKST_APP.deleteQuizSubmission('${baseSub.id}', '${(baseSub.studentName || '').replace(/'/g, "\\'")}', true)" style="font-size: 0.85rem; padding: 8px 16px;">
-            <i class="fas fa-trash"></i> Excluir Simulado
-          </button>
+        <div style="margin-top: 20px; display: flex; justify-content: ${canManageSubs ? 'space-between' : 'flex-end'}; align-items: center; flex-wrap: wrap; gap: 10px;">
+          ${canManageSubs ? `
+            <button class="btn btn-danger" onclick="window.TKST_APP.deleteQuizSubmission('${baseSub.id}', '${(baseSub.studentName || '').replace(/'/g, "\\'")}', true)" style="font-size: 0.85rem; padding: 8px 16px;">
+              <i class="fas fa-trash"></i> Excluir Simulado
+            </button>
+          ` : ''}
           <button class="btn btn-primary" onclick="document.getElementById('detailModal').classList.remove('active')" style="padding: 10px 24px; font-weight: 700;">
             Fechar Gabarito
           </button>

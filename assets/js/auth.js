@@ -1654,6 +1654,25 @@
     }
   } catch(e) {}
 
+  function applySyncedKyuPauseState(src) {
+    if (!src || typeof src !== 'object') return false;
+    const inPauseUpd = Number(src.kyu_ranking_pause_updated_at || 0);
+    if (inPauseUpd <= 0) return false;
+    const localUpd = Number(localStorage.getItem('tkst_kyu_ranking_pause_updated_at') || 0);
+    if (inPauseUpd > localUpd) {
+      const isPaused = Boolean(src.kyu_ranking_paused);
+      localStorage.setItem('tkst_kyu_ranking_paused', isPaused ? 'true' : 'false');
+      if (isPaused && src.kyu_ranking_paused_at) {
+        localStorage.setItem('tkst_kyu_ranking_paused_at', String(src.kyu_ranking_paused_at));
+      } else {
+        localStorage.removeItem('tkst_kyu_ranking_paused_at');
+      }
+      localStorage.setItem('tkst_kyu_ranking_pause_updated_at', String(inPauseUpd));
+      return true;
+    }
+    return false;
+  }
+
   async function pullQuizSubmissionsFromCloud() {
     try {
       const deletedSubIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
@@ -1680,6 +1699,7 @@
                   localStorage.setItem('tkst_kyu_ranking_reset_at', fbJson.kyu_ranking_reset_at);
                 }
               }
+              applySyncedKyuPauseState(fbJson);
             }
           }
         } catch(e) {}
@@ -1704,6 +1724,7 @@
                   localStorage.setItem('tkst_kyu_ranking_reset_at', json.data.kyu_ranking_reset_at);
                 }
               }
+              applySyncedKyuPauseState(json.data);
             }
           }
         } catch(e) {}
@@ -1904,6 +1925,9 @@
     if (!Array.isArray(submissions)) return { ok: false, persisted: false };
     const deleted = Array.isArray(deletedIds) ? deletedIds : (JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || []);
     const kyuRankingResetAt = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
+    const kyuRankingPaused = localStorage.getItem('tkst_kyu_ranking_paused') === 'true';
+    const kyuRankingPausedAt = kyuRankingPaused ? (localStorage.getItem('tkst_kyu_ranking_paused_at') || null) : null;
+    const kyuRankingPauseUpdatedAt = Number(localStorage.getItem('tkst_kyu_ranking_pause_updated_at') || 0);
     try {
       const ctrl = new AbortController();
       const tid = setTimeout(() => ctrl.abort(), 8000);
@@ -1914,7 +1938,10 @@
         body: JSON.stringify({
           quiz_submissions: submissions,
           deletedQuizSubIds: deleted,
-          kyu_ranking_reset_at: kyuRankingResetAt
+          kyu_ranking_reset_at: kyuRankingResetAt,
+          kyu_ranking_paused: kyuRankingPaused,
+          kyu_ranking_paused_at: kyuRankingPausedAt,
+          kyu_ranking_pause_updated_at: kyuRankingPauseUpdatedAt
         })
       });
       clearTimeout(tid);
@@ -2139,6 +2166,9 @@
         custom_curriculum: JSON.parse(localStorage.getItem(STORAGE_KEY_CURRICULUM)) || {},
         generated_exams: JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}'),
         kyu_ranking_reset_at: localStorage.getItem('tkst_kyu_ranking_reset_at') || null,
+        kyu_ranking_paused: localStorage.getItem('tkst_kyu_ranking_paused') === 'true',
+        kyu_ranking_paused_at: localStorage.getItem('tkst_kyu_ranking_paused') === 'true' ? (localStorage.getItem('tkst_kyu_ranking_paused_at') || null) : null,
+        kyu_ranking_pause_updated_at: Number(localStorage.getItem('tkst_kyu_ranking_pause_updated_at') || 0),
         deletedMediaIds,
         deletedAlbums,
         deletedSubAlbums,
@@ -2367,6 +2397,10 @@
         localStorage.setItem('tkst_kyu_ranking_reset_at', cloudData.kyu_ranking_reset_at);
         changed = true;
       }
+    }
+    if (applySyncedKyuPauseState(cloudData)) {
+      changed = true;
+      submissionsChanged = true;
     }
 
     // 1. Sync Deleted Student IDs (Tombstones)
@@ -5562,19 +5596,70 @@
       return localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
     },
 
-    resetKyuRanking: async function() {
+    isKyuRankingPaused: function() {
+      return localStorage.getItem('tkst_kyu_ranking_paused') === 'true';
+    },
+
+    getKyuRankingPausedAt: function() {
+      return this.isKyuRankingPaused() ? (localStorage.getItem('tkst_kyu_ranking_paused_at') || null) : null;
+    },
+
+    setKyuRankingPaused: async function(paused) {
+      if (!this.isStrictMaster || !this.isStrictMaster()) {
+        throw new Error('Apenas o login Master (Sensei Diego) pode pausar ou retomar o ranking dos Kyus.');
+      }
+      const nextPaused = Boolean(paused);
+      localStorage.setItem('tkst_kyu_ranking_paused', nextPaused ? 'true' : 'false');
+      if (nextPaused) {
+        if (!localStorage.getItem('tkst_kyu_ranking_paused_at')) {
+          localStorage.setItem('tkst_kyu_ranking_paused_at', new Date().toISOString());
+        }
+      } else {
+        localStorage.removeItem('tkst_kyu_ranking_paused_at');
+      }
+      localStorage.setItem('tkst_kyu_ranking_pause_updated_at', String(Date.now()));
+
+      try {
+        const subs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]') || [];
+        const deletedSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]') || [];
+        await Promise.all([
+          pushQuizSubmissionsToServer(subs, deletedSubs),
+          pushToCloud()
+        ]);
+      } catch (e) {}
+
+      window.dispatchEvent(new CustomEvent('tkst_submissions_updated'));
+      return true;
+    },
+
+    resetKyuRanking: async function(options = {}) {
       if (!this.isStrictMaster || !this.isStrictMaster()) {
         throw new Error('Apenas o login Master (Sensei Diego) pode zerar o ranking dos Kyus.');
       }
 
-      const resetTime = new Date().toISOString();
-      localStorage.setItem('tkst_kyu_ranking_reset_at', resetTime);
+      const wasPaused = this.isKyuRankingPaused();
+      const pausedAtIso = this.getKyuRankingPausedAt();
+      const pausedAtMs = pausedAtIso ? new Date(pausedAtIso).getTime() : 0;
+      const preservePausedScores = Boolean(wasPaused && pausedAtIso && !isNaN(pausedAtMs) && pausedAtMs > 0);
+
+      const cutoffMs = preservePausedScores ? pausedAtMs : Date.now();
+      const cutoffIso = preservePausedScores ? pausedAtIso : new Date(cutoffMs).toISOString();
+      localStorage.setItem('tkst_kyu_ranking_reset_at', cutoffIso);
+
+      if (preservePausedScores && options && options.unpauseAfterReset !== false) {
+        localStorage.setItem('tkst_kyu_ranking_paused', 'false');
+        localStorage.removeItem('tkst_kyu_ranking_paused_at');
+        localStorage.setItem('tkst_kyu_ranking_pause_updated_at', String(Date.now()));
+      }
 
       try {
         const subs = this.getAllQuizSubmissions() || [];
         const kyuSubIds = [];
         subs.forEach(s => {
-          if (s && s.id && isKyuCandidate(s.studentBelt, s.studentKyu, '', s.studentUsername)) {
+          if (!s || !s.id) return;
+          if (!isKyuCandidate(s.studentBelt, s.studentKyu, '', s.studentUsername)) return;
+          const sMs = s.date ? new Date(s.date).getTime() : 0;
+          if (!preservePausedScores || !sMs || isNaN(sMs) || sMs <= cutoffMs) {
             kyuSubIds.push(s.id);
           }
         });
@@ -5585,47 +5670,75 @@
         });
         localStorage.setItem(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(deletedSubs));
 
-        // Limpa quizScores de alunos Kyu nos perfis locais
+        const filterAfterCutoff = (arr) => {
+          if (!Array.isArray(arr)) return [];
+          if (!preservePausedScores) return [];
+          return arr.filter(qs => {
+            if (!qs) return false;
+            const qMs = qs.date ? new Date(qs.date).getTime() : 0;
+            return qMs > cutoffMs;
+          });
+        };
+
+        // Limpa apenas pontuações até o corte (preservando provas congeladas feitas na pausa)
         let allStudents = this.getAllStudents() || [];
         let updatedStudents = false;
         allStudents.forEach(st => {
           if (st && isKyuCandidate(st.currentBelt, st.currentKyu, st.role, st.username)) {
             if (Array.isArray(st.quizScores) && st.quizScores.length > 0) {
-              st.quizScores = [];
-              updatedStudents = true;
+              const kept = filterAfterCutoff(st.quizScores);
+              if (kept.length !== st.quizScores.length) {
+                st.quizScores = kept;
+                st.updatedAt = Date.now();
+                updatedStudents = true;
+              }
             }
           }
         });
         if (updatedStudents) {
           localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
+          this._cachedStudents = null;
+          this._cachedStudentsRaw = null;
         }
 
-        // Limpa pontuações de Kyu no cache de progresso
-        try {
-          const pRaw = localStorage.getItem('tkst_progress_v2');
-          if (pRaw) {
+        [STORAGE_KEY_PROGRESS, 'tkst_progress_v2'].forEach(pKey => {
+          try {
+            const pRaw = localStorage.getItem(pKey);
+            if (!pRaw) return;
             const pObj = JSON.parse(pRaw);
             if (pObj && typeof pObj === 'object') {
+              let pChanged = false;
               Object.keys(pObj).forEach(k => {
-                if (pObj[k] && Array.isArray(pObj[k].quizScores)) {
-                  pObj[k].quizScores = [];
+                if (pObj[k] && Array.isArray(pObj[k].quizScores) && pObj[k].quizScores.length > 0) {
+                  const kept = filterAfterCutoff(pObj[k].quizScores);
+                  if (kept.length !== pObj[k].quizScores.length) {
+                    pObj[k].quizScores = kept;
+                    pChanged = true;
+                  }
                 }
               });
-              localStorage.setItem('tkst_progress_v2', JSON.stringify(pObj));
+              if (pChanged) safeLocalStorageSet(pKey, JSON.stringify(pObj));
             }
-          }
-        } catch (e) { }
+          } catch (e) { }
+        });
 
-        // Invalida cache de submissões
         this._cachedSubs = null;
         this._cachedSubsRaw = null;
         this._cachedSubsDelRaw = null;
+        this._cachedCloudFullSubs = null;
+        this._cachedCloudFullSubsTs = 0;
 
         const remainingSubs = (JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || []).filter(s => !deletedSubs.includes(s.id));
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(remainingSubs));
 
-        pushQuizSubmissionsToServer(remainingSubs, deletedSubs);
-        pushToCloud();
+        if (updatedStudents) {
+          const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
+          pushStudentsToServer(allStudents, deletedStudentIds);
+        }
+        await Promise.all([
+          pushQuizSubmissionsToServer(remainingSubs, deletedSubs),
+          pushToCloud()
+        ]);
       } catch (e) {
         console.warn('Erro ao processar zeramento de ranking:', e);
       }

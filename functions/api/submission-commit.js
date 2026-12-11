@@ -30,6 +30,9 @@ function normalizeSubmissionObject(parsed) {
   if (Array.isArray(parsed)) {
     return {
       kyu_ranking_reset_at: null,
+      kyu_ranking_paused: false,
+      kyu_ranking_paused_at: null,
+      kyu_ranking_pause_updated_at: 0,
       quiz_submissions: parsed,
       deletedQuizSubIds: []
     };
@@ -37,12 +40,18 @@ function normalizeSubmissionObject(parsed) {
   if (parsed && typeof parsed === 'object') {
     return {
       kyu_ranking_reset_at: parsed.kyu_ranking_reset_at || null,
+      kyu_ranking_paused: Boolean(parsed.kyu_ranking_paused),
+      kyu_ranking_paused_at: parsed.kyu_ranking_paused ? (parsed.kyu_ranking_paused_at || null) : null,
+      kyu_ranking_pause_updated_at: Number(parsed.kyu_ranking_pause_updated_at || 0),
       quiz_submissions: Array.isArray(parsed.quiz_submissions) ? parsed.quiz_submissions : (Array.isArray(parsed.submissions) ? parsed.submissions : []),
       deletedQuizSubIds: Array.isArray(parsed.deletedQuizSubIds) ? parsed.deletedQuizSubIds : []
     };
   }
   return {
     kyu_ranking_reset_at: null,
+    kyu_ranking_paused: false,
+    kyu_ranking_paused_at: null,
+    kyu_ranking_pause_updated_at: 0,
     quiz_submissions: [],
     deletedQuizSubIds: []
   };
@@ -179,6 +188,9 @@ export async function onRequestPost(context) {
     let existingSubmissions = [];
     let existingDeleted = [];
     let kyuRankingResetAt = body.kyu_ranking_reset_at || null;
+    let kyuRankingPaused = Boolean(body.kyu_ranking_paused);
+    let kyuRankingPausedAt = kyuRankingPaused ? (body.kyu_ranking_paused_at || null) : null;
+    let kyuRankingPauseUpdatedAt = Number(body.kyu_ranking_pause_updated_at || 0);
 
     const getRes = await fetch(`https://api.github.com/repos/${REPO}/contents/${FILE_PATH}?ref=${BRANCH}`, {
       headers: {
@@ -198,7 +210,16 @@ export async function onRequestPost(context) {
         existingSubmissions = norm.quiz_submissions;
         existingDeleted = norm.deletedQuizSubIds;
         if (norm.kyu_ranking_reset_at) {
-          kyuRankingResetAt = norm.kyu_ranking_reset_at;
+          const exResetMs = new Date(norm.kyu_ranking_reset_at).getTime() || 0;
+          const inResetMs = kyuRankingResetAt ? (new Date(kyuRankingResetAt).getTime() || 0) : 0;
+          if (exResetMs > inResetMs) {
+            kyuRankingResetAt = norm.kyu_ranking_reset_at;
+          }
+        }
+        if (Number(norm.kyu_ranking_pause_updated_at || 0) > kyuRankingPauseUpdatedAt) {
+          kyuRankingPaused = Boolean(norm.kyu_ranking_paused);
+          kyuRankingPausedAt = kyuRankingPaused ? (norm.kyu_ranking_paused_at || null) : null;
+          kyuRankingPauseUpdatedAt = Number(norm.kyu_ranking_pause_updated_at || 0);
         }
       } catch (e) {}
     }
@@ -227,6 +248,9 @@ export async function onRequestPost(context) {
       .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
     const finalObject = {
       kyu_ranking_reset_at: kyuRankingResetAt,
+      kyu_ranking_paused: kyuRankingPaused,
+      kyu_ranking_paused_at: kyuRankingPausedAt,
+      kyu_ranking_pause_updated_at: kyuRankingPauseUpdatedAt,
       quiz_submissions: finalSubmissions,
       deletedQuizSubIds: allDeleted,
       updatedAt: new Date().toISOString()
