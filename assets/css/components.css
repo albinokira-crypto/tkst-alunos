@@ -2109,6 +2109,46 @@ body.login-view-active .content-body {
   white-space: nowrap;
 }
 
+.quiz-level-best-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  line-height: 1.15;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quiz-level-best-badge.perfect {
+  background: rgba(255, 183, 3, 0.18);
+  color: #FCD34D;
+  border: 1px solid rgba(255, 183, 3, 0.45);
+}
+
+.quiz-level-best-badge.passed {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6EE7B7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.quiz-level-best-badge.tried {
+  background: rgba(245, 158, 11, 0.14);
+  color: #FDBA74;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.quiz-level-best-badge.empty {
+  background: rgba(148, 163, 184, 0.1);
+  color: #94A3B8;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
 .quiz-level-btn {
   width: 100%;
   padding: 3.5px 4px;
@@ -4236,6 +4276,11 @@ body.login-view-active .content-body {
   .quiz-level-kyu {
     font-size: 0.58rem !important;
     line-height: 1.05 !important;
+  }
+
+  .quiz-level-best-badge {
+    font-size: 0.52rem !important;
+    padding: 1px 4px !important;
   }
 
   .quiz-level-btn {

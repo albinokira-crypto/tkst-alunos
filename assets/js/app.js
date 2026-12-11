@@ -127,16 +127,23 @@ function bootTkstApp() {
   let quizSubmissionDetails = [];
   let quizTimerInterval = null;
   let quizAutoAdvanceTimeout = null;
+  let quizImageWaitTimeout = null;
   let quizTimeRemaining = 15;
   let quizExitWarnedOnce = false;
   let quizQuestionRemainingMs = 20000;
   let quizQuestionTotalMs = 20000;
   let quizTimerEndTime = 0;
+  let quizHiddenPausedAt = 0;
+  let quizTabLeaveCount = 0;
+  let quizRenderToken = 0;
   let quizPracticeMode = 'official'; // 'official' | 'free' | 'errors'
   let quizSelectedModeUI = 'official'; // 'official' | 'free'
   let quizSavingSubmission = false;
+  const QUIZ_VISIBILITY_GRACE_MS = 15000;
+  const QUIZ_MAX_GRACE_PAUSES = 2;
   const ACTIVE_QUIZ_SESSION_KEY = 'tkst_active_quiz_state_v1';
   const MISTAKES_STORAGE_PREFIX = 'tkst_quiz_mistakes_v1_';
+  const RECENT_QUIZ_STORAGE_PREFIX = 'tkst_quiz_recent_qids_v1_';
 
   window.addEventListener('beforeunload', (e) => {
     if (
@@ -159,7 +166,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.53';
+  const APP_DISPLAY_VERSION = 'V-3.54';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -7802,6 +7809,7 @@ function bootTkstApp() {
   }
 
   function normalizeMistakeQuestionKey(q) {
+    if (q && q.k) return String(q.k).trim();
     if (q && q.id) return `id:${String(q.id).trim()}`;
     return `q:${String((q && q.question) || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
   }
@@ -7809,21 +7817,31 @@ function bootTkstApp() {
   function loadUserMistakes() {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !user.id) return [];
-    const key = getMistakeStorageKey(user.id);
-    let stored = [];
-    try {
-      const parsed = JSON.parse(localStorage.getItem(key) || '[]');
-      if (Array.isArray(parsed)) stored = parsed;
-    } catch (e) { stored = []; }
+
+    let authState = null;
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.getUserQuizMistakes === 'function') {
+      authState = window.TKST_AUTH.getUserQuizMistakes(user.id);
+    }
 
     const map = new Map();
-    stored.forEach(item => {
+    const initialList = (authState && Array.isArray(authState.list)) ? authState.list : (() => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(getMistakeStorageKey(user.id)) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) { return []; }
+    })();
+
+    initialList.forEach(item => {
       if (!item || !item.question) return;
-      map.set(normalizeMistakeQuestionKey(item), item);
+      map.set(normalizeMistakeQuestionKey(item), {
+        ...item,
+        image: item.image || resolveQuestionImage(item) || ''
+      });
     });
 
-    // Complementa na primeira leitura com erros recentes já salvos no dispositivo
-    if (map.size === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function') {
+    const hasHistory = authState ? Boolean(authState.hasRecordedHistory) : (map.size > 0);
+    const masteredMap = (authState && authState.mastered) ? authState.mastered : {};
+    if (!hasHistory && map.size === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function') {
       try {
         const subs = window.TKST_AUTH.getAllQuizSubmissions() || [];
         const userLow = String(user.username || '').toLowerCase().trim();
@@ -7835,21 +7853,25 @@ function bootTkstApp() {
             if (!det || det.isCorrect || !det.question || !Array.isArray(det.options) || det.options.length < 2) return;
             if (String(det.selectedText || '').includes('Desistência')) return;
             const k = normalizeMistakeQuestionKey(det);
+            const mTs = masteredMap[k] ? new Date(masteredMap[k]).getTime() : 0;
+            const subTs = sub.date ? new Date(sub.date).getTime() : 0;
+            if (mTs && (!subTs || mTs >= subTs)) return;
             if (!map.has(k)) {
               map.set(k, {
+                k,
                 id: det.id || '',
                 question: det.question,
                 options: det.options,
                 correctIndex: typeof det.correctIndex === 'number' ? det.correctIndex : 0,
-                image: det.image || '',
+                image: det.image || resolveQuestionImage(det) || '',
                 wrongCount: 1,
                 lastWrongAt: sub.date || new Date().toISOString()
               });
             }
           });
         });
-        if (map.size > 0) {
-          localStorage.setItem(key, JSON.stringify(Array.from(map.values()).slice(0, 60)));
+        if (map.size > 0 && window.TKST_AUTH && typeof window.TKST_AUTH.saveUserQuizMistakes === 'function') {
+          window.TKST_AUTH.saveUserQuizMistakes(user.id, Array.from(map.values()).slice(0, 60));
         }
       } catch (e) {}
     }
@@ -7860,16 +7882,15 @@ function bootTkstApp() {
   function recordUserMistake(q) {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !user.id || !q || !q.question || !Array.isArray(q.options) || q.options.length < 2) return;
-    const key = getMistakeStorageKey(user.id);
     const list = loadUserMistakes();
     const targetKey = normalizeMistakeQuestionKey(q);
     const existingIdx = list.findIndex(item => normalizeMistakeQuestionKey(item) === targetKey);
     const entry = {
+      k: targetKey,
       id: q.id || '',
       question: q.question,
       options: q.options,
       correctIndex: typeof q.correctIndex === 'number' ? q.correctIndex : 0,
-      image: q.image || resolveQuestionImage(q) || '',
       wrongCount: existingIdx >= 0 ? (Number(list[existingIdx].wrongCount || 1) + 1) : 1,
       lastWrongAt: new Date().toISOString()
     };
@@ -7877,25 +7898,240 @@ function bootTkstApp() {
       list.splice(existingIdx, 1);
     }
     list.unshift(entry);
-    try {
-      localStorage.setItem(key, JSON.stringify(list.slice(0, 60)));
-    } catch (e) {}
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.saveUserQuizMistakes === 'function') {
+      window.TKST_AUTH.saveUserQuizMistakes(user.id, list.slice(0, 60));
+    } else {
+      try { localStorage.setItem(getMistakeStorageKey(user.id), JSON.stringify(list.slice(0, 60))); } catch (e) {}
+    }
   }
 
   function markMistakeMastered(q) {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !user.id || !q) return false;
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.markUserQuizMistakeMastered === 'function') {
+      return window.TKST_AUTH.markUserQuizMistakeMastered(user.id, q);
+    }
     const key = getMistakeStorageKey(user.id);
     const list = loadUserMistakes();
     const targetKey = normalizeMistakeQuestionKey(q);
     const filtered = list.filter(item => normalizeMistakeQuestionKey(item) !== targetKey);
     if (filtered.length !== list.length) {
-      try {
-        localStorage.setItem(key, JSON.stringify(filtered));
-      } catch (e) {}
+      try { localStorage.setItem(key, JSON.stringify(filtered)); } catch (e) {}
       return true;
     }
     return false;
+  }
+
+  function fisherYatesShuffle(arr) {
+    const copy = Array.isArray(arr) ? [...arr] : [];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  function getQuizHistoryStorageKey(userId) {
+    return `${RECENT_QUIZ_STORAGE_PREFIX}${userId || 'anon'}`;
+  }
+
+  function getQuestionHistoryKey(q) {
+    if (q && q.id) return `id:${String(q.id).trim()}`;
+    return `q:${String((q && q.question) || '').trim().toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ')}`;
+  }
+
+  function loadRecentQuizHistoryMap(userId) {
+    if (!userId) return {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem(getQuizHistoryStorageKey(userId)) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function recordRecentQuizQuestions(userId, kyuNumber, selectedList) {
+    if (!userId || !Array.isArray(selectedList) || selectedList.length === 0) return;
+    const bucket = String(kyuNumber === -99 ? 'all' : kyuNumber);
+    const historyMap = loadRecentQuizHistoryMap(userId);
+    const curList = Array.isArray(historyMap[bucket]) ? [...historyMap[bucket]] : [];
+    const chosenKeys = selectedList.map(getQuestionHistoryKey).filter(Boolean);
+    const chosenSet = new Set(chosenKeys);
+    const nextList = [...curList.filter(k => !chosenSet.has(k)), ...chosenKeys].slice(-180);
+    historyMap[bucket] = nextList;
+    try {
+      localStorage.setItem(getQuizHistoryStorageKey(userId), JSON.stringify(historyMap));
+    } catch (e) {}
+  }
+
+  function selectSmartQuizQuestions(pool, questionCount, userId, kyuNumber) {
+    const shuffledPool = fisherYatesShuffle(pool);
+    const bucket = String(kyuNumber === -99 ? 'all' : kyuNumber);
+    const historyMap = loadRecentQuizHistoryMap(userId);
+    const recentList = Array.isArray(historyMap[bucket]) ? historyMap[bucket] : [];
+    const recentIndexMap = new Map();
+    recentList.forEach((k, idx) => {
+      if (k) recentIndexMap.set(k, idx);
+    });
+
+    const unseen = [];
+    const seen = [];
+    shuffledPool.forEach(q => {
+      const hKey = getQuestionHistoryKey(q);
+      const seenIdx = recentIndexMap.has(hKey) ? recentIndexMap.get(hKey) : -1;
+      if (seenIdx === -1) {
+        unseen.push(q);
+      } else {
+        seen.push({ q, seenIdx });
+      }
+    });
+
+    seen.sort((a, b) => a.seenIdx - b.seenIdx);
+    const orderedCandidates = [...unseen, ...seen.map(entry => entry.q)];
+
+    const selected = [];
+    const seenQuestions = new Set();
+    const seenCorrectAnswers = new Set();
+
+    for (const q of orderedCandidates) {
+      if (selected.length >= questionCount) break;
+      const qKey = (q.question || '').trim().toLowerCase().replace(/[^\w\s]/g, '');
+      const correctAns = (q.options && q.options[q.correctIndex] ? q.options[q.correctIndex] : '').trim().toLowerCase();
+      const ansKey = correctAns.replace(/[^\w\s]/g, '').trim();
+      if (qKey && !seenQuestions.has(qKey) && ansKey && !seenCorrectAnswers.has(ansKey)) {
+        seenQuestions.add(qKey);
+        seenCorrectAnswers.add(ansKey);
+        selected.push(q);
+      }
+    }
+
+    if (selected.length < questionCount) {
+      for (const q of orderedCandidates) {
+        if (selected.length >= questionCount) break;
+        const qKey = (q.question || '').trim().toLowerCase().replace(/[^\w\s]/g, '');
+        if (qKey && !seenQuestions.has(qKey)) {
+          seenQuestions.add(qKey);
+          selected.push(q);
+        }
+      }
+    }
+
+    const finalSelected = selected.length > 0 ? selected : orderedCandidates.slice(0, Math.min(questionCount, orderedCandidates.length));
+    recordRecentQuizQuestions(userId, kyuNumber, finalSelected);
+    return finalSelected;
+  }
+
+  function normalizeBeltStatKey(beltLevel, beltKyu) {
+    if (beltKyu !== undefined && beltKyu !== null && beltKyu !== '') {
+      const kStr = String(beltKyu).toLowerCase().trim();
+      if (kStr === 'all' || kStr === 'geral' || kStr === '-99') return 'all';
+      const n = parseInt(kStr, 10);
+      if (!isNaN(n) && n >= -2 && n <= 7) return String(n);
+    }
+    const bl = String(beltLevel || '').toLowerCase();
+    if (bl.includes('geral') || bl.includes('all')) return 'all';
+    if (bl.includes('sandan') || bl.includes('3º dan') || bl.includes('3 dan')) return '-2';
+    if (bl.includes('nidan') || bl.includes('2º dan') || bl.includes('2 dan')) return '-1';
+    if (bl.includes('shodan') || bl.includes('1º dan') || bl.includes('preta')) return '0';
+    if (bl.includes('marrom') || bl.includes('1º kyu')) return '1';
+    if (bl.includes('roxa') || bl.includes('azul') || bl.includes('2º kyu')) return '2';
+    if (bl.includes('verde') || bl.includes('3º kyu')) return '3';
+    if (bl.includes('laranja') || bl.includes('4º kyu')) return '4';
+    if (bl.includes('vermelha') || bl.includes('5º kyu')) return '5';
+    if (bl.includes('amarela') || bl.includes('6º kyu')) return '6';
+    if (bl.includes('branca') || bl.includes('7º kyu')) return '7';
+    return '';
+  }
+
+  function getUserBestQuizStatsByBelt(user) {
+    const byKyu = new Map();
+    if (!user || !window.TKST_AUTH) return { byKyu, allStats: null };
+
+    const userLow = String(user.username || '').toLowerCase().trim();
+    const isScoreDeleted = window.TKST_AUTH.isScoreDeleted;
+    const ownerKeys = [user.id, user.username, userLow].filter(Boolean);
+    const allSubs = typeof window.TKST_AUTH.getAllQuizSubmissions === 'function'
+      ? (window.TKST_AUTH.getAllQuizSubmissions() || [])
+      : [];
+    const userProg = typeof window.TKST_AUTH.getProgress === 'function'
+      ? (window.TKST_AUTH.getProgress() || {})
+      : {};
+    const progScores = Array.isArray(userProg.quizScores) ? userProg.quizScores : [];
+
+    const candidateItems = [];
+    allSubs.forEach(s => {
+      if (!s) return;
+      const belongs = (s.studentId && s.studentId === user.id) || (userLow && String(s.studentUsername || '').toLowerCase().trim() === userLow);
+      if (belongs) candidateItems.push(s);
+    });
+    progScores.forEach(qs => {
+      if (qs && (!isScoreDeleted || !isScoreDeleted(qs, ownerKeys))) {
+        candidateItems.push(qs);
+      }
+    });
+
+    const uniqueAttempts = [];
+    candidateItems.forEach(item => {
+      if (!item) return;
+      const score = typeof item.score === 'number' ? item.score : 0;
+      const total = typeof item.total === 'number' && item.total > 0 ? item.total : 10;
+      const key = normalizeBeltStatKey(item.beltLevel, item.beltKyu);
+      if (!key) return;
+      const ts = new Date(item.date || 0).getTime() || 0;
+      const dup = uniqueAttempts.some(u =>
+        u.key === key && u.score === score && u.total === total && Math.abs(u.ts - ts) <= 60000
+      );
+      if (!dup) {
+        uniqueAttempts.push({ key, score, total, ts });
+      }
+    });
+
+    uniqueAttempts.forEach(att => {
+      const pct = Math.round((att.score / att.total) * 100);
+      const cur = byKyu.get(att.key);
+      if (!cur) {
+        byKyu.set(att.key, {
+          bestPct: pct,
+          bestScore: att.score,
+          bestTotal: att.total,
+          attempts: 1
+        });
+      } else {
+        cur.attempts += 1;
+        if (pct > cur.bestPct || (pct === cur.bestPct && att.score > cur.bestScore)) {
+          cur.bestPct = pct;
+          cur.bestScore = att.score;
+          cur.bestTotal = att.total;
+        }
+      }
+    });
+
+    return { byKyu, allStats: byKyu.get('all') || null };
+  }
+
+  function scheduleTimerWhenQuestionImageReady(renderToken, hasImage) {
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
+    if (hasImage) {
+      const qImgEl = document.getElementById('quizActiveQuestionImg');
+      if (qImgEl && !(qImgEl.complete && qImgEl.naturalWidth > 0)) {
+        const timerBadge = document.getElementById('quizTimerBadge');
+        if (timerBadge) timerBadge.textContent = 'Img...';
+        let timerLaunched = false;
+        const launchOnce = () => {
+          if (timerLaunched) return;
+          timerLaunched = true;
+          if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
+          if (renderToken !== quizRenderToken || !quizActive || quizAnswered || currentTab !== 'quiz') return;
+          if (document.hidden || document.getElementById('quizExitConfirmModal')) return;
+          startQuizTimer(quizQuestionRemainingMs);
+        };
+        qImgEl.addEventListener('load', launchOnce, { once: true });
+        qImgEl.addEventListener('error', launchOnce, { once: true });
+        quizImageWaitTimeout = setTimeout(launchOnce, 4000);
+        return;
+      }
+    }
+    startQuizTimer(quizQuestionRemainingMs);
   }
 
   function persistActiveQuizSession() {
@@ -7924,6 +8160,8 @@ function bootTkstApp() {
         exitWarnedOnce: quizExitWarnedOnce,
         remainingMs: quizQuestionRemainingMs,
         totalMs: quizQuestionTotalMs,
+        tabLeaveCount: quizTabLeaveCount,
+        hiddenPausedAt: quizHiddenPausedAt,
         savedAt: Date.now()
       }));
     } catch (e) {}
@@ -7964,6 +8202,16 @@ function bootTkstApp() {
       quizQuestionTotalMs = getQuestionDurationMs(q);
       quizQuestionRemainingMs = Math.max(2500, Math.min(quizQuestionTotalMs, Number(saved.remainingMs || quizQuestionTotalMs)));
       quizTimerEndTime = 0;
+      quizHiddenPausedAt = Number(saved.hiddenPausedAt || 0);
+      quizTabLeaveCount = Number(saved.tabLeaveCount || 0);
+      if (quizHiddenPausedAt > 0 && quizPracticeMode === 'official') {
+        const reloadAwayMs = Math.max(0, Date.now() - quizHiddenPausedAt);
+        quizHiddenPausedAt = 0;
+        if (reloadAwayMs > QUIZ_VISIBILITY_GRACE_MS || quizTabLeaveCount >= QUIZ_MAX_GRACE_PAUSES) {
+          const penalty = quizTabLeaveCount >= QUIZ_MAX_GRACE_PAUSES ? reloadAwayMs : Math.max(0, reloadAwayMs - QUIZ_VISIBILITY_GRACE_MS);
+          quizQuestionRemainingMs = Math.max(2500, quizQuestionRemainingMs - penalty);
+        }
+      }
       quizSavingSubmission = false;
       quizActive = true;
       if (typeof showToast === 'function') {
@@ -8002,8 +8250,9 @@ function bootTkstApp() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
     if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
 
-    currentQuizQuestions = hydrated.sort(() => 0.5 - Math.random());
+    currentQuizQuestions = fisherYatesShuffle(hydrated);
     currentQuizIndex = 0;
     quizScore = 0;
     quizAnswered = false;
@@ -8012,6 +8261,8 @@ function bootTkstApp() {
     quizPracticeMode = 'errors';
     quizSubmissionDetails = [];
     quizExitWarnedOnce = false;
+    quizHiddenPausedAt = 0;
+    quizTabLeaveCount = 0;
     quizSavingSubmission = false;
     quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0]);
     quizQuestionRemainingMs = quizQuestionTotalMs;
@@ -8030,6 +8281,7 @@ function bootTkstApp() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
     if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
 
     const chosenMode = (modeOverride === 'free' || modeOverride === 'official') ? modeOverride : (quizSelectedModeUI || 'official');
     if (chosenMode === 'official') {
@@ -8074,45 +8326,13 @@ function bootTkstApp() {
     // Ensure all questions have smart contextual options without any placeholder text
     pool = pool.map(q => ensureSmartQuestionOptions(q));
 
-    // Shuffle pool
-    const shuffled = [...pool].sort(() => 0.5 - Math.random());
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    const selectedQuestions = selectSmartQuizQuestions(pool, questionCount, user && user.id, kyuNumber);
 
-    // Filter to guarantee NO duplicate questions and NO duplicate correct answers in the same quiz
-    const uniqueSelected = [];
-    const seenQuestions = new Set();
-    const seenCorrectAnswers = new Set();
-
-    for (const q of shuffled) {
-      if (uniqueSelected.length >= questionCount) break;
-
-      const qKey = (q.question || '').trim().toLowerCase().replace(/[^\w\s]/g, '');
-      const correctAns = (q.options && q.options[q.correctIndex] ? q.options[q.correctIndex] : '').trim().toLowerCase();
-      const ansKey = correctAns.replace(/[^\w\s]/g, '').trim();
-
-      if (qKey && !seenQuestions.has(qKey) && ansKey && !seenCorrectAnswers.has(ansKey)) {
-        seenQuestions.add(qKey);
-        seenCorrectAnswers.add(ansKey);
-        uniqueSelected.push(q);
-      }
-    }
-
-    // Fallback if strict answer uniqueness returned fewer questions than questionCount
-    if (uniqueSelected.length < questionCount) {
-      for (const q of shuffled) {
-        if (uniqueSelected.length >= questionCount) break;
-        const qKey = (q.question || '').trim().toLowerCase().replace(/[^\w\s]/g, '');
-        if (qKey && !seenQuestions.has(qKey)) {
-          seenQuestions.add(qKey);
-          uniqueSelected.push(q);
-        }
-      }
-    }
-
-    currentQuizQuestions = (uniqueSelected.length > 0 ? uniqueSelected : shuffled.slice(0, Math.min(questionCount, shuffled.length)))
-      .map(q => shuffleQuestionOptions({
-        ...q,
-        image: q.image || resolveQuestionImage(q) || ''
-      }));
+    currentQuizQuestions = selectedQuestions.map(q => shuffleQuestionOptions({
+      ...q,
+      image: q.image || resolveQuestionImage(q) || ''
+    }));
     currentQuizIndex = 0;
     quizScore = 0;
     quizAnswered = false;
@@ -8121,6 +8341,8 @@ function bootTkstApp() {
     quizPracticeMode = chosenMode;
     quizSubmissionDetails = [];
     quizExitWarnedOnce = false;
+    quizHiddenPausedAt = 0;
+    quizTabLeaveCount = 0;
     quizSavingSubmission = false;
     quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0]);
     quizQuestionRemainingMs = quizQuestionTotalMs;
@@ -8145,6 +8367,7 @@ function bootTkstApp() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
     if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
     TKST_AUDIO.stopInterstellarTrack();
     const countdownOverlay = document.getElementById('quizCountdownOverlay');
     if (countdownOverlay) countdownOverlay.remove();
@@ -8157,6 +8380,8 @@ function bootTkstApp() {
     currentQuizQuestions = [];
     quizSubmissionDetails = [];
     quizExitWarnedOnce = false;
+    quizHiddenPausedAt = 0;
+    quizTabLeaveCount = 0;
     quizSavingSubmission = false;
     quizQuestionTotalMs = 20000;
     quizQuestionRemainingMs = 20000;
@@ -8202,6 +8427,8 @@ function bootTkstApp() {
     }
 
     quizExitWarnedOnce = false;
+    quizHiddenPausedAt = 0;
+    quizTabLeaveCount = 0;
     quizQuestionTotalMs = 20000;
     quizQuestionRemainingMs = 20000;
     quizTimerEndTime = 0;
@@ -8311,6 +8538,8 @@ function bootTkstApp() {
   function renderQuiz() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
+    const currentRenderToken = ++quizRenderToken;
     if (!quizActive) {
       TKST_AUDIO.stopInterstellarTrack();
     }
@@ -8336,6 +8565,92 @@ function bootTkstApp() {
       const isPerfect = quizScore === currentQuizQuestions.length;
       const isStudyMode = quizPracticeMode !== 'official';
 
+      const correctPts = quizScore;
+      const wrongPts = Math.max(0, currentQuizQuestions.length - quizScore);
+      const netAttemptDelta = correctPts - wrongPts;
+      let rankingSnapshotHtml = '';
+      if (!isStudyMode) {
+        let rankingEntry = null;
+        let isKyuParticipant = false;
+        try {
+          const rData = computeRankingData();
+          isKyuParticipant = Boolean(user && typeof rData.isKyuCandidate === 'function' && rData.isKyuCandidate(user.currentBelt, user.currentKyu, user.role, user.username));
+          if (isKyuParticipant && Array.isArray(rData.leaderboard)) {
+            const uLow = String(user.username || '').toLowerCase().trim();
+            rankingEntry = rData.leaderboard.find(e => e.id === user.id || (uLow && String(e.username || '').toLowerCase().trim() === uLow)) || null;
+          }
+        } catch (e) {}
+
+        const pendingSyncCount = (window.TKST_AUTH && typeof window.TKST_AUTH.getPendingQuizSubmissionCount === 'function')
+          ? window.TKST_AUTH.getPendingQuizSubmissionCount()
+          : 0;
+        const deltaColor = netAttemptDelta > 0 ? '#34D399' : (netAttemptDelta < 0 ? '#F87171' : '#E2E8F0');
+        const deltaLabel = `${netAttemptDelta > 0 ? '+' : ''}${netAttemptDelta} pts`;
+
+        rankingSnapshotHtml = `
+          <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${pendingSyncCount > 0 ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'}; border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 18px; text-align: left;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+              <span style="font-size: 0.82rem; font-weight: 800; color: #FFF; display: inline-flex; align-items: center; gap: 6px;">
+                <i class="fas fa-trophy" style="color: var(--accent-gold);"></i> Impacto no Ranking Oficial
+              </span>
+              <span class="badge ${pendingSyncCount > 0 ? 'badge-amarela' : 'badge-verde'}" style="font-size: 0.68rem;">
+                <i class="fas ${pendingSyncCount > 0 ? 'fa-cloud-upload-alt' : 'fa-check-double'}"></i>
+                ${pendingSyncCount > 0 ? 'Salvo no aparelho (aguardando envio)' : 'Gravado na nuvem'}
+              </span>
+            </div>
+
+            ${isKyuParticipant ? `
+              <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 10px;">
+                <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px;">
+                  <div style="font-size: 0.65rem; color: #94A3B8;">Acertos</div>
+                  <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${correctPts}</div>
+                </div>
+                <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px;">
+                  <div style="font-size: 0.65rem; color: #94A3B8;">Erros</div>
+                  <div style="font-size: 0.96rem; font-weight: 800; color: #F87171;">-${wrongPts}</div>
+                </div>
+                <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size: 0.65rem; color: #94A3B8;">Saldo desta prova</div>
+                  <div style="font-size: 0.96rem; font-weight: 800; color: ${deltaColor};">${deltaLabel}</div>
+                </div>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.78rem; color: #CBD5E1; margin-bottom: 10px;">
+                <span>
+                  Saldo total acumulado:
+                  <strong style="color: ${rankingEntry && rankingEntry.points > 0 ? '#34D399' : '#F87171'};">
+                    ${rankingEntry ? `${rankingEntry.points > 0 ? '+' : ''}${rankingEntry.points} pts` : deltaLabel}
+                  </strong>
+                </span>
+                <span>
+                  Posição:
+                  <strong style="color: var(--accent-gold);">
+                    ${rankingEntry && rankingEntry.rank ? `#${rankingEntry.rank} no Ranking Geral` : 'Fora do Top 10'}
+                  </strong>
+                </span>
+              </div>
+            ` : `
+              <div style="font-size: 0.78rem; color: #CBD5E1; margin-bottom: 10px;">
+                Graduações Faixa Preta (Dan) não pontuam no Ranking de Kyus — sua prova foi registrada no histórico do sistema.
+              </div>
+            `}
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(255, 183, 3, 0.16); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.42); font-weight: 700;">
+                <i class="fas fa-receipt"></i> Ver Meu Extrato
+              </button>
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.goToRankingFromQuiz()" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(59, 130, 246, 0.16); color: #93C5FD; border: 1px solid rgba(59, 130, 246, 0.42); font-weight: 700;">
+                <i class="fas fa-trophy"></i> Ir ao Ranking
+              </button>
+              ${pendingSyncCount > 0 ? `
+                <button type="button" class="btn btn-sm" onclick="window.TKST_APP.syncPendingQuizzesNow()" style="font-size: 0.74rem; padding: 5px 11px; background: rgba(245, 158, 11, 0.2); color: #FCD34D; border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 700;">
+                  <i class="fas fa-sync-alt"></i> Tentar Enviar Agora
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
+
       let resultHtml = `
         <div class="section-header" style="justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
           <div class="section-title-group">
@@ -8359,11 +8674,7 @@ function bootTkstApp() {
             <div style="background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 0.86rem; color: #93C5FD; display: flex; align-items: center; justify-content: center; gap: 8px;">
               <i class="fas fa-book-open"></i> ${quizPracticeMode === 'errors' ? 'Caderno de Erros concluído — modo estudo sem alterar pontuação do Ranking.' : 'Treino Livre concluído — modo estudo sem alterar pontuação do Ranking.'}
             </div>
-          ` : `
-            <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 0.86rem; color: #6EE7B7; display: flex; align-items: center; justify-content: center; gap: 8px;">
-              <i class="fas fa-check-double"></i> Prova gravada com sucesso no sistema.
-            </div>
-          `}
+          ` : rankingSnapshotHtml}
 
           <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
             <button class="btn btn-primary" onclick="window.TKST_APP.startQuizLevel('${currentQuizKyu}', '${currentQuizBelt}', '${quizPracticeMode}')" style="padding: 10px 20px; font-weight: 700;">
@@ -8453,6 +8764,11 @@ function bootTkstApp() {
 
       const userMistakesCount = loadUserMistakes().length;
       const isFreeSelected = quizSelectedModeUI === 'free';
+      const beltStatsData = getUserBestQuizStatsByBelt(user);
+      const allBeltStats = beltStatsData.allStats;
+      const pendingSyncCount = (window.TKST_AUTH && typeof window.TKST_AUTH.getPendingQuizSubmissionCount === 'function')
+        ? window.TKST_AUTH.getPendingQuizSubmissionCount()
+        : 0;
 
       let html = `
         <div class="section-header" style="margin-bottom: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
@@ -8468,6 +8784,15 @@ function bootTkstApp() {
             </button>
           </div>
         </div>
+
+        ${pendingSyncCount > 0 ? `
+          <div style="background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.72rem; color: #FDE68A;">
+            <span><i class="fas fa-cloud-upload-alt" style="margin-right: 4px;"></i> ${pendingSyncCount} prova(s) aguardando conexão para subir ao Ranking.</span>
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.syncPendingQuizzesNow()" style="padding: 2px 8px; font-size: 0.66rem; background: rgba(245, 158, 11, 0.25); color: #FFF; border: 1px solid rgba(245, 158, 11, 0.5); font-weight: 700;">
+              Enviar agora
+            </button>
+          </div>
+        ` : ''}
 
         <!-- Simulado Geral (Destaque com Logo TKST de Fundo) -->
         <div class="dashboard-hero" style="margin-bottom: 8px; padding: 10px 12px; position: relative; overflow: hidden; border: 1px solid ${isFreeSelected ? 'rgba(59, 130, 246, 0.45)' : 'rgba(255, 183, 3, 0.35)'}; background: linear-gradient(135deg, rgba(20, 26, 38, 0.95) 0%, rgba(30, 41, 59, 0.95) 100%);">
@@ -8485,6 +8810,11 @@ function bootTkstApp() {
                     Simulado Geral
                   </h4>
                   <span class="badge badge-amarela" style="font-size: 0.60rem; padding: 1.5px 5px; font-weight: 800;">30 Questões</span>
+                  ${allBeltStats ? `
+                    <span class="quiz-level-best-badge ${allBeltStats.bestPct === 100 ? 'perfect' : (allBeltStats.bestPct >= 70 ? 'passed' : 'tried')}">
+                      ${allBeltStats.bestPct === 100 ? '★ 100%' : `Melhor: ${allBeltStats.bestScore}/${allBeltStats.bestTotal}`}
+                    </span>
+                  ` : ''}
                 </div>
                 <div style="color: #CBD5E1; font-size: 0.68rem; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                   ${isFreeSelected ? 'Modo estudo livre (sem ranking e sem cronômetro)' : 'Desafio com todas as faixas sorteadas'}
@@ -8531,6 +8861,10 @@ function bootTkstApp() {
           ${quizLevels.map(lvl => {
         const isUnlocked = isLevelUnlocked(lvl.kyu);
         const fullName = `${lvl.name} ${lvl.kyuLabel}`;
+        const bestInfo = beltStatsData.byKyu.get(String(lvl.kyu)) || null;
+        const bestBadgeHtml = bestInfo
+          ? `<span class="quiz-level-best-badge ${bestInfo.bestPct === 100 ? 'perfect' : (bestInfo.bestPct >= 70 ? 'passed' : 'tried')}">${bestInfo.bestPct === 100 ? '★ 100%' : `Melhor: ${bestInfo.bestScore}/${bestInfo.bestTotal}`}</span>`
+          : (isUnlocked ? `<span class="quiz-level-best-badge empty">Sem nota</span>` : '');
 
         return `
               <div class="quiz-level-card ${isUnlocked ? 'unlocked' : 'locked'}" style="border-top: 3.5px solid ${lvl.color};">
@@ -8539,6 +8873,7 @@ function bootTkstApp() {
                   <h4 class="quiz-level-name">${lvl.name}</h4>
                   <span class="quiz-level-kyu">${lvl.kyuLabel}</span>
                 </div>
+                ${bestBadgeHtml}
 
                 ${isUnlocked ? `
                   <button type="button" class="btn btn-primary quiz-level-btn" onclick="window.TKST_APP.startQuizLevel(${lvl.kyu}, '${fullName}', '${quizSelectedModeUI}')">
@@ -8609,7 +8944,7 @@ function bootTkstApp() {
 
         ${resolvedQImg ? `
           <div class="quiz-image-box" style="text-align: center; margin: 6px 0 10px 0; background: rgba(0,0,0,0.5); border: 1.5px solid rgba(255, 183, 3, 0.4); border-radius: var(--radius-md); padding: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative;">
-            <img src="${resolvedQImg}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Toque para ampliar em tela cheia">
+            <img id="quizActiveQuestionImg" src="${resolvedQImg}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Toque para ampliar em tela cheia">
             <div style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview('${resolvedQImg.replace(/'/g, "\\'")}')">
               <span class="badge badge-gold" style="font-size: 0.72rem; padding: 2px 8px; cursor: pointer;">
                 <i class="fas fa-search-plus"></i> Toque na ilustração para ampliar em tela cheia
@@ -8642,7 +8977,7 @@ function bootTkstApp() {
     mainContent.innerHTML = html;
 
     if (!isStudyQuestion) {
-      startQuizTimer(quizQuestionRemainingMs);
+      scheduleTimerWhenQuestionImageReady(currentRenderToken, Boolean(resolvedQImg));
     }
   }
 
@@ -8773,6 +9108,7 @@ function bootTkstApp() {
 
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
 
     const q = currentQuizQuestions[currentQuizIndex];
     const isCorrect = optionIndex === q.correctIndex;
@@ -8851,6 +9187,8 @@ function bootTkstApp() {
   function nextQuizQuestion() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
+    if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
+    quizHiddenPausedAt = 0;
 
     quizAnswered = false;
     currentQuizIndex++;
@@ -12425,6 +12763,25 @@ function bootTkstApp() {
     startErrorReviewQuiz,
     toggleQuizSound: () => TKST_AUDIO.toggleMute(),
     exitQuiz,
+    goToRankingFromQuiz: () => {
+      finalizeQuizWithoutPenalty('dashboard');
+      setTimeout(() => {
+        const el = document.querySelector('.ranking-card');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    },
+    syncPendingQuizzesNow: async () => {
+      if (!window.TKST_AUTH || typeof window.TKST_AUTH.flushPendingQuizSubmissions !== 'function') return;
+      const res = await window.TKST_AUTH.flushPendingQuizSubmissions(true);
+      if (res && res.synced > 0) {
+        if (typeof showToast === 'function') {
+          showToast(`☁️ ${res.synced} prova(s) sincronizada(s) com o Ranking!`, 'success');
+        }
+        if (currentTab === 'quiz') renderQuiz();
+      } else if (typeof showToast === 'function') {
+        showToast('📡 Ainda sem conexão estável para enviar. As provas continuam seguras no aparelho.', 'warning');
+      }
+    },
     openRankingStatementModal,
     toggleClassMistakesExpanded,
     setAdminQuizSelectedKyu: (kyu) => {
@@ -20759,12 +21116,92 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     }
   });
 
-  // Pausa o slide e economiza bateria/CPU ao minimizar o navegador ou bloquear a tela do celular
+  // Atualiza contadores e Ranking ao sincronizar fila offline ou Caderno de Erros
+  window.addEventListener('tkst_mistakes_updated', () => {
+    if (currentTab === 'quiz' && !quizActive && currentQuizQuestions.length === 0) {
+      renderQuiz();
+    }
+  });
+
+  window.addEventListener('tkst_pending_quiz_synced', (e) => {
+    const det = (e && e.detail) || {};
+    if (det.showFeedback && det.count > 0 && typeof showToast === 'function') {
+      showToast(`☁️ ${det.count} simulado(s) pendente(s) sincronizado(s) com sucesso no Ranking!`, 'success');
+    }
+    if (currentTab === 'quiz' && !quizActive) {
+      renderQuiz();
+    } else if (currentTab === 'dashboard') {
+      renderDashboard();
+    }
+  });
+
+  // Pausa o slide, gerencia tolerância do cronômetro do simulado e economiza bateria/CPU ao bloquear a tela
   document.addEventListener('visibilitychange', () => {
+    const isOfficialQuizRunning =
+      currentTab === 'quiz' &&
+      quizActive &&
+      quizPracticeMode === 'official' &&
+      currentQuizQuestions.length > 0 &&
+      currentQuizIndex < currentQuizQuestions.length &&
+      !quizAnswered &&
+      !document.getElementById('quizExitConfirmModal');
+
     if (document.hidden) {
       if (typeof setHomeSlidePause === 'function') setHomeSlidePause(true);
-    } else if (currentTab === 'dashboard') {
-      if (typeof setHomeSlidePause === 'function') setHomeSlidePause(false);
+      if (isOfficialQuizRunning) {
+        if (quizTimerEndTime > 0) {
+          quizQuestionRemainingMs = Math.max(500, quizTimerEndTime - Date.now());
+        }
+        if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
+        if (quizImageWaitTimeout) { clearTimeout(quizImageWaitTimeout); quizImageWaitTimeout = null; }
+        TKST_AUDIO.stopInterstellarTrack();
+        quizHiddenPausedAt = Date.now();
+        persistActiveQuizSession();
+      }
+      return;
+    }
+
+    if (currentTab === 'dashboard' && typeof setHomeSlidePause === 'function') {
+      setHomeSlidePause(false);
+    }
+
+    if (quizHiddenPausedAt > 0) {
+      const hiddenElapsed = Math.max(0, Date.now() - quizHiddenPausedAt);
+      quizHiddenPausedAt = 0;
+
+      if (isOfficialQuizRunning) {
+        quizTabLeaveCount += 1;
+        const withinGrace = hiddenElapsed <= QUIZ_VISIBILITY_GRACE_MS && quizTabLeaveCount <= QUIZ_MAX_GRACE_PAUSES;
+        if (!withinGrace) {
+          const penaltyMs = quizTabLeaveCount > QUIZ_MAX_GRACE_PAUSES
+            ? hiddenElapsed
+            : Math.max(0, hiddenElapsed - QUIZ_VISIBILITY_GRACE_MS);
+          quizQuestionRemainingMs = Math.max(0, quizQuestionRemainingMs - penaltyMs);
+        }
+
+        persistActiveQuizSession();
+
+        if (quizQuestionRemainingMs <= 0) {
+          if (typeof showToast === 'function') {
+            showToast('⌛ O tempo da questão esgotou enquanto a tela ficou fora do app.', 'warning');
+          }
+          handleQuizTimeout();
+          return;
+        }
+
+        if (typeof showToast === 'function') {
+          if (withinGrace) {
+            showToast(`⏸️ Simulado retomado (${quizTabLeaveCount}/${QUIZ_MAX_GRACE_PAUSES} pausas curtas toleradas). Evite sair da tela.`, 'info');
+          } else {
+            showToast('⚠️ Tempo fora do app além da tolerância (15s) descontado do cronômetro.', 'warning');
+          }
+        }
+        const activeQ = currentQuizQuestions[currentQuizIndex];
+        const hasImg = Boolean(activeQ && (activeQ.image || resolveQuestionImage(activeQ)));
+        scheduleTimerWhenQuestionImageReady(quizRenderToken, hasImg);
+      } else {
+        persistActiveQuizSession();
+      }
     }
   });
 

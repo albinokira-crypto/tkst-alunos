@@ -392,14 +392,92 @@ export function mergeQuizSubmissionsLists(cloudSubs, incomingSubs, deletedSubIds
     .map((item, idx) => (idx >= 200 && Array.isArray(item.details) && item.details.length > 0) ? { ...item, details: [] } : item);
 }
 
+function normalizeMistakeKey(q) {
+  if (!q) return '';
+  if (q.k) return String(q.k).trim();
+  if (q.id) return `id:${String(q.id).trim()}`;
+  return `q:${String(q.question || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
+}
+
+function mergeQuizMistakesData(entryA, entryB) {
+  const masteredMerged = {};
+  [entryA && entryA.masteredMistakes, entryB && entryB.masteredMistakes].forEach(src => {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+    Object.keys(src).forEach(k => {
+      const ts = new Date(src[k] || 0).getTime();
+      if (!ts || isNaN(ts)) return;
+      const curTs = masteredMerged[k] ? new Date(masteredMerged[k]).getTime() : 0;
+      if (ts > curTs) masteredMerged[k] = new Date(ts).toISOString();
+    });
+  });
+
+  const mMap = new Map();
+  const combined = [
+    ...(Array.isArray(entryA && entryA.quizMistakes) ? entryA.quizMistakes : []),
+    ...(Array.isArray(entryB && entryB.quizMistakes) ? entryB.quizMistakes : [])
+  ];
+  combined.forEach(item => {
+    if (!item || !item.question) return;
+    const key = normalizeMistakeKey(item);
+    if (!key) return;
+    const itemWrongAt = new Date(item.lastWrongAt || 0).getTime() || 0;
+    const existing = mMap.get(key);
+    if (!existing) {
+      mMap.set(key, {
+        k: key,
+        id: item.id || '',
+        question: item.question,
+        options: Array.isArray(item.options) ? item.options : [],
+        correctIndex: typeof item.correctIndex === 'number' ? item.correctIndex : 0,
+        wrongCount: Math.max(1, Number(item.wrongCount || 1)),
+        lastWrongAt: item.lastWrongAt || new Date().toISOString()
+      });
+    } else {
+      const exWrongAt = new Date(existing.lastWrongAt || 0).getTime() || 0;
+      const newer = itemWrongAt >= exWrongAt ? item : existing;
+      mMap.set(key, {
+        k: key,
+        id: newer.id || existing.id || item.id || '',
+        question: newer.question || existing.question,
+        options: (Array.isArray(newer.options) && newer.options.length >= 2) ? newer.options : existing.options,
+        correctIndex: typeof newer.correctIndex === 'number' ? newer.correctIndex : existing.correctIndex,
+        wrongCount: Math.max(Number(existing.wrongCount || 1), Number(item.wrongCount || 1)),
+        lastWrongAt: new Date(Math.max(exWrongAt, itemWrongAt) || Date.now()).toISOString()
+      });
+    }
+  });
+
+  const activeMistakes = Array.from(mMap.values())
+    .filter(item => {
+      const mTs = masteredMerged[item.k] ? new Date(masteredMerged[item.k]).getTime() : 0;
+      const wTs = item.lastWrongAt ? new Date(item.lastWrongAt).getTime() : 0;
+      return !mTs || wTs > mTs;
+    })
+    .sort((a, b) => (new Date(b.lastWrongAt || 0).getTime() || 0) - (new Date(a.lastWrongAt || 0).getTime() || 0))
+    .slice(0, 60);
+
+  const compactMastered = {};
+  Object.entries(masteredMerged)
+    .sort((a, b) => (new Date(b[1] || 0).getTime() || 0) - (new Date(a[1] || 0).getTime() || 0))
+    .slice(0, 120)
+    .forEach(([k, v]) => { compactMastered[k] = v; });
+
+  return { quizMistakes: activeMistakes, masteredMistakes: compactMastered };
+}
+
 export function mergeProgressMaps(cloudProgress, incomingProgress, deletedSubIds = []) {
   const base = (cloudProgress && typeof cloudProgress === 'object' && !Array.isArray(cloudProgress))
     ? { ...cloudProgress }
     : {};
   Object.keys(base).forEach(uid => {
     const cEntry = base[uid];
-    if (cEntry && typeof cEntry === 'object' && Array.isArray(cEntry.quizScores)) {
-      base[uid] = { ...cEntry, quizScores: mergeScoresList(cEntry.quizScores, [], deletedSubIds, [uid]) };
+    if (cEntry && typeof cEntry === 'object') {
+      const mergedMistakes = mergeQuizMistakesData(cEntry, null);
+      base[uid] = {
+        ...cEntry,
+        quizScores: Array.isArray(cEntry.quizScores) ? mergeScoresList(cEntry.quizScores, [], deletedSubIds, [uid]) : cEntry.quizScores,
+        ...(mergedMistakes.quizMistakes.length > 0 || Object.keys(mergedMistakes.masteredMistakes).length > 0 ? mergedMistakes : {})
+      };
     }
   });
   if (!incomingProgress || typeof incomingProgress !== 'object' || Array.isArray(incomingProgress)) {
@@ -410,16 +488,20 @@ export function mergeProgressMaps(cloudProgress, incomingProgress, deletedSubIds
     if (!inEntry || typeof inEntry !== 'object') return;
     const cEntry = base[uid];
     if (!cEntry || typeof cEntry !== 'object') {
+      const mergedMistakes = mergeQuizMistakesData(inEntry, null);
       base[uid] = {
         ...inEntry,
-        quizScores: mergeScoresList(inEntry.quizScores, [], deletedSubIds, [uid])
+        quizScores: mergeScoresList(inEntry.quizScores, [], deletedSubIds, [uid]),
+        ...(mergedMistakes.quizMistakes.length > 0 || Object.keys(mergedMistakes.masteredMistakes).length > 0 ? mergedMistakes : {})
       };
     } else {
+      const mergedMistakes = mergeQuizMistakesData(cEntry, inEntry);
       base[uid] = {
         ...cEntry,
         ...inEntry,
         masteredItems: { ...(cEntry.masteredItems || {}), ...(inEntry.masteredItems || {}) },
-        quizScores: mergeScoresList(cEntry.quizScores, inEntry.quizScores, deletedSubIds, [uid])
+        quizScores: mergeScoresList(cEntry.quizScores, inEntry.quizScores, deletedSubIds, [uid]),
+        ...(mergedMistakes.quizMistakes.length > 0 || Object.keys(mergedMistakes.masteredMistakes).length > 0 ? mergedMistakes : {})
       };
     }
   });
