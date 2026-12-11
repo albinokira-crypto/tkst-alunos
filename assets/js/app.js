@@ -130,7 +130,26 @@ function bootTkstApp() {
   let quizTimeRemaining = 15;
   let quizExitWarnedOnce = false;
   let quizQuestionRemainingMs = 20000;
+  let quizQuestionTotalMs = 20000;
   let quizTimerEndTime = 0;
+  let quizPracticeMode = 'official'; // 'official' | 'free' | 'errors'
+  let quizSelectedModeUI = 'official'; // 'official' | 'free'
+  let quizSavingSubmission = false;
+  const ACTIVE_QUIZ_SESSION_KEY = 'tkst_active_quiz_state_v1';
+  const MISTAKES_STORAGE_PREFIX = 'tkst_quiz_mistakes_v1_';
+
+  window.addEventListener('beforeunload', (e) => {
+    if (
+      quizActive &&
+      quizPracticeMode === 'official' &&
+      currentQuizQuestions.length > 0 &&
+      currentQuizIndex < currentQuizQuestions.length &&
+      (quizSubmissionDetails.length > 0 || quizExitWarnedOnce)
+    ) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 
   const mainContent = document.getElementById('mainContent');
   const breadcrumbCurrent = document.getElementById('breadcrumbCurrent');
@@ -140,7 +159,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.51';
+  const APP_DISPLAY_VERSION = 'V-3.52';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1316,6 +1335,10 @@ function bootTkstApp() {
 
   function switchTab(tabName) {
     if (currentTab === 'quiz' && quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && tabName !== 'quiz') {
+      if (quizPracticeMode !== 'official') {
+        finalizeQuizWithoutPenalty(tabName);
+        return;
+      }
       requestQuizExitConfirmation(tabName);
       return;
     }
@@ -7615,12 +7638,271 @@ function bootTkstApp() {
     renderStep();
   }
 
-  function startQuiz(kyuNumber, beltName) {
+  function shuffleQuestionOptions(question) {
+    if (!question || !Array.isArray(question.options) || question.options.length < 2) {
+      return { ...question };
+    }
+    const rawCorrect = Number(question.correctIndex);
+    const safeCorrect = !isNaN(rawCorrect) ? Math.max(0, Math.min(question.options.length - 1, rawCorrect)) : 0;
+    const tagged = question.options.map((opt, idx) => ({
+      text: opt,
+      isCorrect: idx === safeCorrect
+    }));
+    for (let i = tagged.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
+    }
+    const newCorrect = tagged.findIndex(item => item.isCorrect);
+    return {
+      ...question,
+      options: tagged.map(item => item.text),
+      correctIndex: newCorrect >= 0 ? newCorrect : 0
+    };
+  }
+
+  function getQuestionDurationMs(question) {
+    const hasImg = Boolean(question && (question.image || resolveQuestionImage(question)));
+    return hasImg ? 30000 : 20000;
+  }
+
+  function getMistakeStorageKey(userId) {
+    return `${MISTAKES_STORAGE_PREFIX}${userId || 'anon'}`;
+  }
+
+  function normalizeMistakeQuestionKey(q) {
+    if (q && q.id) return `id:${String(q.id).trim()}`;
+    return `q:${String((q && q.question) || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  }
+
+  function loadUserMistakes() {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !user.id) return [];
+    const key = getMistakeStorageKey(user.id);
+    let stored = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(parsed)) stored = parsed;
+    } catch (e) { stored = []; }
+
+    const map = new Map();
+    stored.forEach(item => {
+      if (!item || !item.question) return;
+      map.set(normalizeMistakeQuestionKey(item), item);
+    });
+
+    // Complementa na primeira leitura com erros recentes já salvos no dispositivo
+    if (map.size === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function') {
+      try {
+        const subs = window.TKST_AUTH.getAllQuizSubmissions() || [];
+        const userLow = String(user.username || '').toLowerCase().trim();
+        subs.forEach(sub => {
+          if (!sub || !Array.isArray(sub.details)) return;
+          const belongsToUser = sub.studentId === user.id || (userLow && String(sub.studentUsername || '').toLowerCase().trim() === userLow);
+          if (!belongsToUser) return;
+          sub.details.forEach(det => {
+            if (!det || det.isCorrect || !det.question || !Array.isArray(det.options) || det.options.length < 2) return;
+            if (String(det.selectedText || '').includes('Desistência')) return;
+            const k = normalizeMistakeQuestionKey(det);
+            if (!map.has(k)) {
+              map.set(k, {
+                id: det.id || '',
+                question: det.question,
+                options: det.options,
+                correctIndex: typeof det.correctIndex === 'number' ? det.correctIndex : 0,
+                image: det.image || '',
+                wrongCount: 1,
+                lastWrongAt: sub.date || new Date().toISOString()
+              });
+            }
+          });
+        });
+        if (map.size > 0) {
+          localStorage.setItem(key, JSON.stringify(Array.from(map.values()).slice(0, 60)));
+        }
+      } catch (e) {}
+    }
+
+    return Array.from(map.values()).sort((a, b) => new Date(b.lastWrongAt || 0) - new Date(a.lastWrongAt || 0));
+  }
+
+  function recordUserMistake(q) {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !user.id || !q || !q.question || !Array.isArray(q.options) || q.options.length < 2) return;
+    const key = getMistakeStorageKey(user.id);
+    const list = loadUserMistakes();
+    const targetKey = normalizeMistakeQuestionKey(q);
+    const existingIdx = list.findIndex(item => normalizeMistakeQuestionKey(item) === targetKey);
+    const entry = {
+      id: q.id || '',
+      question: q.question,
+      options: q.options,
+      correctIndex: typeof q.correctIndex === 'number' ? q.correctIndex : 0,
+      image: q.image || resolveQuestionImage(q) || '',
+      wrongCount: existingIdx >= 0 ? (Number(list[existingIdx].wrongCount || 1) + 1) : 1,
+      lastWrongAt: new Date().toISOString()
+    };
+    if (existingIdx >= 0) {
+      list.splice(existingIdx, 1);
+    }
+    list.unshift(entry);
+    try {
+      localStorage.setItem(key, JSON.stringify(list.slice(0, 60)));
+    } catch (e) {}
+  }
+
+  function markMistakeMastered(q) {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !user.id || !q) return false;
+    const key = getMistakeStorageKey(user.id);
+    const list = loadUserMistakes();
+    const targetKey = normalizeMistakeQuestionKey(q);
+    const filtered = list.filter(item => normalizeMistakeQuestionKey(item) !== targetKey);
+    if (filtered.length !== list.length) {
+      try {
+        localStorage.setItem(key, JSON.stringify(filtered));
+      } catch (e) {}
+      return true;
+    }
+    return false;
+  }
+
+  function persistActiveQuizSession() {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !quizActive || !Array.isArray(currentQuizQuestions) || currentQuizQuestions.length === 0 || currentQuizIndex >= currentQuizQuestions.length) {
+      return;
+    }
+    try {
+      const compactQuestions = currentQuizQuestions.map(q => ({
+        id: q.id || '',
+        question: q.question,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        image: (q.image && q.image.length < 2000) ? q.image : '',
+        kyuNumber: q.kyuNumber
+      }));
+      sessionStorage.setItem(ACTIVE_QUIZ_SESSION_KEY, JSON.stringify({
+        userId: user.id,
+        kyuNumber: currentQuizKyu,
+        beltName: currentQuizBelt,
+        mode: quizPracticeMode,
+        questions: compactQuestions,
+        index: currentQuizIndex,
+        score: quizScore,
+        details: quizSubmissionDetails,
+        exitWarnedOnce: quizExitWarnedOnce,
+        remainingMs: quizQuestionRemainingMs,
+        totalMs: quizQuestionTotalMs,
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  function clearActiveQuizSession() {
+    try { sessionStorage.removeItem(ACTIVE_QUIZ_SESSION_KEY); } catch (e) {}
+  }
+
+  function tryRestoreActiveQuizSession() {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !user.id) return false;
+    try {
+      const raw = sessionStorage.getItem(ACTIVE_QUIZ_SESSION_KEY);
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || saved.userId !== user.id || !Array.isArray(saved.questions) || saved.questions.length === 0) {
+        clearActiveQuizSession();
+        return false;
+      }
+      if (Date.now() - Number(saved.savedAt || 0) > 30 * 60 * 1000 || saved.index >= saved.questions.length) {
+        clearActiveQuizSession();
+        return false;
+      }
+      currentQuizQuestions = saved.questions.map(q => ({
+        ...q,
+        image: q.image || resolveQuestionImage(q) || ''
+      }));
+      currentQuizIndex = Math.max(0, Number(saved.index || 0));
+      quizScore = Math.max(0, Number(saved.score || 0));
+      quizAnswered = false;
+      currentQuizKyu = saved.kyuNumber;
+      currentQuizBelt = saved.beltName || 'Simulado';
+      quizPracticeMode = saved.mode || 'official';
+      quizSubmissionDetails = Array.isArray(saved.details) ? saved.details : [];
+      quizExitWarnedOnce = Boolean(saved.exitWarnedOnce);
+      const q = currentQuizQuestions[currentQuizIndex];
+      quizQuestionTotalMs = getQuestionDurationMs(q);
+      quizQuestionRemainingMs = Math.max(2500, Math.min(quizQuestionTotalMs, Number(saved.remainingMs || quizQuestionTotalMs)));
+      quizTimerEndTime = 0;
+      quizSavingSubmission = false;
+      quizActive = true;
+      if (typeof showToast === 'function') {
+        showToast('🔄 Simulado restaurado de onde você parou!', 'info');
+      }
+      return true;
+    } catch (e) {
+      clearActiveQuizSession();
+      return false;
+    }
+  }
+
+  function setQuizPracticeMode(mode) {
+    quizSelectedModeUI = mode === 'free' ? 'free' : 'official';
+    renderQuiz();
+  }
+
+  function startErrorReviewQuiz() {
+    const rawMistakes = loadUserMistakes();
+    if (!rawMistakes || rawMistakes.length === 0) {
+      alert('📕 Seu Caderno de Erros está vazio no momento! Erros cometidos nos simulados aparecerão aqui automaticamente para você praticar.');
+      return;
+    }
+
+    const bank = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || window.TKST_QUIZ || []);
+    const hydrated = rawMistakes.slice(0, 20).map(m => {
+      const bankMatch = bank.find(b => (m.id && b.id === m.id) || (b.question && m.question && b.question.trim() === m.question.trim()));
+      const baseQ = bankMatch ? { ...bankMatch } : { ...m };
+      const cleanQ = ensureSmartQuestionOptions(baseQ);
+      return shuffleQuestionOptions({
+        ...cleanQ,
+        image: cleanQ.image || resolveQuestionImage(cleanQ) || ''
+      });
+    });
+
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
     if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
 
-    TKST_AUDIO.init();
+    currentQuizQuestions = hydrated.sort(() => 0.5 - Math.random());
+    currentQuizIndex = 0;
+    quizScore = 0;
+    quizAnswered = false;
+    currentQuizKyu = 'errors';
+    currentQuizBelt = 'Caderno de Erros';
+    quizPracticeMode = 'errors';
+    quizSubmissionDetails = [];
+    quizExitWarnedOnce = false;
+    quizSavingSubmission = false;
+    quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0]);
+    quizQuestionRemainingMs = quizQuestionTotalMs;
+    quizTimerEndTime = 0;
+    quizActive = true;
+    persistActiveQuizSession();
+    renderQuiz();
+  }
+
+  function startQuiz(kyuNumber, beltName, modeOverride = null) {
+    if (kyuNumber === 'errors') {
+      startErrorReviewQuiz();
+      return;
+    }
+
+    if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
+    if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
+    if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
+
+    const chosenMode = (modeOverride === 'free' || modeOverride === 'official') ? modeOverride : (quizSelectedModeUI || 'official');
+    if (chosenMode === 'official') {
+      TKST_AUDIO.init();
+    }
 
     const bank = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || window.TKST_QUIZ || []);
     let pool;
@@ -7694,23 +7976,35 @@ function bootTkstApp() {
       }
     }
 
-    currentQuizQuestions = (uniqueSelected.length > 0 ? uniqueSelected : shuffled.slice(0, Math.min(questionCount, shuffled.length))).map(q => ({
-      ...q,
-      image: q.image || resolveQuestionImage(q) || ''
-    }));
+    currentQuizQuestions = (uniqueSelected.length > 0 ? uniqueSelected : shuffled.slice(0, Math.min(questionCount, shuffled.length)))
+      .map(q => shuffleQuestionOptions({
+        ...q,
+        image: q.image || resolveQuestionImage(q) || ''
+      }));
     currentQuizIndex = 0;
     quizScore = 0;
     quizAnswered = false;
     currentQuizKyu = kyuNumber;
     currentQuizBelt = beltName;
+    quizPracticeMode = chosenMode;
     quizSubmissionDetails = [];
     quizExitWarnedOnce = false;
-    quizQuestionRemainingMs = 20000;
+    quizSavingSubmission = false;
+    quizQuestionTotalMs = getQuestionDurationMs(currentQuizQuestions[0]);
+    quizQuestionRemainingMs = quizQuestionTotalMs;
     quizTimerEndTime = 0;
 
-    // Executa a contagem regressiva em tela cheia (Ichi, Ni, San, Hajime!)
+    if (chosenMode === 'free') {
+      quizActive = true;
+      persistActiveQuizSession();
+      renderQuiz();
+      return;
+    }
+
+    // Executa a contagem regressiva em tela cheia (Ichi, Ni, San, Hajime!) apenas no Modo Exame Oficial
     runQuizCountdown(() => {
       quizActive = true;
+      persistActiveQuizSession();
       renderQuiz();
     });
   }
@@ -7726,10 +8020,13 @@ function bootTkstApp() {
 
   function finalizeQuizWithoutPenalty(targetTab = null) {
     clearQuizActivityTimers();
+    clearActiveQuizSession();
     quizActive = false;
     currentQuizQuestions = [];
     quizSubmissionDetails = [];
     quizExitWarnedOnce = false;
+    quizSavingSubmission = false;
+    quizQuestionTotalMs = 20000;
     quizQuestionRemainingMs = 20000;
     quizTimerEndTime = 0;
     if (targetTab && targetTab !== 'quiz') {
@@ -7740,7 +8037,9 @@ function bootTkstApp() {
   }
 
   function finalizeQuizWithPenalty(targetTab = null) {
+    if (quizSavingSubmission) return;
     clearQuizActivityTimers();
+    clearActiveQuizSession();
     for (let i = quizSubmissionDetails.length; i < currentQuizQuestions.length; i++) {
       const remQ = currentQuizQuestions[i];
       quizSubmissionDetails.push({
@@ -7756,8 +8055,9 @@ function bootTkstApp() {
       });
     }
 
-    if (quizActive) {
+    if (quizActive && quizPracticeMode === 'official') {
       quizActive = false;
+      quizSavingSubmission = true;
       window.TKST_AUTH.saveQuizSubmission({
         beltLevel: currentQuizBelt,
         beltKyu: currentQuizKyu,
@@ -7765,9 +8065,12 @@ function bootTkstApp() {
         total: currentQuizQuestions.length,
         details: quizSubmissionDetails
       });
+    } else {
+      quizActive = false;
     }
 
     quizExitWarnedOnce = false;
+    quizQuestionTotalMs = 20000;
     quizQuestionRemainingMs = 20000;
     quizTimerEndTime = 0;
 
@@ -7834,6 +8137,7 @@ function bootTkstApp() {
 
     const handleContinue = () => {
       quizExitWarnedOnce = true;
+      persistActiveQuizSession();
       overlay.remove();
       if (!quizActive) return;
       if (quizAnswered) {
@@ -7861,6 +8165,10 @@ function bootTkstApp() {
 
   function exitQuiz(forceQuitWithoutPenalty) {
     if (quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && !forceQuitWithoutPenalty) {
+      if (quizPracticeMode !== 'official') {
+        finalizeQuizWithoutPenalty(null);
+        return;
+      }
       requestQuizExitConfirmation(null);
       return;
     }
@@ -7883,12 +8191,18 @@ function bootTkstApp() {
     const quizScores = (userProgress && userProgress.quizScores) || [];
     const hasPerfectInOwnBelt = quizScores.some(s => (s.score === 10 || s.percentage === 100) && (s.beltKyu === userKyu || s.beltLevel === (user ? user.currentBelt : '')));
 
+    // Tenta restaurar simulado oficial/treino caso o navegador tenha sido recarregado no meio da prova
+    if (!quizActive && currentQuizQuestions.length === 0) {
+      tryRestoreActiveQuizSession();
+    }
+
     // 1. DETAILED RESULTS SCREEN (Exibe e mantém na tela até que o aluno feche ou refaça)
     if (currentQuizQuestions.length > 0 && currentQuizIndex >= currentQuizQuestions.length) {
       TKST_AUDIO.stopInterstellarTrack();
       const finalPercent = Math.round((quizScore / currentQuizQuestions.length) * 100);
       const isPassed = finalPercent >= 70;
       const isPerfect = quizScore === currentQuizQuestions.length;
+      const isStudyMode = quizPracticeMode !== 'official';
 
       let resultHtml = `
         <div class="section-header" style="justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
@@ -7903,19 +8217,25 @@ function bootTkstApp() {
         <div class="quiz-card" style="text-align: center; margin-bottom: 24px;">
           <div style="font-size: 3.5rem; margin-bottom: 12px;">${isPerfect ? '🥇🏆' : (isPassed ? '🥋✨' : '📚🥋')}</div>
           <h2 style="font-family: var(--font-heading); color: #FFF; font-size: 1.8rem; margin-bottom: 8px;">
-            ${isPerfect ? 'Perfeito! 100% de Acertos (Gabaritou)!' : (isPassed ? 'Parabéns! Exame Teórico Aprovado!' : 'Continue Treinando e Estudando!')}
+            ${isPerfect ? 'Perfeito! 100% de Acertos (Gabaritou)!' : (isPassed ? (isStudyMode ? 'Ótimo Treino!' : 'Parabéns! Exame Teórico Aprovado!') : 'Continue Treinando e Estudando!')}
           </h2>
           <p style="color: #94A3B8; margin-bottom: 20px; font-size: 1.05rem;">
             Você acertou <strong style="color: ${isPassed ? 'var(--accent-emerald)' : 'var(--accent-crimson)'}; font-size: 1.2rem;">${quizScore} de ${currentQuizQuestions.length} questões</strong> (${finalPercent}% de aproveitamento).
           </p>
 
-          <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 0.86rem; color: #6EE7B7; display: flex; align-items: center; justify-content: center; gap: 8px;">
-            <i class="fas fa-check-double"></i> Prova gravada com sucesso no sistema.
-          </div>
+          ${isStudyMode ? `
+            <div style="background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 0.86rem; color: #93C5FD; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <i class="fas fa-book-open"></i> ${quizPracticeMode === 'errors' ? 'Caderno de Erros concluído — modo estudo sem alterar pontuação do Ranking.' : 'Treino Livre concluído — modo estudo sem alterar pontuação do Ranking.'}
+            </div>
+          ` : `
+            <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 20px; font-size: 0.86rem; color: #6EE7B7; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <i class="fas fa-check-double"></i> Prova gravada com sucesso no sistema.
+            </div>
+          `}
 
           <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-            <button class="btn btn-primary" onclick="window.TKST_APP.startQuizLevel('${currentQuizKyu}', '${currentQuizBelt}')" style="padding: 10px 20px; font-weight: 700;">
-              <i class="fas fa-redo"></i> Refazer Este Simulado (Novas Perguntas)
+            <button class="btn btn-primary" onclick="window.TKST_APP.startQuizLevel('${currentQuizKyu}', '${currentQuizBelt}', '${quizPracticeMode}')" style="padding: 10px 20px; font-weight: 700;">
+              <i class="fas fa-redo"></i> ${quizPracticeMode === 'errors' ? 'Praticar Erros Restantes' : (isStudyMode ? 'Refazer Este Treino' : 'Refazer Este Simulado (Novas Perguntas)')}
             </button>
             <button class="btn btn-secondary" onclick="window.TKST_APP.exitQuiz()" style="padding: 10px 20px;">
               <i class="fas fa-list"></i> Fechar e Escolher Outro Nível
@@ -7999,22 +8319,33 @@ function bootTkstApp() {
         return false;
       };
 
+      const userMistakesCount = loadUserMistakes().length;
+      const isFreeSelected = quizSelectedModeUI === 'free';
+
       let html = `
-        <div class="section-header" style="margin-bottom: 8px;">
+        <div class="section-header" style="margin-bottom: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <div class="section-title-group">
             <h3 style="font-size: 1.05rem; margin-bottom: 2px;"><i class="fas fa-brain" style="color: var(--accent-gold);"></i> Simulador de Exame Teórico</h3>
+          </div>
+          <div style="display: inline-flex; gap: 4px; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 3px;">
+            <button type="button" onclick="window.TKST_APP.setQuizPracticeMode('official')" class="btn btn-sm" style="padding: 4px 10px; font-size: 0.70rem; font-weight: 700; border-radius: 6px; border: none; ${!isFreeSelected ? 'background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000;' : 'background: transparent; color: #94A3B8;'}">
+              <i class="fas fa-trophy" style="margin-right: 4px;"></i> Exame Oficial
+            </button>
+            <button type="button" onclick="window.TKST_APP.setQuizPracticeMode('free')" class="btn btn-sm" style="padding: 4px 10px; font-size: 0.70rem; font-weight: 700; border-radius: 6px; border: none; ${isFreeSelected ? 'background: linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%); color: #FFF;' : 'background: transparent; color: #94A3B8;'}">
+              <i class="fas fa-book-open" style="margin-right: 4px;"></i> Treino Livre
+            </button>
           </div>
         </div>
 
         <!-- Simulado Geral (Destaque com Logo TKST de Fundo) -->
-        <div class="dashboard-hero" style="margin-bottom: 8px; padding: 10px 12px; position: relative; overflow: hidden; border: 1px solid rgba(255, 183, 3, 0.35); background: linear-gradient(135deg, rgba(20, 26, 38, 0.95) 0%, rgba(30, 41, 59, 0.95) 100%);">
+        <div class="dashboard-hero" style="margin-bottom: 8px; padding: 10px 12px; position: relative; overflow: hidden; border: 1px solid ${isFreeSelected ? 'rgba(59, 130, 246, 0.45)' : 'rgba(255, 183, 3, 0.35)'}; background: linear-gradient(135deg, rgba(20, 26, 38, 0.95) 0%, rgba(30, 41, 59, 0.95) 100%);">
           <!-- Logo TKST Marca d'Água de Fundo -->
           <img src="assets/images/logo-tkst-projeto-transp.png" alt="TKST Logo Background" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); height: 130%; max-width: 140px; object-fit: contain; opacity: 0.12; pointer-events: none; z-index: 0;">
 
           <div style="position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
               <div style="width: 36px; height: 36px; border-radius: var(--radius-sm); background: linear-gradient(135deg, rgba(255,183,3,0.3) 0%, rgba(217,119,6,0.3) 100%); display: flex; align-items: center; justify-content: center; font-size: 1.15rem; color: var(--accent-gold); border: 1.5px solid var(--accent-gold); flex-shrink: 0; box-shadow: 0 0 10px rgba(255, 183, 3, 0.2);">
-                🏆
+                ${isFreeSelected ? '📖' : '🏆'}
               </div>
               <div style="min-width: 0;">
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
@@ -8024,28 +8355,31 @@ function bootTkstApp() {
                   <span class="badge badge-amarela" style="font-size: 0.60rem; padding: 1.5px 5px; font-weight: 800;">30 Questões</span>
                 </div>
                 <div style="color: #CBD5E1; font-size: 0.68rem; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                  Desafio com todas as faixas sorteadas
+                  ${isFreeSelected ? 'Modo estudo livre (sem ranking e sem cronômetro)' : 'Desafio com todas as faixas sorteadas'}
                 </div>
               </div>
             </div>
-            <button class="btn btn-primary" onclick="window.TKST_APP.startQuizLevel('all', 'Simulado Geral')" style="padding: 7px 13px; font-weight: 800; font-size: 0.78rem; background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000; border: none; box-shadow: 0 3px 10px rgba(245, 190, 0, 0.35); cursor: pointer; flex-shrink: 0; white-space: nowrap;">
-              <i class="fas fa-play" style="margin-right: 4px; font-size: 0.66rem;"></i> Iniciar Geral
+            <button class="btn btn-primary" onclick="window.TKST_APP.startQuizLevel('all', 'Simulado Geral', '${quizSelectedModeUI}')" style="padding: 7px 13px; font-weight: 800; font-size: 0.78rem; background: ${isFreeSelected ? 'linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%)' : 'linear-gradient(135deg, #FFB703 0%, #D97706 100%)'}; color: ${isFreeSelected ? '#FFF' : '#000'}; border: none; box-shadow: 0 3px 10px rgba(245, 190, 0, 0.28); cursor: pointer; flex-shrink: 0; white-space: nowrap;">
+              <i class="fas fa-play" style="margin-right: 4px; font-size: 0.66rem;"></i> ${isFreeSelected ? 'Treinar Geral' : 'Iniciar Geral'}
             </button>
           </div>
         </div>
 
-        <!-- Banner de Regras / Status (Descrição na linha de baixo) -->
+        <!-- Banner de Regras / Status + Caderno de Erros + Extrato -->
         <div class="dashboard-hero" style="margin-bottom: 8px; padding: 7px 10px;">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; flex-wrap: wrap;">
             <span class="badge badge-amarela" style="font-size: 0.64rem; padding: 2px 6px; font-weight: 700;">
               Sua Graduação: ${user ? user.currentBelt : 'Faixa Branca'}
             </span>
-            <div style="display: flex; align-items: center; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               ${hasPerfectInOwnBelt ? `
                 <span style="background: rgba(16,185,129,0.15); border: 1px solid var(--accent-emerald); color: #6EE7B7; padding: 1.5px 6px; border-radius: 3px; font-size: 0.62rem; font-weight: 700; white-space: nowrap;">
                   <i class="fas fa-unlock"></i> Liberado!
                 </span>
               ` : ''}
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.startErrorReviewQuiz()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(239, 68, 68, 0.14); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.42); border-radius: 5px; font-weight: 700; cursor: pointer;" title="Praticar questões que você errou sem alterar o Ranking">
+                <i class="fas fa-book-medical"></i> Caderno de Erros (${userMistakesCount})
+              </button>
               <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;">
                 <i class="fas fa-receipt"></i> Meu Extrato
               </button>
@@ -8053,7 +8387,10 @@ function bootTkstApp() {
           </div>
           <div style="color: #94A3B8; font-size: 0.68rem; line-height: 1.25; margin-top: 2px;">
             Acerte <strong style="color: var(--accent-gold);">10/10 (100%)</strong> no seu nível para desbloquear as graduações superiores.<br>
-            <span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Modo Exame Oficial:</strong> Gabarito ao final • 1ª saída com 0 respostas não desconta; demais desistências contam erro.</span>
+            ${isFreeSelected
+              ? `<span style="color: #93C5FD;"><i class="fas fa-book-open" style="margin-right: 3px;"></i> <strong>Treino Livre ativo:</strong> Sem cronômetro, revela o gabarito na hora e <strong>não altera o Ranking</strong>.</span>`
+              : `<span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Exame Oficial:</strong> 20s por questão (<strong>30s</strong> com imagem) • 1ª saída com 0 respostas não desconta; demais desistências contam erro.</span>`
+            }
           </div>
         </div>
 
@@ -8072,8 +8409,8 @@ function bootTkstApp() {
                 </div>
 
                 ${isUnlocked ? `
-                  <button type="button" class="btn btn-primary quiz-level-btn" onclick="window.TKST_APP.startQuizLevel(${lvl.kyu}, '${fullName}')">
-                    <i class="fas fa-play" style="font-size: 0.65rem; margin-right: 3px;"></i> Iniciar
+                  <button type="button" class="btn btn-primary quiz-level-btn" onclick="window.TKST_APP.startQuizLevel(${lvl.kyu}, '${fullName}', '${quizSelectedModeUI}')">
+                    <i class="fas fa-play" style="font-size: 0.65rem; margin-right: 3px;"></i> ${isFreeSelected ? 'Treinar' : 'Iniciar'}
                   </button>
                 ` : `
                   <button type="button" class="btn btn-secondary quiz-level-btn disabled" disabled>
@@ -8091,33 +8428,45 @@ function bootTkstApp() {
 
     // 3. ACTIVE QUIZ QUESTION SCREEN (Otimizado para caber 100% na tela sem rolagem)
     const q = currentQuizQuestions[currentQuizIndex];
+    const resolvedQImg = q.image || resolveQuestionImage(q);
+    const activeDurationMs = getQuestionDurationMs(q);
+    quizQuestionTotalMs = activeDurationMs;
+    const activeDurationSec = Math.round(activeDurationMs / 1000);
+    const isStudyQuestion = quizPracticeMode !== 'official';
 
     let html = `
       <div class="section-header" style="justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
         <div class="section-title-group">
-          <h3 style="font-size: 1.02rem; margin: 0;"><i class="fas fa-brain" style="color: var(--accent-gold);"></i> Simulado • ${currentQuizBelt}</h3>
+          <h3 style="font-size: 1.02rem; margin: 0;"><i class="fas fa-brain" style="color: var(--accent-gold);"></i> ${quizPracticeMode === 'errors' ? 'Caderno de Erros' : (isStudyQuestion ? 'Treino Livre' : 'Simulado')} • ${currentQuizBelt}</h3>
         </div>
         <button class="btn btn-secondary" onclick="window.TKST_APP.exitQuiz()" style="font-size: 0.72rem; padding: 4px 10px;">
-          <i class="fas fa-times"></i> Cancelar / Trocar Nível
+          <i class="fas fa-times"></i> ${isStudyQuestion ? 'Sair do Treino' : 'Cancelar / Trocar Nível'}
         </button>
       </div>
 
       <div class="quiz-card active-quiz">
-        <!-- Temporizador Visual de 20 Segundos por Questão com Controle de Som -->
-        <div class="quiz-timer-container">
-          <div class="quiz-timer-header">
-            <div style="display: flex; align-items: center; gap: 6px;">
-              <span><i class="fas fa-stopwatch" style="color: var(--accent-gold); margin-right: 4px;"></i> Tempo:</span>
-              <span id="quizTimerBadge" class="quiz-timer-badge">20s</span>
+        ${isStudyQuestion ? `
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 0.74rem; color: #93C5FD;">
+            <span><i class="fas fa-book-open" style="margin-right: 5px;"></i> <strong>Modo Estudo</strong> • Sem cronômetro • Não altera o Ranking</span>
+          </div>
+        ` : `
+          <!-- Temporizador Visual por Questão (20s normal / 30s com imagem) -->
+          <div class="quiz-timer-container">
+            <div class="quiz-timer-header">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span><i class="fas fa-stopwatch" style="color: var(--accent-gold); margin-right: 4px;"></i> Tempo:</span>
+                <span id="quizTimerBadge" class="quiz-timer-badge">${activeDurationSec}s</span>
+                ${resolvedQImg ? `<span style="font-size: 0.66rem; color: #FCD34D; background: rgba(255, 183, 3, 0.14); border: 1px solid rgba(255, 183, 3, 0.35); padding: 1px 6px; border-radius: 4px;"><i class="fas fa-image"></i> +10s p/ ilustração</span>` : ''}
+              </div>
+              <button id="quizSoundToggleBtn" class="quiz-sound-toggle ${TKST_AUDIO.isMuted ? 'muted' : ''}" onclick="window.TKST_APP.toggleQuizSound()" title="${TKST_AUDIO.isMuted ? 'Ativar Som do Simulado' : 'Silenciar Som do Simulado'}">
+                <i class="fas ${TKST_AUDIO.isMuted ? 'fa-volume-mute' : 'fa-volume-up'}"></i>
+              </button>
             </div>
-            <button id="quizSoundToggleBtn" class="quiz-sound-toggle ${TKST_AUDIO.isMuted ? 'muted' : ''}" onclick="window.TKST_APP.toggleQuizSound()" title="${TKST_AUDIO.isMuted ? 'Ativar Som do Simulado' : 'Silenciar Som do Simulado'}">
-              <i class="fas ${TKST_AUDIO.isMuted ? 'fa-volume-mute' : 'fa-volume-up'}"></i>
-            </button>
+            <div class="quiz-timer-bar-bg">
+              <div id="quizTimerBar" class="quiz-timer-bar-fill" style="width: 100%;"></div>
+            </div>
           </div>
-          <div class="quiz-timer-bar-bg">
-            <div id="quizTimerBar" class="quiz-timer-bar-fill" style="width: 100%;"></div>
-          </div>
-        </div>
+        `}
 
         <div class="quiz-question-header" style="display: flex; justify-content: space-between; align-items: center;">
           <span class="badge badge-amarela" style="font-size: 0.68rem; padding: 2px 7px;">${currentQuizBelt}</span>
@@ -8126,10 +8475,10 @@ function bootTkstApp() {
 
         <div class="quiz-question-text">${q.question}</div>
 
-        ${(q.image || resolveQuestionImage(q)) ? `
+        ${resolvedQImg ? `
           <div class="quiz-image-box" style="text-align: center; margin: 6px 0 10px 0; background: rgba(0,0,0,0.5); border: 1.5px solid rgba(255, 183, 3, 0.4); border-radius: var(--radius-md); padding: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative;">
-            <img src="${q.image || resolveQuestionImage(q)}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Toque para ampliar em tela cheia">
-            <div style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview('${(q.image || resolveQuestionImage(q)).replace(/'/g, "\\'")}')">
+            <img src="${resolvedQImg}" alt="Ilustração da Questão" style="max-height: 180px; width: auto; max-width: 100%; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Toque para ampliar em tela cheia">
+            <div style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview('${resolvedQImg.replace(/'/g, "\\'")}')">
               <span class="badge badge-gold" style="font-size: 0.72rem; padding: 2px 8px; cursor: pointer;">
                 <i class="fas fa-search-plus"></i> Toque na ilustração para ampliar em tela cheia
               </span>
@@ -8160,15 +8509,19 @@ function bootTkstApp() {
 
     mainContent.innerHTML = html;
 
-    // Inicia o temporizador oficial de 20 segundos da questão
-    startQuizTimer();
+    if (!isStudyQuestion) {
+      startQuizTimer(quizQuestionRemainingMs);
+    }
   }
 
-  function startQuizTimer(resumeMs = 20000) {
+  function startQuizTimer(resumeMs = null) {
+    if (quizPracticeMode !== 'official') return;
     if (quizTimerInterval) clearInterval(quizTimerInterval);
     if (quizAutoAdvanceTimeout) clearTimeout(quizAutoAdvanceTimeout);
 
-    const totalDuration = 20000; // 20 segundos
+    const q = currentQuizQuestions[currentQuizIndex];
+    const totalDuration = getQuestionDurationMs(q);
+    quizQuestionTotalMs = totalDuration;
     const initialRemaining = Math.max(500, Math.min(totalDuration, Number(resumeMs) || totalDuration));
     const timerEndTime = Date.now() + initialRemaining;
     quizTimerEndTime = timerEndTime;
@@ -8177,7 +8530,7 @@ function bootTkstApp() {
     const timerBadge = document.getElementById('quizTimerBadge');
     const timerBar = document.getElementById('quizTimerBar');
 
-    // Dispara a trilha oficial de 20 segundos de Hans Zimmer (Tick-Tock) a partir de 2:08
+    // Dispara a trilha oficial de Hans Zimmer (Tick-Tock)
     TKST_AUDIO.playInterstellarTrack();
 
     let lastTickSec = -1;
@@ -8228,17 +8581,20 @@ function bootTkstApp() {
     quizAnswered = true;
 
     const q = currentQuizQuestions[currentQuizIndex];
+    const secLabel = Math.round((quizQuestionTotalMs || 20000) / 1000);
+    recordUserMistake(q);
     quizSubmissionDetails.push({
       id: q.id || '',
       question: q.question,
       image: q.image || resolveQuestionImage(q) || '',
       options: q.options,
       selectedIndex: -1,
-      selectedText: 'Tempo Esgotado (20s)',
+      selectedText: `Tempo Esgotado (${secLabel}s)`,
       correctIndex: q.correctIndex,
       correctText: q.options[q.correctIndex],
       isCorrect: false
     });
+    persistActiveQuizSession();
 
     q.options.forEach((_, idx) => {
       const btn = document.getElementById(`quizOpt_${idx}`);
@@ -8260,7 +8616,7 @@ function bootTkstApp() {
       feedbackArea.innerHTML = `
         <div class="quiz-feedback-box" style="border-left: 4px solid var(--accent-crimson);">
           <div style="font-weight: 600; color: #FF808A; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
-            <i class="fas fa-hourglass-end"></i> Tempo Esgotado (20s) — Resposta não computada a tempo.
+            <i class="fas fa-hourglass-end"></i> Tempo Esgotado (${secLabel}s) — Resposta não computada a tempo.
           </div>
           <div style="color: #94A3B8; font-size: 0.78rem; margin-top: 4px;">
             <i class="fas fa-forward"></i> Avançando para a próxima questão...
@@ -8288,7 +8644,15 @@ function bootTkstApp() {
 
     const q = currentQuizQuestions[currentQuizIndex];
     const isCorrect = optionIndex === q.correctIndex;
-    if (isCorrect) quizScore++;
+    let clearedError = false;
+    if (isCorrect) {
+      quizScore++;
+      if (quizPracticeMode === 'errors') {
+        clearedError = markMistakeMastered(q);
+      }
+    } else {
+      recordUserMistake(q);
+    }
 
     quizSubmissionDetails.push({
       id: q.id || '',
@@ -8301,6 +8665,7 @@ function bootTkstApp() {
       correctText: q.options[q.correctIndex],
       isCorrect
     });
+    persistActiveQuizSession();
 
     q.options.forEach((_, idx) => {
       const btn = document.getElementById(`quizOpt_${idx}`);
@@ -8312,29 +8677,43 @@ function bootTkstApp() {
       }
     });
 
+    const isStudyQuestion = quizPracticeMode !== 'official';
     const feedbackArea = document.getElementById('quizFeedbackArea');
     if (feedbackArea) {
-      feedbackArea.innerHTML = `
-        <div class="quiz-feedback-box" style="border-left: 4px solid var(--accent-gold);">
-          <div style="font-weight: 600; color: #FFF; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
-            <i class="fas fa-check"></i> Resposta Registrada!
+      if (isStudyQuestion) {
+        feedbackArea.innerHTML = `
+          <div class="quiz-feedback-box" style="border-left: 4px solid ${isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">
+            <div style="font-weight: 700; color: ${isCorrect ? '#6EE7B7' : '#FF808A'}; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
+              <i class="fas ${isCorrect ? 'fa-check-circle' : 'fa-times-circle'}"></i>
+              ${isCorrect ? (clearedError ? 'Acertou! Erro superado e removido do Caderno.' : 'Resposta Correta!') : `Incorreta — Correta: ${q.options[q.correctIndex]}`}
+            </div>
           </div>
-          <div style="color: #94A3B8; font-size: 0.78rem; margin-top: 4px;">
-            <i class="fas fa-forward"></i> Avançando para a próxima questão...
+        `;
+      } else {
+        feedbackArea.innerHTML = `
+          <div class="quiz-feedback-box" style="border-left: 4px solid var(--accent-gold);">
+            <div style="font-weight: 600; color: #FFF; font-size: 0.9rem; display: flex; align-items: center; gap: 6px;">
+              <i class="fas fa-check"></i> Resposta Registrada!
+            </div>
+            <div style="color: #94A3B8; font-size: 0.78rem; margin-top: 4px;">
+              <i class="fas fa-forward"></i> Avançando para a próxima questão...
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      }
     }
 
     const nextBtn = document.getElementById('quizNextBtn');
     if (nextBtn) nextBtn.style.display = 'inline-flex';
 
-    // Avança suavemente em 650ms sem revelar o gabarito
-    quizAutoAdvanceTimeout = setTimeout(() => {
-      if (quizActive) {
-        nextQuizQuestion();
-      }
-    }, 650);
+    // Em modo estudo deixa o usuário ler com calma (ou avançar no botão); em Exame Oficial avança em 650ms
+    if (!isStudyQuestion) {
+      quizAutoAdvanceTimeout = setTimeout(() => {
+        if (quizActive) {
+          nextQuizQuestion();
+        }
+      }, 650);
+    }
   }
 
   function nextQuizQuestion() {
@@ -8342,12 +8721,12 @@ function bootTkstApp() {
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
 
     quizAnswered = false;
-    quizQuestionRemainingMs = 20000;
-    quizTimerEndTime = 0;
     currentQuizIndex++;
     if (currentQuizIndex >= currentQuizQuestions.length) {
-      if (quizActive) {
+      clearActiveQuizSession();
+      if (quizActive && quizPracticeMode === 'official' && !quizSavingSubmission) {
         quizActive = false;
+        quizSavingSubmission = true;
         window.TKST_AUTH.saveQuizSubmission({
           beltLevel: currentQuizBelt,
           beltKyu: currentQuizKyu,
@@ -8355,13 +8734,24 @@ function bootTkstApp() {
           total: currentQuizQuestions.length,
           details: quizSubmissionDetails
         });
+      } else {
+        quizActive = false;
       }
+      quizQuestionTotalMs = 20000;
+      quizQuestionRemainingMs = 20000;
+      quizTimerEndTime = 0;
+    } else {
+      const nextQ = currentQuizQuestions[currentQuizIndex];
+      quizQuestionTotalMs = getQuestionDurationMs(nextQ);
+      quizQuestionRemainingMs = quizQuestionTotalMs;
+      quizTimerEndTime = 0;
+      persistActiveQuizSession();
     }
     renderQuiz();
   }
 
   function restartQuiz() {
-    startQuiz(currentQuizKyu || 7, currentQuizBelt || 'Faixa Branca');
+    startQuiz(currentQuizKyu || 7, currentQuizBelt || 'Faixa Branca', quizPracticeMode === 'free' ? 'free' : 'official');
   }
 
   function renderPhilosophy() {
@@ -11897,8 +12287,10 @@ function bootTkstApp() {
     answerQuiz,
     nextQuizQuestion,
     restartQuiz,
-    startQuiz: (kyu, beltName) => startQuiz(kyu, beltName),
-    startQuizLevel: (kyu, beltName) => startQuiz(kyu, beltName),
+    startQuiz: (kyu, beltName, mode) => startQuiz(kyu, beltName, mode),
+    startQuizLevel: (kyu, beltName, mode) => startQuiz(kyu, beltName, mode),
+    setQuizPracticeMode,
+    startErrorReviewQuiz,
     toggleQuizSound: () => TKST_AUDIO.toggleMute(),
     exitQuiz,
     openRankingStatementModal,
