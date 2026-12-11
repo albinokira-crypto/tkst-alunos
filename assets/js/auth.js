@@ -5068,6 +5068,8 @@
       safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(submissions));
       this._cachedSubs = submissions;
       this._cachedSubsRaw = JSON.stringify(submissions);
+      this._cachedCloudFullSubs = null;
+      this._cachedCloudFullSubsTs = 0;
       window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: submissions }));
 
       const deletedQuizSubIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
@@ -5242,11 +5244,41 @@
       this._cachedSubs = null;
       this._cachedSubsRaw = null;
       this._cachedSubsDelRaw = null;
+      this._cachedCloudFullSubs = null;
+      this._cachedCloudFullSubsTs = 0;
 
       pushQuizSubmissionsToServer(submissions, deletedSubs);
       pushToCloud();
       window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: submissions }));
       return { success: true, remaining: submissions.length };
+    },
+
+    _cachedCloudFullSubs: null,
+    _cachedCloudFullSubsTs: 0,
+
+    fetchCloudSubmissionsWithDetails: async function(force = false) {
+      if (!force && Array.isArray(this._cachedCloudFullSubs) && (Date.now() - this._cachedCloudFullSubsTs < 60000)) {
+        return this._cachedCloudFullSubs;
+      }
+      try {
+        const fbUrl = getEffectiveFirebaseUrl();
+        if (!fbUrl) return this.getAllQuizSubmissions();
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch(`${fbUrl}/sync_state/quiz_submissions.json?_=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(tid);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const delSet = new Set(this.getDeletedQuizSubIds());
+            const filtered = data.filter(s => s && s.id && !delSet.has(s.id));
+            this._cachedCloudFullSubs = filtered;
+            this._cachedCloudFullSubsTs = Date.now();
+            return filtered;
+          }
+        }
+      } catch (e) {}
+      return this.getAllQuizSubmissions();
     },
 
     isKyuCandidate: isKyuCandidate,

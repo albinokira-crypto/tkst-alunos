@@ -159,7 +159,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.52';
+  const APP_DISPLAY_VERSION = 'V-3.53';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2133,15 +2133,15 @@ function bootTkstApp() {
             <div class="admin-nav-btn-desc">Criar e imprimir exames em A4/Paisagem</div>
           </button>
 
-          <button class="admin-nav-btn ${adminSubTab === 'quizzes' ? 'active' : ''}" onclick="window.TKST_APP.setAdminSubTab('quizzes')" title="Provas e Simulados Realizados">
+          <button class="admin-nav-btn ${adminSubTab === 'quizzes' ? 'active' : ''}" onclick="window.TKST_APP.setAdminSubTab('quizzes')" title="Simulados Realizados">
             <div class="admin-nav-btn-header">
               <div class="admin-nav-btn-icon" style="background: rgba(167, 139, 250, 0.18); border: 1px solid rgba(167, 139, 250, 0.4); color: #C4B5FD;">
                 <i class="fas fa-clipboard-check"></i>
               </div>
               <span class="admin-nav-btn-badge" style="background: rgba(167, 139, 250, 0.2); color: #DDD6FE; border: 1px solid rgba(167, 139, 250, 0.4);">${quizSubmissions.length} Feitos</span>
             </div>
-            <div class="admin-nav-btn-title">Provas & Simulados</div>
-            <div class="admin-nav-btn-desc">Histórico de provas, notas e ranking</div>
+            <div class="admin-nav-btn-title">Simulados Realizados</div>
+            <div class="admin-nav-btn-desc">Histórico de provas, notas, erros e ranking</div>
           </button>
 
           <button class="admin-nav-btn ${adminSubTab === 'dojos' ? 'active' : ''}" onclick="window.TKST_APP.setAdminSubTab('dojos')" title="Gerenciar Dojos e Unidades">
@@ -2203,7 +2203,7 @@ function bootTkstApp() {
                 </div>
                 <div style="min-width: 0;">
                   <h3 style="font-size: 1.15rem; font-weight: 800; color: #FFF; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                    ${adminSubTab === 'students' ? 'Alunos Matriculados' : (adminSubTab === 'media' ? 'Galeria Oficial TKST (Fotos & Vídeos)' : (adminSubTab === 'kata-videos' ? 'Vídeos dos 26 Kata' : (adminSubTab === 'questions' ? 'Banco de Questões Teóricas' : (adminSubTab === 'exam-generator' ? 'Gerador de provas' : (adminSubTab === 'quizzes' ? 'Provas & Simulados Realizados' : (adminSubTab === 'dojos' ? 'Dojos & Unidades TKST' : (adminSubTab === 'files' ? 'Arquivos & Mídias para Download' : 'Solicitações de Cadastro Pendentes')))))))}
+                    ${adminSubTab === 'students' ? 'Alunos Matriculados' : (adminSubTab === 'media' ? 'Galeria Oficial TKST (Fotos & Vídeos)' : (adminSubTab === 'kata-videos' ? 'Vídeos dos 26 Kata' : (adminSubTab === 'questions' ? 'Banco de Questões Teóricas' : (adminSubTab === 'exam-generator' ? 'Gerador de provas' : (adminSubTab === 'quizzes' ? 'Simulados Realizados' : (adminSubTab === 'dojos' ? 'Dojos & Unidades TKST' : (adminSubTab === 'files' ? 'Arquivos & Mídias para Download' : 'Solicitações de Cadastro Pendentes')))))))}
                   </h3>
                   <span style="font-size: 0.72rem; color: #94A3B8;">Painel de Controle e Abas em Modal</span>
                 </div>
@@ -2704,15 +2704,26 @@ function bootTkstApp() {
       ` : ''}
 
       ${adminSubTab === 'quizzes' ? `
+        <!-- ANALYTICS: QUESTÕES QUE A TURMA MAIS ERRA -->
+        <div id="classMistakesPanelCard" style="background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.85)); border: 1px solid rgba(255, 183, 3, 0.28); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <i class="fas fa-chart-bar" style="color: var(--accent-gold);"></i>
+              <strong style="color: #FFF; font-size: 0.92rem;">Questões que a Turma Mais Erra</strong>
+            </div>
+            <span style="font-size: 0.74rem; color: #94A3B8;"><i class="fas fa-spinner fa-spin"></i> Analisando simulados recentes...</span>
+          </div>
+        </div>
+
         <!-- QUIZ SUBMISSIONS LIST -->
         <div class="admin-table-container">
           <div style="padding: 14px 16px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <div>
               <h4 style="font-family: var(--font-heading); color: #FFF; font-size: 1.05rem; margin: 0 0 2px 0;">
-                Simulados e Avaliações Teóricas Realizadas
+                Simulados Realizados
               </h4>
               <div style="font-size: 0.78rem; color: #94A3B8;">
-                Gabarito, acertos, erros e percentual de aprovação de cada aluno.
+                Gabarito, questões erradas, acertos e percentual de aprovação de cada aluno.
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -3206,6 +3217,127 @@ function bootTkstApp() {
     if (adminSubTab === 'students' && window._adminStudentSearchQuery && window.TKST_APP && typeof window.TKST_APP.onAdminStudentSearchInput === 'function') {
       window.TKST_APP.onAdminStudentSearchInput(window._adminStudentSearchQuery);
     }
+    if (adminSubTab === 'quizzes') {
+      loadClassMistakesPanel(false);
+    }
+  }
+
+  let classMistakesExpanded = false;
+
+  async function loadClassMistakesPanel(force = false) {
+    const container = document.getElementById('classMistakesPanelCard');
+    if (!container) return;
+    try {
+      const subs = (window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function')
+        ? await window.TKST_AUTH.fetchCloudSubmissionsWithDetails(force)
+        : (window.TKST_AUTH ? window.TKST_AUTH.getAllQuizSubmissions() : []);
+
+      const statsMap = new Map();
+      let detailedSubsCount = 0;
+
+      (Array.isArray(subs) ? subs : []).forEach(sub => {
+        if (!sub || !Array.isArray(sub.details) || sub.details.length === 0) return;
+        detailedSubsCount++;
+        sub.details.forEach(det => {
+          if (!det || !det.question) return;
+          if (String(det.selectedText || '').includes('Desistência')) return;
+          const qNorm = String(det.question).trim().toLowerCase().replace(/\s+/g, ' ');
+          if (!qNorm) return;
+          let entry = statsMap.get(qNorm);
+          if (!entry) {
+            entry = {
+              question: String(det.question).trim(),
+              image: det.image || resolveQuestionImage(det) || '',
+              correctText: det.correctText || (det.options && det.options[det.correctIndex]) || '',
+              beltLevel: sub.beltLevel || 'Geral',
+              wrongCount: 0,
+              totalAttempts: 0,
+              students: new Set()
+            };
+            statsMap.set(qNorm, entry);
+          }
+          entry.totalAttempts++;
+          if (!det.isCorrect) {
+            entry.wrongCount++;
+            if (sub.studentName) entry.students.add(sub.studentName.split(' ')[0]);
+          }
+        });
+      });
+
+      const ranked = Array.from(statsMap.values())
+        .filter(item => item.wrongCount > 0)
+        .sort((a, b) => b.wrongCount - a.wrongCount || (b.wrongCount / b.totalAttempts) - (a.wrongCount / a.totalAttempts))
+        .slice(0, 10);
+
+      const liveCard = document.getElementById('classMistakesPanelCard');
+      if (!liveCard) return;
+
+      if (ranked.length === 0) {
+        liveCard.innerHTML = `
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <i class="fas fa-chart-bar" style="color: var(--accent-gold);"></i>
+              <strong style="color: #FFF; font-size: 0.92rem;">Questões que a Turma Mais Erra</strong>
+            </div>
+            <span style="font-size: 0.74rem; color: #94A3B8;">Nenhum erro detalhado registrado nos simulados recentes.</span>
+          </div>
+        `;
+        return;
+      }
+
+      const visibleList = classMistakesExpanded ? ranked : ranked.slice(0, 3);
+      liveCard.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <i class="fas fa-chart-bar" style="color: var(--accent-gold);"></i>
+              <strong style="color: #FFF; font-size: 0.94rem;">Questões que a Turma Mais Erra</strong>
+              <span class="badge badge-amarela" style="font-size: 0.64rem; padding: 1.5px 6px;">Top ${ranked.length}</span>
+            </div>
+            <div style="font-size: 0.72rem; color: #94A3B8; margin-top: 2px;">Baseado em ${detailedSubsCount} simulado(s) detalhado(s) na nuvem.</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            ${ranked.length > 3 ? `
+              <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.toggleClassMistakesExpanded()" style="font-size: 0.72rem; padding: 4px 10px;">
+                <i class="fas ${classMistakesExpanded ? 'fa-chevron-up' : 'fa-chevron-down'}"></i> ${classMistakesExpanded ? 'Mostrar Top 3' : `Ver Top ${ranked.length}`}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          ${visibleList.map((item, idx) => {
+            const errPct = Math.round((item.wrongCount / Math.max(1, item.totalAttempts)) * 100);
+            const whoSample = Array.from(item.students).slice(0, 4).join(', ');
+            return `
+              <div style="background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid #EF4444; border-radius: 7px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+                <div style="min-width: 0; flex: 1;">
+                  <div style="font-size: 0.80rem; font-weight: 700; color: #F8FAFC; line-height: 1.3;">
+                    <span style="color: var(--accent-gold); margin-right: 4px;">#${idx + 1}</span> ${item.question}
+                  </div>
+                  <div style="font-size: 0.71rem; color: #6EE7B7; margin-top: 3px;">
+                    Correta: <strong>${item.correctText || '-'}</strong>${whoSample ? ` • <span style="color: #94A3B8;">Erraram: ${whoSample}${item.students.size > 4 ? '...' : ''}</span>` : ''}
+                  </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                  <div style="font-size: 0.78rem; font-weight: 800; color: #F87171;">${item.wrongCount} erro(s)</div>
+                  <div style="font-size: 0.66rem; color: #94A3B8;">${errPct}% (${item.wrongCount}/${item.totalAttempts})</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } catch (e) {
+      const liveCard = document.getElementById('classMistakesPanelCard');
+      if (liveCard) {
+        liveCard.innerHTML = `<div style="font-size: 0.78rem; color: #94A3B8;">Não foi possível carregar a análise da turma agora.</div>`;
+      }
+    }
+  }
+
+  function toggleClassMistakesExpanded() {
+    classMistakesExpanded = !classMistakesExpanded;
+    loadClassMistakesPanel(false);
   }
 
   // =========================================================================
@@ -12294,6 +12426,7 @@ function bootTkstApp() {
     toggleQuizSound: () => TKST_AUDIO.toggleMute(),
     exitQuiz,
     openRankingStatementModal,
+    toggleClassMistakesExpanded,
     setAdminQuizSelectedKyu: (kyu) => {
       adminQuizSelectedKyu = parseInt(kyu);
       try { sessionStorage.setItem('tkst_admin_quiz_kyu', adminQuizSelectedKyu); } catch (e) { }
@@ -15670,55 +15803,124 @@ function bootTkstApp() {
       }
     },
 
-    openQuizDetailModal: (submissionId) => {
-      const submissions = window.TKST_AUTH.getAllQuizSubmissions();
-      const sub = submissions.find(s => s.id === submissionId);
-      if (!sub) {
+    openQuizDetailModal: async (submissionId, filterMode = null) => {
+      const localSubmissions = window.TKST_AUTH.getAllQuizSubmissions();
+      const baseSub = localSubmissions.find(s => s.id === submissionId);
+      if (!baseSub) {
         alert('Prova não encontrada.');
         return;
       }
 
       const modalTitle = document.getElementById('detailModalTitle');
       const modalBody = document.getElementById('detailModalBody');
-      const dateStr = sub.date ? new Date(sub.date).toLocaleString('pt-BR') : '-';
-
-      modalTitle.innerHTML = `<span><i class="fas fa-file-alt" style="color: var(--accent-gold);"></i> Prova de ${sub.studentName} (@${sub.studentUsername})</span>`;
-
-      modalBody.innerHTML = `
-        <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px; margin-bottom: 20px;">
+      const dateStr = baseSub.date ? new Date(baseSub.date).toLocaleString('pt-BR') : '-';
+      const headerHtml = `
+        <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px; margin-bottom: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
             <div>
-              <div style="font-size: 1.15rem; color: #FFF; font-weight: 700;">${sub.studentName} (@${sub.studentUsername})</div>
+              <div style="font-size: 1.15rem; color: #FFF; font-weight: 700;">${baseSub.studentName} (@${baseSub.studentUsername})</div>
               <div style="font-size: 0.85rem; color: #94A3B8; margin-top: 2px;">
-                Graduação: <span class="badge ${getBeltBadgeClass(sub.studentBelt)}" style="font-size: 0.72rem;">${sub.studentBelt}</span> • Data: ${dateStr}
+                Graduação: <span class="badge ${getBeltBadgeClass(baseSub.studentBelt)}" style="font-size: 0.72rem;">${baseSub.studentBelt}</span> • Data: ${dateStr}
               </div>
             </div>
             <div style="text-align: right;">
-              <div style="font-size: 1.4rem; font-weight: 800; color: ${sub.passed ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">
-                ${sub.score} de ${sub.total} Acertos (${sub.percentage}%)
+              <div style="font-size: 1.4rem; font-weight: 800; color: ${baseSub.passed ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">
+                ${baseSub.score} de ${baseSub.total} Acertos (${baseSub.percentage}%)
               </div>
               <div style="font-size: 0.8rem; color: #94A3B8;">
-                Nível: <strong>${sub.beltLevel}</strong> • ${sub.passed ? 'Status: Aprovado' : 'Status: Reprovado'}
+                Nível: <strong>${baseSub.beltLevel}</strong> • ${baseSub.passed ? 'Status: Aprovado' : 'Status: Reprovado'}
               </div>
             </div>
           </div>
         </div>
+      `;
 
-        <h4 style="color: #FFF; font-family: var(--font-heading); font-size: 1.05rem; margin-bottom: 12px;">
-          <i class="fas fa-list-ol" style="color: var(--accent-gold);"></i> Gabarito Questão por Questão:
-        </h4>
+      modalTitle.innerHTML = `<span><i class="fas fa-file-alt" style="color: var(--accent-gold);"></i> Prova de ${baseSub.studentName} (@${baseSub.studentUsername})</span>`;
 
-        <div style="display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow-y: auto; padding-right: 4px;">
-          ${(sub.details || []).map((det, idx) => {
+      let resolvedDetails = Array.isArray(baseSub.details) ? baseSub.details : [];
+      if (resolvedDetails.length === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function') {
+        modalBody.innerHTML = `
+          ${headerHtml}
+          <div style="padding: 26px 16px; text-align: center; color: #CBD5E1; font-size: 0.9rem;">
+            <i class="fas fa-spinner fa-spin" style="color: var(--accent-gold); font-size: 1.4rem; margin-bottom: 8px; display: block;"></i>
+            Buscando gabarito detalhado e questões erradas na nuvem...
+          </div>
+        `;
+        detailModal.classList.add('active');
+
+        const cloudSubs = await window.TKST_AUTH.fetchCloudSubmissionsWithDetails(false);
+        const normBeltFn = window.TKST_AUTH.normalizeBelt ? window.TKST_AUTH.normalizeBelt : (b => String(b || '').toLowerCase());
+        const baseBeltNorm = normBeltFn(baseSub.beltLevel, baseSub.beltKyu);
+        const baseTs = new Date(baseSub.date || 0).getTime();
+
+        const exactMatch = (Array.isArray(cloudSubs) ? cloudSubs : []).find(cs => cs && cs.id === baseSub.id && Array.isArray(cs.details) && cs.details.length > 0);
+        const semanticMatch = exactMatch || (Array.isArray(cloudSubs) ? cloudSubs : []).find(cs => {
+          if (!cs || !Array.isArray(cs.details) || cs.details.length === 0) return false;
+          const sameUser = (baseSub.studentId && cs.studentId === baseSub.studentId) || (baseSub.studentUsername && cs.studentUsername === baseSub.studentUsername);
+          return sameUser &&
+            normBeltFn(cs.beltLevel, cs.beltKyu) === baseBeltNorm &&
+            Number(cs.score) === Number(baseSub.score) &&
+            Number(cs.total || 10) === Number(baseSub.total || 10) &&
+            Math.abs(new Date(cs.date || 0).getTime() - baseTs) <= 60000;
+        });
+
+        if (semanticMatch && Array.isArray(semanticMatch.details)) {
+          resolvedDetails = semanticMatch.details;
+        }
+      }
+
+      const numberedDetails = resolvedDetails.map((det, idx) => ({ det, origNum: det && det.num ? det.num : (idx + 1) }));
+      const wrongDetails = numberedDetails.filter(item => item.det && !item.det.isCorrect);
+      const activeFilter = (filterMode === 'all' || filterMode === 'wrong')
+        ? filterMode
+        : (wrongDetails.length > 0 ? 'wrong' : 'all');
+      const itemsToRender = activeFilter === 'wrong' ? wrongDetails : numberedDetails;
+
+      modalBody.innerHTML = `
+        ${headerHtml}
+
+        ${numberedDetails.length > 0 ? `
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+            <h4 style="color: #FFF; font-family: var(--font-heading); font-size: 1.02rem; margin: 0;">
+              <i class="fas fa-list-ol" style="color: var(--accent-gold);"></i>
+              ${activeFilter === 'wrong' ? `Questões Erradas (${wrongDetails.length})` : `Gabarito Completo (${numberedDetails.length})`}
+            </h4>
+            <div style="display: inline-flex; gap: 4px; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 3px;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openQuizDetailModal('${baseSub.id}', 'wrong')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; border-radius: 6px; border: none; ${activeFilter === 'wrong' ? 'background: rgba(239, 68, 68, 0.85); color: #FFF;' : 'background: transparent; color: #94A3B8;'}">
+                <i class="fas fa-times-circle" style="margin-right: 4px;"></i> Só Erradas (${wrongDetails.length})
+              </button>
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openQuizDetailModal('${baseSub.id}', 'all')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; border-radius: 6px; border: none; ${activeFilter === 'all' ? 'background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000;' : 'background: transparent; color: #94A3B8;'}">
+                <i class="fas fa-list-check" style="margin-right: 4px;"></i> Todas (${numberedDetails.length})
+              </button>
+            </div>
+          </div>
+        ` : `
+          <h4 style="color: #FFF; font-family: var(--font-heading); font-size: 1.02rem; margin-bottom: 12px;">
+            <i class="fas fa-list-ol" style="color: var(--accent-gold);"></i> Gabarito Questão por Questão:
+          </h4>
+        `}
+
+        <div style="display: flex; flex-direction: column; gap: 12px; max-height: 56vh; overflow-y: auto; padding-right: 4px;">
+          ${numberedDetails.length === 0 ? `
+            <div style="background: rgba(255, 183, 3, 0.08); border: 1px solid rgba(255, 183, 3, 0.3); border-radius: 10px; padding: 18px 16px; color: #CBD5E1; font-size: 0.86rem; line-height: 1.5; text-align: center;">
+              <i class="fas fa-info-circle" style="color: var(--accent-gold); font-size: 1.4rem; margin-bottom: 8px; display: block;"></i>
+              Esta prova foi registrada sem detalhamento individual das questões (ou é anterior às 200 submissões recentes mantidas com gabarito completo no Firebase).
+            </div>
+          ` : (itemsToRender.length === 0 ? `
+            <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 18px 16px; color: #6EE7B7; font-size: 0.88rem; text-align: center;">
+              <i class="fas fa-trophy" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
+              Nenhuma questão errada! O aluno acertou 100% desta prova.
+            </div>
+          ` : itemsToRender.map(({ det, origNum }) => {
             const detImg = det.image || resolveQuestionImage(det);
-            const qTitle = det.question || `Questão ${det.num || (idx + 1)}`;
+            const qTitle = det.question || `Questão ${origNum}`;
             const selAns = det.selectedText || (det.studentAnswer ? `Opção (${det.studentAnswer})` : (det.options && det.options[det.selectedIndex]) || '-');
             const corAns = det.correctText || (det.correctAnswer ? `Opção (${det.correctAnswer})` : (det.options && det.options[det.correctIndex]) || '-');
             return `
             <div style="background: rgba(10, 13, 20, 0.6); border: 1px solid var(--border-color); border-left: 4px solid ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'}; border-radius: var(--radius-sm); padding: 14px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <strong style="color: #FFF; font-size: 0.9rem;">${idx + 1}. ${qTitle}</strong>
-                <span class="badge ${det.isCorrect ? 'badge-verde' : 'badge-vermelha'}" style="font-size: 0.7rem;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
+                <strong style="color: #FFF; font-size: 0.9rem;">${origNum}. ${qTitle}</strong>
+                <span class="badge ${det.isCorrect ? 'badge-verde' : 'badge-vermelha'}" style="font-size: 0.7rem; flex-shrink: 0;">
                   ${det.isCorrect ? '✓ Acerto' : '✗ Erro'}
                 </span>
               </div>
@@ -15737,11 +15939,11 @@ function bootTkstApp() {
                 </div>
               ` : ''}
             </div>
-          `; }).join('')}
+          `; }).join(''))}
         </div>
 
         <div style="margin-top: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <button class="btn btn-danger" onclick="window.TKST_APP.deleteQuizSubmission('${sub.id}', '${(sub.studentName || '').replace(/'/g, "\\'")}', true)" style="font-size: 0.85rem; padding: 8px 16px;">
+          <button class="btn btn-danger" onclick="window.TKST_APP.deleteQuizSubmission('${baseSub.id}', '${(baseSub.studentName || '').replace(/'/g, "\\'")}', true)" style="font-size: 0.85rem; padding: 8px 16px;">
             <i class="fas fa-trash"></i> Excluir Simulado
           </button>
           <button class="btn btn-primary" onclick="document.getElementById('detailModal').classList.remove('active')" style="padding: 10px 24px; font-weight: 700;">
