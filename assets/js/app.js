@@ -128,6 +128,9 @@ function bootTkstApp() {
   let quizTimerInterval = null;
   let quizAutoAdvanceTimeout = null;
   let quizTimeRemaining = 15;
+  let quizExitWarnedOnce = false;
+  let quizQuestionRemainingMs = 20000;
+  let quizTimerEndTime = 0;
 
   const mainContent = document.getElementById('mainContent');
   const breadcrumbCurrent = document.getElementById('breadcrumbCurrent');
@@ -137,7 +140,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.50';
+  const APP_DISPLAY_VERSION = 'V-3.51';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1313,12 +1316,8 @@ function bootTkstApp() {
 
   function switchTab(tabName) {
     if (currentTab === 'quiz' && quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && tabName !== 'quiz') {
-      const remainingCount = currentQuizQuestions.length - quizSubmissionDetails.length;
-      const confirmExit = confirm(`⚠️ ATENÇÃO: Sair desta tela encerrará o simulado em andamento!\n\nAs ${remainingCount} questão(ões) restantes serão computadas como ERROS no Ranking Oficial (-1 ponto por erro).\n\nDeseja realmente sair?`);
-      if (!confirmExit) {
-        return;
-      }
-      exitQuiz(false);
+      requestQuizExitConfirmation(tabName);
+      return;
     }
 
     if (tabName !== 'quiz') {
@@ -3243,77 +3242,55 @@ function bootTkstApp() {
     }
   }
 
-  function renderDashboard() {
-    const user = window.TKST_AUTH.getCurrentUser();
-    if (!user) { renderLogin(); return; }
+  // ==========================================
+  // CÁLCULO UNIFICADO DO RANKING & EXTRATO DE PONTOS
+  // Regra Oficial: Todos os participantes de graduação Kyu (Faixa Branca 7º Kyu até Faixa Marrom 1º Kyu),
+  // inclusive administradores que ainda forem Kyu. Somente Faixas Pretas (Dans) e Sensei Master ficam fora.
+  // Acerto = +1 pt, Erro = -1 pt.
+  // ==========================================
+  function computeRankingData() {
+    const auth = window.TKST_AUTH;
+    const students = auth ? (auth.getAllStudents() || []) : [];
 
-    let currentKyu = user.currentKyu;
-    if (user.currentBelt && (user.currentBelt.toLowerCase().includes('preta') || user.currentBelt.toLowerCase().includes('dan') || user.currentBelt.toLowerCase().includes('sensei'))) {
-      currentKyu = 0;
-    }
-    const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
-    const curriculum = allCurriculums.find(c => c.kyuNumber === currentKyu) || allCurriculums[0];
-    const progress = window.TKST_AUTH.getProgress();
+    const isKyuCandidate = (auth && typeof auth.isKyuCandidate === 'function')
+      ? auth.isKyuCandidate
+      : ((belt, kyu, role, username) => {
+          if (String(username || '').toLowerCase().trim() === 'irons365') return false;
+          const b = (belt || '').toLowerCase();
+          if (
+            b.includes('preta') || b.includes('dan') || b.includes('sensei') ||
+            b.includes('shodan') || b.includes('nidan') || b.includes('sandan') ||
+            b.includes('yondan') || b.includes('godan') || b.includes('master')
+          ) return false;
+          if (kyu !== undefined && kyu !== null && String(kyu).trim() !== '' && String(kyu).toLowerCase().trim() !== 'all') {
+            const kNum = Number(kyu);
+            if (!isNaN(kNum) && kNum <= 0) return false;
+          }
+          return true;
+        });
 
-    const totalKihon = curriculum.kihon ? curriculum.kihon.length : 1;
-    let masteredCount = 0;
-    if (curriculum.kihon) {
-      curriculum.kihon.forEach(k => {
-        if (progress.masteredItems && progress.masteredItems[k.id]) masteredCount++;
-      });
-    }
-    const percent = Math.min(100, Math.round((masteredCount / totalKihon) * 100));
-    const totalKatas = window.TKST_KATAS ? window.TKST_KATAS.length : 26;
+    const deletedStudentList = (auth && typeof auth.getDeletedStudentIds === 'function')
+      ? auth.getDeletedStudentIds()
+      : (() => { try { return JSON.parse(localStorage.getItem('tkst_deleted_student_ids') || '[]') || []; } catch (e) { return []; } })();
+    const deletedStudentSet = new Set(deletedStudentList.map(id => String(id || '').trim()).filter(Boolean));
 
-    const isAdmin = window.TKST_AUTH.isAdmin();
-    const students = window.TKST_AUTH.getAllStudents();
-    const todayStudents = getTodayRegisteredStudentsSafe();
-    const dismissedTodayIds = getDismissedTodayStudentIds();
-    const visibleTodayStudents = todayStudents.filter(s => {
-      const key = getTodayStudentKey(s);
-      return !key || !dismissedTodayIds.has(key);
-    });
-
-    // ==========================================
-    // TOP 10 QUIZ RANKING CALCULATION
-    // Regra Oficial: Todos os participantes de graduação Kyu (Faixa Branca 7º Kyu até Faixa Marrom 1º Kyu),
-    // inclusive administradores que ainda forem Kyu. Somente Faixas Pretas (Dans) e Sensei Master ficam fora.
-    // Acerto = +1 pt, Erro = -1 pt.
-    // ==========================================
-    const isKyuCandidate = (window.TKST_AUTH && window.TKST_AUTH.isKyuCandidate) ? window.TKST_AUTH.isKyuCandidate : ((belt, kyu, role, username) => {
-      if (String(username || '').toLowerCase().trim() === 'irons365') return false;
-      const b = (belt || '').toLowerCase();
-      if (
-        b.includes('preta') || b.includes('dan') || b.includes('sensei') ||
-        b.includes('shodan') || b.includes('nidan') || b.includes('sandan') ||
-        b.includes('yondan') || b.includes('godan') || b.includes('master')
-      ) return false;
-      if (kyu !== undefined && kyu !== null && String(kyu).trim() !== '' && String(kyu).toLowerCase().trim() !== 'all') {
-        const kNum = Number(kyu);
-        if (!isNaN(kNum) && kNum <= 0) return false;
-      }
-      return true;
-    });
-
-    const deletedStudentSet = new Set((() => {
-      try { return JSON.parse(localStorage.getItem('tkst_deleted_students') || '[]') || []; } catch (e) { return []; }
-    })().map(id => String(id || '').trim()).filter(Boolean));
-    const deletedQuizSubIds = (() => {
-      try { return JSON.parse(localStorage.getItem('tkst_deleted_quiz_submissions') || '[]') || []; } catch (e) { return []; }
-    })();
+    const deletedQuizSubIds = (auth && typeof auth.getDeletedQuizSubIds === 'function')
+      ? auth.getDeletedQuizSubIds()
+      : (() => { try { return JSON.parse(localStorage.getItem('tkst_deleted_quiz_sub_ids') || '[]') || []; } catch (e) { return []; } })();
     const deletedQuizSubIdSet = new Set(deletedQuizSubIds.map(id => String(id || '').trim()).filter(Boolean));
-    const isScoreDeleted = (window.TKST_AUTH && typeof window.TKST_AUTH.isScoreDeleted === 'function')
-      ? ((item, ownerKeys) => window.TKST_AUTH.isScoreDeleted(item, ownerKeys, deletedQuizSubIds))
+
+    const isScoreDeleted = (auth && typeof auth.isScoreDeleted === 'function')
+      ? ((item, ownerKeys) => auth.isScoreDeleted(item, ownerKeys, deletedQuizSubIds))
       : ((item, ownerKeys) => {
           if (!item || typeof item !== 'object') return false;
           if (item.id && deletedQuizSubIdSet.has(String(item.id).trim())) return true;
           const itemTime = new Date(item.date || 0).getTime();
           if (!itemTime || isNaN(itemTime) || !Array.isArray(ownerKeys)) return false;
           for (const rawDelId of deletedQuizSubIdSet) {
-            const m = rawDelId.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+            const m = rawDelId.match(/^(?:quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)|legacy_(.+?)_[a-z0-9]+)_(\d{12,})$/);
             if (m) {
-              const owner = m[1].toLowerCase().trim();
-              const ts = Number(m[3]);
+              const owner = (m[1] || m[3] || '').toLowerCase().trim();
+              const ts = Number(m[4]);
               if (ownerKeys.some(k => String(k || '').toLowerCase().trim() === owner) && Math.abs(itemTime - ts) <= 2000) {
                 return true;
               }
@@ -3335,10 +3312,12 @@ function bootTkstApp() {
     const rankingResetAt = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
     const rankingResetTime = rankingResetAt ? new Date(rankingResetAt).getTime() : 0;
 
-    const submissions = (window.TKST_AUTH ? window.TKST_AUTH.getAllQuizSubmissions() : []) || [];
+    const submissions = (auth ? auth.getAllQuizSubmissions() : []) || [];
     const allProgress = {};
     try {
-      const p1 = JSON.parse(localStorage.getItem('tkst_student_progress') || '{}') || {};
+      const p1 = (auth && typeof auth.getAllProgressMap === 'function')
+        ? auth.getAllProgressMap()
+        : (JSON.parse(localStorage.getItem('tkst_student_progress') || '{}') || {});
       const p2 = JSON.parse(localStorage.getItem('tkst_progress_v2') || '{}') || {};
       [p1, p2].forEach(src => {
         if (!src || typeof src !== 'object') return;
@@ -3361,17 +3340,18 @@ function bootTkstApp() {
     } catch (e) { }
 
     const normalizeRankName = (val) => (val || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-    const normalizeRankBelt = (window.TKST_AUTH && typeof window.TKST_AUTH.normalizeBelt === 'function')
-      ? window.TKST_AUTH.normalizeBelt
+    const normalizeRankBelt = (auth && typeof auth.normalizeBelt === 'function')
+      ? auth.normalizeBelt
       : ((belt, kyu) => {
-        if (kyu !== undefined && kyu !== null && kyu !== '') {
-          const n = parseInt(String(kyu), 10);
-          if (!isNaN(n) && n >= 1 && n <= 7) return 'kyu_' + n;
-        }
-        return (belt || '').toString().toLowerCase().trim();
-      });
+          if (kyu !== undefined && kyu !== null && kyu !== '') {
+            const kStr = String(kyu).toLowerCase().trim();
+            if (kStr === 'all' || kStr === 'geral') return 'all';
+            const n = parseInt(kStr, 10);
+            if (!isNaN(n) && n >= 1 && n <= 7) return 'kyu_' + n;
+          }
+          return (belt || '').toString().toLowerCase().trim();
+        });
 
-    // Map de alunos elegíveis (somente graduações Kyu) com índices para evitar duplicatas e unificar fontes
     const studentMap = new Map();
     const studentKeyByUser = new Map();
     const studentKeyByName = new Map();
@@ -3395,7 +3375,7 @@ function bootTkstApp() {
     };
 
     students.forEach(s => {
-      if (!s || !isKyuCandidate(s.currentBelt, s.currentKyu, s.role, s.username)) return;
+      if (!s || deletedStudentSet.has(s.id) || !isKyuCandidate(s.currentBelt, s.currentKyu, s.role, s.username)) return;
       registerStudentCandidate(s.id, {
         id: s.id,
         fullName: (s.name || 'Aluno').trim(),
@@ -3406,7 +3386,6 @@ function bootTkstApp() {
       });
     });
 
-    // Inclui também participantes encontrados nas submissões de simulados (somente Kyus não excluídos)
     submissions.forEach(sub => {
       if (!sub || (sub.id && deletedQuizSubIdSet.has(sub.id))) return;
       if (sub.studentId && deletedStudentSet.has(sub.studentId)) return;
@@ -3429,7 +3408,6 @@ function bootTkstApp() {
       }
     });
 
-    // Inclui também notas órfãs salvas apenas em tkst_student_progress / tkst_progress_v2
     Object.keys(allProgress).forEach(uid => {
       if (deletedStudentSet.has(uid)) return;
       const prog = allProgress[uid];
@@ -3451,7 +3429,6 @@ function bootTkstApp() {
       });
     });
 
-    // Indexa submissões previamente uma única vez para busca O(1) sem reprocessar normalização de strings 100.000 vezes
     const subsByIdMap = new Map();
     const subsByUserMap = new Map();
     const subsByNameMap = new Map();
@@ -3515,8 +3492,6 @@ function bootTkstApp() {
       }
 
       const studentSubs = Array.from(matchedSubsSet);
-
-      // Coleta submissões e notas diretas do perfil e do progresso sem ignorar nenhuma fonte
       const rawStudentObj = (student.id && studentsMapFast.get(student.id)) || (normStdUser && studentsMapFast.get(normStdUser));
       const scoreOwnerKeys = [student.id, student.username, normStdUser].filter(Boolean);
       const directScores = [];
@@ -3538,7 +3513,6 @@ function bootTkstApp() {
       });
       const finalScoresList = [...studentSubs, ...directScores];
 
-      // Deduplica submissões com timestamp pré-calculado e faixa normalizada
       const uniqueScores = [];
       finalScoresList.forEach(item => {
         if (!item || isScoreDeleted(item, scoreOwnerKeys)) return;
@@ -3546,51 +3520,272 @@ function bootTkstApp() {
         const total = typeof item.total === 'number' ? item.total : 10;
         const belt = normalizeRankBelt(item.beltLevel || item.beltKyu, item.beltKyu);
         const itemTime = item._t || (item._t = new Date(item.date || 0).getTime());
-        const isDup = uniqueScores.some(u => {
-          if (u.id && item.id && u.id === item.id) return true;
+        const matchIdx = uniqueScores.findIndex(u => {
+          if (u.id && item.id && String(u.id) === String(item.id)) return true;
           const uBelt = normalizeRankBelt(u.beltLevel || u.beltKyu, u.beltKyu);
           const uTime = u._t || (u._t = new Date(u.date || 0).getTime());
           return (belt && uBelt ? uBelt === belt : true) && u.score === score && u.total === total && Math.abs(uTime - itemTime) <= 60000;
         });
-        if (!isDup) uniqueScores.push(item);
+        if (matchIdx === -1) {
+          uniqueScores.push({ ...item, _t: itemTime });
+        } else {
+          const cur = uniqueScores[matchIdx];
+          if ((!cur.id && item.id) || (String(cur.id || '').startsWith('legacy_') && item.id && !String(item.id).startsWith('legacy_'))) {
+            cur.id = item.id;
+          }
+          if ((!Array.isArray(cur.details) || cur.details.length === 0) && Array.isArray(item.details) && item.details.length > 0) {
+            cur.details = item.details;
+          }
+        }
       });
 
+      const statementItems = [];
       uniqueScores.forEach(item => {
         const itemTime = item._t || (item._t = new Date(item.date || 0).getTime());
         if (rankingResetTime > 0 && itemTime <= rankingResetTime) return;
         const score = typeof item.score === 'number' ? item.score : 0;
         const total = typeof item.total === 'number' ? item.total : 10;
+        const wrong = Math.max(0, total - score);
         totalCorrect += score;
-        totalWrong += Math.max(0, total - score);
+        totalWrong += wrong;
         testsTaken++;
+        const hasQuitDetails = Array.isArray(item.details) && item.details.some(d => d && String(d.selectedText || '').includes('Desistência'));
+        const isQuitPenalty = hasQuitDetails || (score === 0 && total > 0 && Number(item.percentage || 0) === 0);
+        statementItems.push({
+          id: item.id || `legacy_${student.id}_${normalizeRankBelt(item.beltLevel || item.beltKyu, item.beltKyu).replace(/[^a-z0-9]/g, '') || 'all'}_${itemTime}`,
+          date: item.date || '',
+          _t: itemTime,
+          beltLevel: item.beltLevel || student.currentBelt || 'Geral',
+          beltKyu: item.beltKyu,
+          score,
+          total,
+          wrong,
+          netPoints: score - wrong,
+          isQuitPenalty
+        });
       });
 
+      statementItems.sort((a, b) => (b._t || 0) - (a._t || 0));
       const netPoints = totalCorrect - totalWrong;
 
       return {
         id: student.id,
         fullName: student.fullName,
-        firstName: firstName,
+        firstName,
+        username: student.username || '',
         dojo: student.dojo,
         currentBelt: student.currentBelt,
         currentKyu: student.currentKyu,
         totalCorrect,
         totalWrong,
         testsTaken,
-        points: netPoints
+        points: netPoints,
+        statementItems
       };
     });
 
-    // Alunos Kyu que realizaram simulados e possuem saldo de pontuação positivo (sem pontuação negativa)
     const activeRanked = leaderboard.filter(item => item.testsTaken > 0 && item.points > 0);
-
     activeRanked.sort((a, b) => {
       if (b.points !== a.points) return b.points - a.points;
       if (b.totalCorrect !== a.totalCorrect) return b.totalCorrect - a.totalCorrect;
       return b.testsTaken - a.testsTaken;
     });
+    activeRanked.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+    });
 
-    const top10Leaderboard = activeRanked.slice(0, 10);
+    const sortedAll = [...leaderboard].sort((a, b) => b.points - a.points || b.totalCorrect - a.totalCorrect || a.fullName.localeCompare(b.fullName));
+
+    return {
+      leaderboard: sortedAll,
+      activeRanked,
+      top10Leaderboard: activeRanked.slice(0, 10),
+      isKyuCandidate
+    };
+  }
+
+  function openRankingStatementModal(targetStudentId = null) {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !detailModal) return;
+
+    const isAdmin = window.TKST_AUTH.isAdmin();
+    const { leaderboard, activeRanked, isKyuCandidate } = computeRankingData();
+
+    let resolvedId = targetStudentId;
+    if (!isAdmin) {
+      resolvedId = user.id;
+    } else if (!resolvedId) {
+      const ownMatch = leaderboard.find(e => e.id === user.id || (user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase()));
+      resolvedId = ownMatch ? ownMatch.id : (activeRanked[0] ? activeRanked[0].id : (leaderboard[0] ? leaderboard[0].id : user.id));
+    }
+
+    const entry = leaderboard.find(e =>
+      e.id === resolvedId ||
+      (user && !targetStudentId && user.username && e.username && e.username.toLowerCase() === user.username.toLowerCase())
+    ) || null;
+
+    const modalTitle = document.getElementById('detailModalTitle');
+    const modalBody = document.getElementById('detailModalBody');
+    if (!modalTitle || !modalBody) return;
+
+    modalTitle.innerHTML = `
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <i class="fas fa-receipt" style="color: var(--accent-gold);"></i>
+        <span>Extrato de Pontos no Ranking</span>
+      </div>
+    `;
+
+    const isViewingSelfDan = !entry && (!targetStudentId || targetStudentId === user.id) && !isKyuCandidate(user.currentBelt, user.currentKyu, user.role, user.username);
+
+    let selectorHtml = '';
+    if (isAdmin && leaderboard.length > 0) {
+      selectorHtml = `
+        <div style="margin-bottom: 12px; display: flex; flex-direction: column; gap: 5px;">
+          <label style="font-size: 0.74rem; color: #94A3B8; font-weight: 600;">
+            <i class="fas fa-users" style="color: var(--accent-gold); margin-right: 4px;"></i> Consultar Extrato de Participante Kyu:
+          </label>
+          <select class="form-input" style="font-size: 0.84rem; padding: 8px 10px;" onchange="window.TKST_APP.openRankingStatementModal(this.value)">
+            ${leaderboard.map(e => `
+              <option value="${e.id}" ${entry && entry.id === e.id ? 'selected' : ''}>
+                ${e.rank ? `#${e.rank} • ` : ''}${e.fullName} (${e.points > 0 ? '+' : ''}${e.points} pts • ${e.testsTaken} provas)
+              </option>
+            `).join('')}
+          </select>
+        </div>
+      `;
+    }
+
+    if (!entry) {
+      modalBody.innerHTML = `
+        ${selectorHtml}
+        <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 22px 16px; text-align: center; color: #CBD5E1;">
+          <i class="fas fa-medal" style="font-size: 2rem; color: var(--accent-gold); margin-bottom: 10px; opacity: 0.75;"></i>
+          <h4 style="color: #FFF; margin: 0 0 6px 0;">${isViewingSelfDan ? 'Faixa Preta / Master (Dan)' : 'Nenhum simulado encontrado'}</h4>
+          <p style="font-size: 0.84rem; color: #94A3B8; margin: 0;">
+            ${isViewingSelfDan
+              ? 'Pela regra oficial da academia, somente graduações Kyu participam do Ranking do Simulado. Você pode selecionar qualquer aluno Kyu acima para auditar o extrato dele.'
+              : 'Faça seu primeiro simulado teórico para começar a pontuar no Ranking Oficial.'}
+          </p>
+        </div>
+      `;
+      detailModal.classList.add('active');
+      return;
+    }
+
+    const rankBadgeText = entry.rank
+      ? `${entry.rank}º lugar no Ranking Geral`
+      : (entry.testsTaken === 0
+          ? 'Sem simulados contabilizados'
+          : (entry.points <= 0 ? 'Saldo negativo/zerado (fora do Top 10)' : 'Saldo positivo'));
+
+    modalBody.innerHTML = `
+      ${selectorHtml}
+      <div style="background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.9)); border: 1px solid rgba(255, 183, 3, 0.3); border-radius: 12px; padding: 14px; margin-bottom: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+          <div>
+            <div style="font-weight: 800; color: #FFF; font-size: 1rem;">${entry.fullName}</div>
+            <div style="font-size: 0.76rem; color: #94A3B8; margin-top: 2px;">${entry.currentBelt} • ${entry.dojo || 'TKST'}</div>
+          </div>
+          <span class="badge ${entry.rank && entry.rank <= 10 ? 'badge-gold' : 'badge-amarela'}" style="font-size: 0.72rem; padding: 4px 9px;">
+            ${rankBadgeText}
+          </span>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; text-align: center;">
+          <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+            <div style="font-size: 0.66rem; color: #94A3B8;">Saldo Total</div>
+            <div style="font-size: 1rem; font-weight: 800; color: ${entry.points > 0 ? '#34D399' : (entry.points < 0 ? '#F87171' : '#E2E8F0')};">
+              ${entry.points > 0 ? '+' : ''}${entry.points} pts
+            </div>
+          </div>
+          <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+            <div style="font-size: 0.66rem; color: #94A3B8;">Acertos</div>
+            <div style="font-size: 1rem; font-weight: 800; color: #34D399;">+${entry.totalCorrect}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+            <div style="font-size: 0.66rem; color: #94A3B8;">Erros</div>
+            <div style="font-size: 1rem; font-weight: 800; color: #F87171;">-${entry.totalWrong}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+            <div style="font-size: 0.66rem; color: #94A3B8;">Provas</div>
+            <div style="font-size: 1rem; font-weight: 800; color: #FBBF24;">${entry.testsTaken}</div>
+          </div>
+        </div>
+        <div style="margin-top: 10px; font-size: 0.72rem; color: #94A3B8;">
+          <i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 4px;"></i>
+          Regra de cálculo: <strong>+1 ponto</strong> por acerto e <strong>-1 ponto</strong> por erro ou questão não respondida.
+        </div>
+      </div>
+
+      ${entry.statementItems.length === 0 ? `
+        <div style="text-align: center; padding: 18px; color: #94A3B8; font-size: 0.84rem;">
+          Nenhuma tentativa registrada ainda no ciclo atual.
+        </div>
+      ` : `
+        <div style="display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; padding-right: 4px;">
+          ${entry.statementItems.map((it, idx) => {
+            const dtStr = it.date ? new Date(it.date).toLocaleString('pt-BR') : 'Data não registrada';
+            const deltaColor = it.netPoints > 0 ? '#34D399' : (it.netPoints < 0 ? '#F87171' : '#94A3B8');
+            return `
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-left: 3.5px solid ${deltaColor}; border-radius: 8px; padding: 9px 12px;">
+                <div style="min-width: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span style="font-weight: 700; color: #F8FAFC; font-size: 0.84rem;">${it.beltLevel}</span>
+                    ${it.isQuitPenalty ? `<span class="badge badge-vermelha" style="font-size: 0.62rem; padding: 1px 6px;">Desistência</span>` : ''}
+                    ${it.score === it.total && it.total > 0 ? `<span class="badge badge-gold" style="font-size: 0.62rem; padding: 1px 6px;">100%</span>` : ''}
+                  </div>
+                  <div style="font-size: 0.72rem; color: #94A3B8; margin-top: 2px;">
+                    ${dtStr} • Nota: <strong style="color: #E2E8F0;">${it.score}/${it.total}</strong> (${it.score} acertos, ${it.wrong} erros)
+                  </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                  <div style="font-weight: 800; font-size: 0.92rem; color: ${deltaColor};">
+                    ${it.netPoints > 0 ? '+' : ''}${it.netPoints} pts
+                  </div>
+                  <div style="font-size: 0.62rem; color: #64748B;">#${entry.statementItems.length - idx}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
+    `;
+
+    detailModal.classList.add('active');
+  }
+
+  function renderDashboard() {
+    const user = window.TKST_AUTH.getCurrentUser();
+    if (!user) { renderLogin(); return; }
+
+    let currentKyu = user.currentKyu;
+    if (user.currentBelt && (user.currentBelt.toLowerCase().includes('preta') || user.currentBelt.toLowerCase().includes('dan') || user.currentBelt.toLowerCase().includes('sensei'))) {
+      currentKyu = 0;
+    }
+    const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
+    const curriculum = allCurriculums.find(c => c.kyuNumber === currentKyu) || allCurriculums[0];
+    const progress = window.TKST_AUTH.getProgress();
+
+    const totalKihon = curriculum.kihon ? curriculum.kihon.length : 1;
+    let masteredCount = 0;
+    if (curriculum.kihon) {
+      curriculum.kihon.forEach(k => {
+        if (progress.masteredItems && progress.masteredItems[k.id]) masteredCount++;
+      });
+    }
+    const percent = Math.min(100, Math.round((masteredCount / totalKihon) * 100));
+    const totalKatas = window.TKST_KATAS ? window.TKST_KATAS.length : 26;
+
+    const isAdmin = window.TKST_AUTH.isAdmin();
+    const students = window.TKST_AUTH.getAllStudents();
+    const todayStudents = getTodayRegisteredStudentsSafe();
+    const dismissedTodayIds = getDismissedTodayStudentIds();
+    const visibleTodayStudents = todayStudents.filter(s => {
+      const key = getTodayStudentKey(s);
+      return !key || !dismissedTodayIds.has(key);
+    });
+
+    const { top10Leaderboard } = computeRankingData();
 
     const MESES_NOMES = [
       "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -3783,7 +3978,10 @@ function bootTkstApp() {
                 <h3 class="ranking-title">Rank do Simulado</h3>
               </div>
             </div>
-            <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px;">
+            <div class="ranking-header-tag" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="Ver extrato detalhado de pontuação no ranking">
+                <i class="fas fa-receipt"></i> Extrato
+              </button>
               ${(function() {
                 const canRefresh = window.TKST_AUTH && (
                   (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
@@ -3813,8 +4011,10 @@ function bootTkstApp() {
                 <i class="fas fa-medal" style="font-size: 1.5rem; color: var(--accent-gold); margin-bottom: 4px; display: block; opacity: 0.6;"></i>
                 Nenhum aluno classificado ainda.<br>Faça um simulado teórico para liderar o ranking!
               </div>
-            ` : top10Leaderboard.map((item, idx) => `
-              <div class="ranking-single-row ${idx === 0 ? 'top-1' : (idx === 1 ? 'top-2' : (idx === 2 ? 'top-3' : ''))}">
+            ` : top10Leaderboard.map((item, idx) => {
+              const canOpenStatement = isAdmin || (user && item.id === user.id);
+              return `
+              <div class="ranking-single-row ${idx === 0 ? 'top-1' : (idx === 1 ? 'top-2' : (idx === 2 ? 'top-3' : ''))}" ${canOpenStatement ? `onclick="window.TKST_APP.openRankingStatementModal('${item.id}')" style="cursor: pointer;" title="Toque para abrir o extrato detalhado"` : ''}>
                 <!-- Linha 1: Somente Posição/Medalha e Nome Completo (100% livre) -->
                 <div class="ranking-row-line-1">
                   <div class="ranking-row-user-block">
@@ -3840,7 +4040,7 @@ function bootTkstApp() {
                   </span>
                 </div>
               </div>
-            `).join('')}
+            `;}).join('')}
           </div>
         </div>
 
@@ -7504,6 +7704,9 @@ function bootTkstApp() {
     currentQuizKyu = kyuNumber;
     currentQuizBelt = beltName;
     quizSubmissionDetails = [];
+    quizExitWarnedOnce = false;
+    quizQuestionRemainingMs = 20000;
+    quizTimerEndTime = 0;
 
     // Executa a contagem regressiva em tela cheia (Ichi, Ni, San, Hajime!)
     runQuizCountdown(() => {
@@ -7512,57 +7715,157 @@ function bootTkstApp() {
     });
   }
 
-  function exitQuiz(forceQuitWithoutPenalty) {
+  function clearQuizActivityTimers() {
     if (quizTimerInterval) { clearInterval(quizTimerInterval); quizTimerInterval = null; }
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
     if (quizCountdownTimeout) { clearTimeout(quizCountdownTimeout); quizCountdownTimeout = null; }
     TKST_AUDIO.stopInterstellarTrack();
-    const overlay = document.getElementById('quizCountdownOverlay');
-    if (overlay) overlay.remove();
+    const countdownOverlay = document.getElementById('quizCountdownOverlay');
+    if (countdownOverlay) countdownOverlay.remove();
+  }
 
-    // Se o simulado estiver em andamento, alerta o aluno e computa as questões restantes como erros
-    if (quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && !forceQuitWithoutPenalty) {
-      const remainingCount = currentQuizQuestions.length - quizSubmissionDetails.length;
-      const confirmExit = confirm(`⚠️ ATENÇÃO: Abandonar o simulado em andamento!\n\nAs ${remainingCount} questão(ões) restantes serão computadas como ERROS no Ranking Oficial (-1 ponto por erro).\n\nDeseja realmente desistir desta tentativa?`);
-      if (!confirmExit) {
-        return;
-      }
-
-      // Preenche as questões restantes como erro/desistência
-      for (let i = quizSubmissionDetails.length; i < currentQuizQuestions.length; i++) {
-        const remQ = currentQuizQuestions[i];
-        quizSubmissionDetails.push({
-          id: remQ.id || '',
-          question: remQ.question,
-          image: remQ.image || resolveQuestionImage(remQ) || '',
-          options: remQ.options,
-          selectedIndex: -1,
-          selectedText: 'Desistência / Não respondida',
-          correctIndex: remQ.correctIndex,
-          correctText: remQ.options[remQ.correctIndex],
-          isCorrect: false
-        });
-      }
-
-      if (quizActive) {
-        quizActive = false;
-        window.TKST_AUTH.saveQuizSubmission({
-          beltLevel: currentQuizBelt,
-          beltKyu: currentQuizKyu,
-          score: quizScore,
-          total: currentQuizQuestions.length,
-          details: quizSubmissionDetails
-        });
-      }
-
-      currentQuizIndex = currentQuizQuestions.length; // Redireciona direto para a tela de resultado
+  function finalizeQuizWithoutPenalty(targetTab = null) {
+    clearQuizActivityTimers();
+    quizActive = false;
+    currentQuizQuestions = [];
+    quizSubmissionDetails = [];
+    quizExitWarnedOnce = false;
+    quizQuestionRemainingMs = 20000;
+    quizTimerEndTime = 0;
+    if (targetTab && targetTab !== 'quiz') {
+      switchTab(targetTab);
+    } else {
       renderQuiz();
+    }
+  }
+
+  function finalizeQuizWithPenalty(targetTab = null) {
+    clearQuizActivityTimers();
+    for (let i = quizSubmissionDetails.length; i < currentQuizQuestions.length; i++) {
+      const remQ = currentQuizQuestions[i];
+      quizSubmissionDetails.push({
+        id: remQ.id || '',
+        question: remQ.question,
+        image: remQ.image || resolveQuestionImage(remQ) || '',
+        options: remQ.options,
+        selectedIndex: -1,
+        selectedText: 'Desistência / Não respondida',
+        correctIndex: remQ.correctIndex,
+        correctText: remQ.options[remQ.correctIndex],
+        isCorrect: false
+      });
+    }
+
+    if (quizActive) {
+      quizActive = false;
+      window.TKST_AUTH.saveQuizSubmission({
+        beltLevel: currentQuizBelt,
+        beltKyu: currentQuizKyu,
+        score: quizScore,
+        total: currentQuizQuestions.length,
+        details: quizSubmissionDetails
+      });
+    }
+
+    quizExitWarnedOnce = false;
+    quizQuestionRemainingMs = 20000;
+    quizTimerEndTime = 0;
+
+    if (targetTab && targetTab !== 'quiz') {
+      currentQuizQuestions = [];
+      switchTab(targetTab);
       return;
     }
 
-    quizActive = false;
-    currentQuizQuestions = [];
+    currentQuizIndex = currentQuizQuestions.length;
     renderQuiz();
+  }
+
+  function requestQuizExitConfirmation(targetTab = null) {
+    const existingModal = document.getElementById('quizExitConfirmModal');
+    if (existingModal) existingModal.remove();
+
+    if (!quizAnswered && quizTimerEndTime > 0) {
+      quizQuestionRemainingMs = Math.max(500, quizTimerEndTime - Date.now());
+    }
+    clearQuizActivityTimers();
+
+    const hasRespondedAny = quizSubmissionDetails.length > 0;
+    const isFirstGraceExit = !hasRespondedAny && !quizExitWarnedOnce;
+    const remainingCount = Math.max(0, currentQuizQuestions.length - quizSubmissionDetails.length);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'quizExitConfirmModal';
+    overlay.style.cssText = 'position: fixed; inset: 0; z-index: 10050; background: rgba(2, 6, 23, 0.86); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px;';
+
+    overlay.innerHTML = `
+      <div style="width: 100%; max-width: 440px; background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%); border: 1.5px solid ${isFirstGraceExit ? 'rgba(255, 183, 3, 0.55)' : 'rgba(239, 68, 68, 0.65)'}; border-radius: 14px; padding: 22px 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.65); color: #F8FAFC;">
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+          <div style="width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 1.15rem; flex-shrink: 0; background: ${isFirstGraceExit ? 'rgba(255, 183, 3, 0.16)' : 'rgba(239, 68, 68, 0.18)'}; color: ${isFirstGraceExit ? '#FFB703' : '#F87171'}; border: 1px solid ${isFirstGraceExit ? 'rgba(255, 183, 3, 0.4)' : 'rgba(239, 68, 68, 0.45)'};">
+            <i class="fas ${isFirstGraceExit ? 'fa-exclamation-triangle' : 'fa-ban'}"></i>
+          </div>
+          <div>
+            <h3 style="margin: 0; font-size: 1.04rem; font-family: var(--font-heading); color: #FFF;">
+              ${isFirstGraceExit ? 'Deseja sair do simulado?' : 'Atenção: Desistência com Penalidade'}
+            </h3>
+            <div style="font-size: 0.74rem; color: #94A3B8;">${currentQuizBelt} • ${remainingCount} questão(ões) restante(s)</div>
+          </div>
+        </div>
+
+        <div style="background: rgba(0, 0, 0, 0.3); border-left: 3.5px solid ${isFirstGraceExit ? '#FFB703' : '#EF4444'}; border-radius: 8px; padding: 12px 14px; font-size: 0.84rem; line-height: 1.5; color: #E2E8F0; margin-bottom: 18px;">
+          ${isFirstGraceExit
+            ? `Como você ainda <strong>não respondeu nenhuma questão</strong>, se sair agora nesta primeira tentativa <strong>não haverá pontuação negativa</strong> no Ranking.<br><br><span style="color: #FCD34D;">Aviso importante:</span> se escolher <strong>Continuar Simulado</strong> e tentar sair novamente depois, mesmo sem responder nada, todas as ${remainingCount} questões contarão como erro (-1 ponto cada).`
+            : `Abandonar este simulado agora computará as <strong>${remainingCount} questão(ões) restantes como ERROS</strong> no Ranking Oficial (<strong>-1 ponto por questão</strong>).<br><br>Deseja continuar respondendo ou sair do simulado mesmo assim?`
+          }
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button type="button" id="quizExitContinueBtn" class="btn btn-primary" style="padding: 10px 12px; font-weight: 700; justify-content: center;">
+            <i class="fas fa-play" style="margin-right: 5px; font-size: 0.78rem;"></i> Continuar
+          </button>
+          <button type="button" id="quizExitLeaveBtn" class="btn ${isFirstGraceExit ? 'btn-secondary' : 'btn-danger'}" style="padding: 10px 12px; font-weight: 700; justify-content: center;">
+            <i class="fas fa-sign-out-alt" style="margin-right: 5px; font-size: 0.8rem;"></i> Sair do Simulado
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    const handleContinue = () => {
+      quizExitWarnedOnce = true;
+      overlay.remove();
+      if (!quizActive) return;
+      if (quizAnswered) {
+        nextQuizQuestion();
+      } else {
+        startQuizTimer(quizQuestionRemainingMs);
+      }
+    };
+
+    const handleLeave = () => {
+      overlay.remove();
+      if (isFirstGraceExit) {
+        finalizeQuizWithoutPenalty(targetTab);
+      } else {
+        finalizeQuizWithPenalty(targetTab);
+      }
+    };
+
+    overlay.querySelector('#quizExitContinueBtn').onclick = handleContinue;
+    overlay.querySelector('#quizExitLeaveBtn').onclick = handleLeave;
+    overlay.onclick = (e) => {
+      if (e.target === overlay) handleContinue();
+    };
+  }
+
+  function exitQuiz(forceQuitWithoutPenalty) {
+    if (quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && !forceQuitWithoutPenalty) {
+      requestQuizExitConfirmation(null);
+      return;
+    }
+
+    finalizeQuizWithoutPenalty(null);
   }
 
   function renderQuiz() {
@@ -7733,19 +8036,24 @@ function bootTkstApp() {
 
         <!-- Banner de Regras / Status (Descrição na linha de baixo) -->
         <div class="dashboard-hero" style="margin-bottom: 8px; padding: 7px 10px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; flex-wrap: wrap;">
             <span class="badge badge-amarela" style="font-size: 0.64rem; padding: 2px 6px; font-weight: 700;">
               Sua Graduação: ${user ? user.currentBelt : 'Faixa Branca'}
             </span>
-            ${hasPerfectInOwnBelt ? `
-              <span style="background: rgba(16,185,129,0.15); border: 1px solid var(--accent-emerald); color: #6EE7B7; padding: 1.5px 6px; border-radius: 3px; font-size: 0.62rem; font-weight: 700; white-space: nowrap;">
-                <i class="fas fa-unlock"></i> Liberado!
-              </span>
-            ` : ''}
+            <div style="display: flex; align-items: center; gap: 6px;">
+              ${hasPerfectInOwnBelt ? `
+                <span style="background: rgba(16,185,129,0.15); border: 1px solid var(--accent-emerald); color: #6EE7B7; padding: 1.5px 6px; border-radius: 3px; font-size: 0.62rem; font-weight: 700; white-space: nowrap;">
+                  <i class="fas fa-unlock"></i> Liberado!
+                </span>
+              ` : ''}
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;">
+                <i class="fas fa-receipt"></i> Meu Extrato
+              </button>
+            </div>
           </div>
           <div style="color: #94A3B8; font-size: 0.68rem; line-height: 1.25; margin-top: 2px;">
             Acerte <strong style="color: var(--accent-gold);">10/10 (100%)</strong> no seu nível para desbloquear as graduações superiores.<br>
-            <span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Modo Exame Oficial:</strong> Gabarito ao final • Abandonar computa erro no Ranking.</span>
+            <span style="color: #CBD5E1;"><i class="fas fa-shield-alt" style="color: var(--accent-gold); margin-right: 3px;"></i> <strong>Modo Exame Oficial:</strong> Gabarito ao final • 1ª saída com 0 respostas não desconta; demais desistências contam erro.</span>
           </div>
         </div>
 
@@ -7856,12 +8164,15 @@ function bootTkstApp() {
     startQuizTimer();
   }
 
-  function startQuizTimer() {
+  function startQuizTimer(resumeMs = 20000) {
     if (quizTimerInterval) clearInterval(quizTimerInterval);
     if (quizAutoAdvanceTimeout) clearTimeout(quizAutoAdvanceTimeout);
 
-    const timerStartTime = Date.now();
     const totalDuration = 20000; // 20 segundos
+    const initialRemaining = Math.max(500, Math.min(totalDuration, Number(resumeMs) || totalDuration));
+    const timerEndTime = Date.now() + initialRemaining;
+    quizTimerEndTime = timerEndTime;
+    quizQuestionRemainingMs = initialRemaining;
 
     const timerBadge = document.getElementById('quizTimerBadge');
     const timerBar = document.getElementById('quizTimerBar');
@@ -7877,8 +8188,8 @@ function bootTkstApp() {
         return;
       }
 
-      const elapsed = Date.now() - timerStartTime;
-      const remaining = Math.max(0, totalDuration - elapsed);
+      const remaining = Math.max(0, timerEndTime - Date.now());
+      quizQuestionRemainingMs = remaining;
       const remainingSec = Math.ceil(remaining / 1000);
       const pct = Math.max(0, (remaining / totalDuration) * 100);
 
@@ -8031,6 +8342,8 @@ function bootTkstApp() {
     if (quizAutoAdvanceTimeout) { clearTimeout(quizAutoAdvanceTimeout); quizAutoAdvanceTimeout = null; }
 
     quizAnswered = false;
+    quizQuestionRemainingMs = 20000;
+    quizTimerEndTime = 0;
     currentQuizIndex++;
     if (currentQuizIndex >= currentQuizQuestions.length) {
       if (quizActive) {
@@ -11588,6 +11901,7 @@ function bootTkstApp() {
     startQuizLevel: (kyu, beltName) => startQuiz(kyu, beltName),
     toggleQuizSound: () => TKST_AUDIO.toggleMute(),
     exitQuiz,
+    openRankingStatementModal,
     setAdminQuizSelectedKyu: (kyu) => {
       adminQuizSelectedKyu = parseInt(kyu);
       try { sessionStorage.setItem('tkst_admin_quiz_kyu', adminQuizSelectedKyu); } catch (e) { }

@@ -1075,7 +1075,22 @@
   async function pullStudentsFromCloud() {
     try {
       try {
-        // 1. Tenta endpoint dedicado /api/student-commit (GitHub API)
+        // 1. Fonte oficial primária: Firebase sync_state
+        const fbUrl = getEffectiveFirebaseUrl();
+        if (fbUrl) {
+          try {
+            const fbRes = await fetch(`${fbUrl}/sync_state.json?_=${Date.now()}`, { cache: 'no-store' });
+            if (fbRes.ok) {
+              const fbJson = await fbRes.json();
+              if (fbJson && Array.isArray(fbJson.students) && fbJson.students.length > 0) {
+                applyCloudData(fbJson, { isFirebaseSync: true });
+                return;
+              }
+            }
+          } catch(e) {}
+        }
+
+        // 2. Fallback: endpoint /api/student-commit (GitHub API)
         try {
           const res = await fetch('/api/student-commit', { cache: 'no-store' });
           if (res.ok) {
@@ -1090,7 +1105,7 @@
           }
         } catch(e) {}
 
-        // 2. Tenta endpoint /api/sync (Estado em memória serverless)
+        // 3. Fallback: endpoint /api/sync (Estado em memória serverless)
         try {
           const syncRes = await fetch('/api/sync', { cache: 'no-store' });
           if (syncRes.ok) {
@@ -1105,36 +1120,25 @@
           }
         } catch(e) {}
 
-        // 3. Tenta carregar diretamente do GitHub Raw (dados permanentes sem cache)
-        try {
-          const rawUrl = 'https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/students.json?_=' + Date.now();
-          const rawRes = await fetch(rawUrl, { cache: 'no-store' });
-          if (rawRes.ok) {
-            const rawJson = await rawRes.json();
-            if (rawJson && Array.isArray(rawJson.students) && rawJson.students.length > 0) {
-              applyCloudData({
-                students: rawJson.students,
-                deletedStudentIds: rawJson.deletedStudentIds || []
-              });
-              return;
+        // 4. Fallback emergencial apenas quando o armazenamento local ainda está vazio (primeiro acesso offline)
+        const existingLocal = (() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]'); } catch(e) { return []; }
+        })();
+        if (!Array.isArray(existingLocal) || existingLocal.length === 0) {
+          try {
+            const res = await fetch('./assets/data/students.json?_=' + Date.now(), { cache: 'no-store' });
+            if (res.ok) {
+              const json = await res.json();
+              if (json && Array.isArray(json.students) && json.students.length > 0) {
+                applyCloudData({
+                  students: json.students,
+                  deletedStudentIds: json.deletedStudentIds || []
+                });
+                return;
+              }
             }
-          }
-        } catch(e) {}
-
-        // 4. Tenta carregar assets/data/students.json diretamente (CDN/Vercel)
-        try {
-          const res = await fetch('./assets/data/students.json?_=' + Date.now(), { cache: 'no-store' });
-          if (res.ok) {
-            const json = await res.json();
-            if (json && Array.isArray(json.students)) {
-              applyCloudData({
-                students: json.students,
-                deletedStudentIds: json.deletedStudentIds || []
-              });
-              return;
-            }
-          }
-        } catch(e) {}
+          } catch(e) {}
+        }
       } finally {
         await pullStudentRolesFromFirebase().catch(() => {});
       }
@@ -1524,10 +1528,10 @@
       const id = String(raw || '').trim();
       if (!id) return;
       idSet.add(id);
-      const m = id.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+      const m = id.match(/^(?:quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)|legacy_(.+?)_[a-z0-9]+)_(\d{12,})$/);
       if (m) {
-        const owner = m[1].toLowerCase().trim();
-        const ts = Number(m[3]);
+        const owner = (m[1] || m[3] || '').toLowerCase().trim();
+        const ts = Number(m[4]);
         if (owner && !isNaN(ts)) {
           if (!tombstonesByOwner.has(owner)) tombstonesByOwner.set(owner, []);
           tombstonesByOwner.get(owner).push(ts);
@@ -1562,6 +1566,22 @@
       }
       return item;
     });
+  }
+
+  function getScoreIdPriority(id) {
+    const s = String(id || '').trim();
+    if (!s) return 0;
+    if (s.startsWith('legacy_')) return 1;
+    if (s.startsWith('quiz_rec_') || s.startsWith('quiz_std_') || s.startsWith('quiz_scans_') || s.startsWith('quiz_scanp_')) return 2;
+    return 3;
+  }
+
+  function buildDeterministicScoreId(ownerId, item) {
+    if (item && item.id) return String(item.id).trim();
+    const cleanOwner = String(ownerId || 'anon').trim() || 'anon';
+    const beltNorm = normalizeBelt(item && item.beltLevel, item && item.beltKyu).replace(/[^a-z0-9]/g, '') || 'all';
+    const ts = new Date((item && (item.date || item.correctedAt)) || 0).getTime() || Date.now();
+    return `legacy_${cleanOwner}_${beltNorm}_${ts}`;
   }
 
   function deduplicateQuizSubmissions(list) {
@@ -1627,7 +1647,7 @@
     if (Array.isArray(rawLocal) && rawLocal.length > 0) {
       const sanitized = deduplicateQuizSubmissions(rawLocal);
       if (sanitized.length !== rawLocal.length) {
-        safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(sanitized.slice(0, 500)));
+        safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(trimQuizSubmissions(sanitized, 2000, 200)));
       }
     }
   } catch(e) {}
@@ -1638,44 +1658,24 @@
       const deletedSet = new Set(deletedSubIds);
       let fetchedSubs = null;
 
-      // 1. Tenta endpoint dedicado /api/submission-commit (GitHub API)
-      try {
-        const res = await fetch('/api/submission-commit', { cache: 'no-store' });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.success && json.data) {
-            if (Array.isArray(json.data.quiz_submissions) && json.data.quiz_submissions.length > 0) {
-              fetchedSubs = json.data.quiz_submissions;
-            }
-            if (Array.isArray(json.data.deletedQuizSubIds)) {
-              json.data.deletedQuizSubIds.forEach(id => deletedSet.add(id));
-            }
-            if (json.data.kyu_ranking_reset_at) {
-              const localReset = localStorage.getItem('tkst_kyu_ranking_reset_at');
-              if (!localReset || new Date(json.data.kyu_ranking_reset_at) > new Date(localReset)) {
-                localStorage.setItem('tkst_kyu_ranking_reset_at', json.data.kyu_ranking_reset_at);
-              }
-            }
-          }
-        }
-      } catch(e) {}
-
-      // 2. Tenta carregar diretamente do GitHub Raw (dados permanentes sem cache)
-      if (!fetchedSubs) {
+      // 1. Fonte oficial primária: Firebase sync_state
+      const fbUrl = getEffectiveFirebaseUrl();
+      if (fbUrl) {
         try {
-          const rawUrl = 'https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/submissions.json?_=' + Date.now();
-          const rawRes = await fetch(rawUrl, { cache: 'no-store' });
-          if (rawRes.ok) {
-            const rawJson = await rawRes.json();
-            if (rawJson && Array.isArray(rawJson.quiz_submissions) && rawJson.quiz_submissions.length > 0) {
-              fetchedSubs = rawJson.quiz_submissions;
-              if (Array.isArray(rawJson.deletedQuizSubIds)) {
-                rawJson.deletedQuizSubIds.forEach(id => deletedSet.add(id));
+          const fbRes = await fetch(`${fbUrl}/sync_state.json?_=${Date.now()}`, { cache: 'no-store' });
+          if (fbRes.ok) {
+            const fbJson = await fbRes.json();
+            if (fbJson && typeof fbJson === 'object') {
+              if (Array.isArray(fbJson.quiz_submissions) && fbJson.quiz_submissions.length > 0) {
+                fetchedSubs = fbJson.quiz_submissions;
               }
-              if (rawJson.kyu_ranking_reset_at) {
+              if (Array.isArray(fbJson.deletedQuizSubIds)) {
+                fbJson.deletedQuizSubIds.forEach(id => deletedSet.add(id));
+              }
+              if (fbJson.kyu_ranking_reset_at) {
                 const localReset = localStorage.getItem('tkst_kyu_ranking_reset_at');
-                if (!localReset || new Date(rawJson.kyu_ranking_reset_at) > new Date(localReset)) {
-                  localStorage.setItem('tkst_kyu_ranking_reset_at', rawJson.kyu_ranking_reset_at);
+                if (!localReset || new Date(fbJson.kyu_ranking_reset_at) > new Date(localReset)) {
+                  localStorage.setItem('tkst_kyu_ranking_reset_at', fbJson.kyu_ranking_reset_at);
                 }
               }
             }
@@ -1683,21 +1683,23 @@
         } catch(e) {}
       }
 
-      // 3. Tenta carregar assets/data/submissions.json diretamente (CDN/Vercel)
+      // 2. Fallback secundário: endpoint /api/submission-commit
       if (!fetchedSubs) {
         try {
-          const res = await fetch('./assets/data/submissions.json?_=' + Date.now(), { cache: 'no-store' });
+          const res = await fetch('/api/submission-commit', { cache: 'no-store' });
           if (res.ok) {
             const json = await res.json();
-            if (json && Array.isArray(json.quiz_submissions)) {
-              fetchedSubs = json.quiz_submissions;
-              if (Array.isArray(json.deletedQuizSubIds)) {
-                json.deletedQuizSubIds.forEach(id => deletedSet.add(id));
+            if (json && json.success && json.data) {
+              if (Array.isArray(json.data.quiz_submissions) && json.data.quiz_submissions.length > 0) {
+                fetchedSubs = json.data.quiz_submissions;
               }
-              if (json.kyu_ranking_reset_at) {
+              if (Array.isArray(json.data.deletedQuizSubIds)) {
+                json.data.deletedQuizSubIds.forEach(id => deletedSet.add(id));
+              }
+              if (json.data.kyu_ranking_reset_at) {
                 const localReset = localStorage.getItem('tkst_kyu_ranking_reset_at');
-                if (!localReset || new Date(json.kyu_ranking_reset_at) > new Date(localReset)) {
-                  localStorage.setItem('tkst_kyu_ranking_reset_at', json.kyu_ranking_reset_at);
+                if (!localReset || new Date(json.data.kyu_ranking_reset_at) > new Date(localReset)) {
+                  localStorage.setItem('tkst_kyu_ranking_reset_at', json.data.kyu_ranking_reset_at);
                 }
               }
             }
@@ -2135,8 +2137,13 @@
         return u.score === score && u.total === total && uBelt === belt && (!isNaN(t) && !isNaN(ut) ? Math.abs(t - ut) <= 60000 : t === ut);
       });
       if (matchIdx === -1) {
-        unique.push({ ...item });
-      } else if (!unique[matchIdx].id && item.id) {
+        const primaryOwner = (Array.isArray(ownerKeys) && ownerKeys[0]) ? ownerKeys[0] : '';
+        const copy = { ...item };
+        if (!copy.id && primaryOwner) {
+          copy.id = buildDeterministicScoreId(primaryOwner, copy);
+        }
+        unique.push(copy);
+      } else if (getScoreIdPriority(item.id) > getScoreIdPriority(unique[matchIdx].id)) {
         unique[matchIdx] = { ...unique[matchIdx], id: item.id };
       }
     });
@@ -5244,6 +5251,15 @@
 
     isKyuCandidate: isKyuCandidate,
     isScoreDeleted: isScoreItemDeleted,
+    getDeletedStudentIds: function() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED) || '[]') || []; } catch(e) { return []; }
+    },
+    getDeletedQuizSubIds: function() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]') || []; } catch(e) { return []; }
+    },
+    getAllProgressMap: function() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS) || '{}') || {}; } catch(e) { return {}; }
+    },
 
     getKyuRankingResetAt: function() {
       return localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
@@ -5365,9 +5381,6 @@
           apiSyncJson,
           apiSubCommitJson,
           apiStudentCommitJson,
-          ghRawSubs,
-          staticSubs,
-          ghRawStudents,
           ntfyText
         ] = await Promise.all([
           fbUrl ? fetchJsonSafe(`${fbUrl}/sync_state.json?_=${bust}`, 5000) : Promise.resolve(null),
@@ -5376,11 +5389,11 @@
           fetchJsonSafe(`/api/sync?_=${bust}`, 4500),
           fetchJsonSafe(`/api/submission-commit?_=${bust}`, 4500),
           fetchJsonSafe(`/api/student-commit?_=${bust}`, 4500),
-          fetchJsonSafe(`https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/submissions.json?_=${bust}`, 4500),
-          fetchJsonSafe(`./assets/data/submissions.json?_=${bust}`, 3500),
-          fetchJsonSafe(`https://raw.githubusercontent.com/albinokira-crypto/tkst-alunos/main/assets/data/students.json?_=${bust}`, 4500),
           fetchTextSafe(`${SYNC_URL}/json?poll=1&since=24h`, 4000)
         ]);
+        const ghRawSubs = null;
+        const staticSubs = null;
+        const ghRawStudents = null;
 
         // 1. Atualiza data de zeramento oficial e tombstones a partir de todas as fontes
         const deletedSubIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]'));

@@ -167,10 +167,10 @@ function extractDeletedScoreMatcher(deletedSubIds) {
     const id = String(rawId || '').trim();
     if (!id) return;
     deletedIds.add(id);
-    const m = id.match(/^quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)_(\d{12,})$/);
+    const m = id.match(/^(?:quiz_(?:std|rec|scans|scanp)_(.+?)_(\d+)|legacy_(.+?)_[a-z0-9]+)_(\d{12,})$/);
     if (m) {
-      const owner = m[1].toLowerCase().trim();
-      const ts = Number(m[3]);
+      const owner = (m[1] || m[3] || '').toLowerCase().trim();
+      const ts = Number(m[4]);
       if (owner && !isNaN(ts)) {
         if (!tombstonesByOwner.has(owner)) tombstonesByOwner.set(owner, []);
         tombstonesByOwner.get(owner).push(ts);
@@ -194,6 +194,14 @@ function extractDeletedScoreMatcher(deletedSubIds) {
   };
 }
 
+function getScoreIdPriority(id) {
+  const s = String(id || '').trim();
+  if (!s) return 0;
+  if (s.startsWith('legacy_')) return 1;
+  if (s.startsWith('quiz_rec_') || s.startsWith('quiz_std_') || s.startsWith('quiz_scans_') || s.startsWith('quiz_scanp_')) return 2;
+  return 3;
+}
+
 function mergeScoresList(arrA, arrB, deletedSubIds = [], ownerKeys = []) {
   const isDeletedScore = extractDeletedScoreMatcher(deletedSubIds);
   const combined = [...(Array.isArray(arrA) ? arrA : []), ...(Array.isArray(arrB) ? arrB : [])];
@@ -215,7 +223,7 @@ function mergeScoresList(arrA, arrB, deletedSubIds = [], ownerKeys = []) {
     });
     if (matchIdx === -1) {
       unique.push({ ...item });
-    } else if (!unique[matchIdx].id && item.id) {
+    } else if (getScoreIdPriority(item.id) > getScoreIdPriority(unique[matchIdx].id)) {
       unique[matchIdx] = { ...unique[matchIdx], id: item.id };
     }
   }
