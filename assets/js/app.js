@@ -168,7 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.61';
+  const APP_DISPLAY_VERSION = 'V-3.62';
+  const APP_BUILD_NUMBER = 362;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -231,12 +232,25 @@ function bootTkstApp() {
   }
   let _pendingServerVersion = '';
 
+  function isServerVersionNewer(vData) {
+    if (!vData || !vData.version) return false;
+    const srvBuild = Number(vData.build || 0);
+    if (srvBuild > 0) return srvBuild > APP_BUILD_NUMBER;
+    const parseVer = (s) => {
+      const m = String(s || '').match(/(\d+)\.(\d+)/);
+      return m ? [Number(m[1]), Number(m[2])] : [0, 0];
+    };
+    const [sMaj, sMin] = parseVer(vData.version);
+    const [aMaj, aMin] = parseVer(APP_DISPLAY_VERSION);
+    return sMaj > aMaj || (sMaj === aMaj && sMin > aMin);
+  }
+
   function updateVersionNoticeButtons(newVersion = '') {
     _pendingServerVersion = newVersion || '';
     const headerBtn = document.getElementById('headerUpdateNoticeBtn');
     const headerLabel = document.getElementById('headerUpdateNoticeLabel');
     if (headerBtn) {
-      if (_pendingServerVersion && _pendingServerVersion !== APP_DISPLAY_VERSION) {
+      if (_pendingServerVersion) {
         if (headerLabel) {
           headerLabel.textContent = `Atualizar ${_pendingServerVersion}`;
         }
@@ -246,9 +260,14 @@ function bootTkstApp() {
         headerBtn.style.display = 'none';
       }
     }
-    if (appVersionBadgeEl && _pendingServerVersion && _pendingServerVersion !== APP_DISPLAY_VERSION) {
-      appVersionBadgeEl.innerHTML = `<span style="color: var(--accent-gold); font-weight: 800;">🔄 ${_pendingServerVersion}</span>`;
-      appVersionBadgeEl.title = `Nova versão ${_pendingServerVersion} disponível! Toque para atualizar.`;
+    if (appVersionBadgeEl) {
+      if (_pendingServerVersion) {
+        appVersionBadgeEl.innerHTML = `<span style="color: var(--accent-gold); font-weight: 800;">🔄 ${_pendingServerVersion}</span>`;
+        appVersionBadgeEl.title = `Nova versão ${_pendingServerVersion} disponível! Toque para atualizar.`;
+      } else {
+        appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
+        appVersionBadgeEl.title = `Versão atual ${APP_DISPLAY_VERSION}. Toque para atualizar e limpar cache.`;
+      }
     }
   }
 
@@ -334,7 +353,7 @@ function bootTkstApp() {
       const vRes = await fetch('./assets/data/version.json?_=' + nowTs, { cache: 'no-store' });
       if (vRes.ok) {
         const vData = await vRes.json();
-        if (vData && vData.version && vData.version !== APP_DISPLAY_VERSION) {
+        if (isServerVersionNewer(vData)) {
           console.log('[Auto-Update] Nova versão disponível:', vData.version, 'Versão atual:', APP_DISPLAY_VERSION);
 
           updateVersionNoticeButtons(vData.version);
