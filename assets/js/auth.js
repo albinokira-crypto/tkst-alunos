@@ -2232,7 +2232,7 @@
       if (fbUrl) {
         try {
           const fbCtrl = new AbortController();
-          const fbTid = setTimeout(() => fbCtrl.abort(), 7000);
+          const fbTid = setTimeout(() => fbCtrl.abort(), 12000);
           const fbRes = await fetch(`${fbUrl}/sync_state.json`, {
             method: 'PUT',
             headers: getClientAuthHeaders(),
@@ -2389,6 +2389,36 @@
     return { quizMistakes: activeMistakes, masteredMistakes: compactMastered };
   }
 
+  function mergeQuizScoresArrays(arrA, arrB, ownerKeys = [], deletedSubIds = null) {
+    const isDeletedScore = buildDeletedScoreMatcher(deletedSubIds);
+    const combined = [
+      ...(Array.isArray(arrA) ? arrA : []),
+      ...(Array.isArray(arrB) ? arrB : [])
+    ];
+    if (combined.length === 0) return [];
+    const unique = [];
+    combined.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      if (isDeletedScore(item, ownerKeys)) return;
+      const score = typeof item.score === 'number' ? item.score : (Number(item.score) || 0);
+      const total = typeof item.total === 'number' ? item.total : (Number(item.total) || 10);
+      const belt = normalizeBelt(item.beltLevel, item.beltKyu);
+      const t = new Date(item.date || item.correctedAt || 0).getTime() || 0;
+      const matchIdx = unique.findIndex(u => {
+        if (u.id && item.id && String(u.id) === String(item.id)) return true;
+        const uBelt = normalizeBelt(u.beltLevel, u.beltKyu);
+        const ut = new Date(u.date || u.correctedAt || 0).getTime() || 0;
+        return u.score === score && u.total === total && uBelt === belt && Math.abs(t - ut) <= 60000;
+      });
+      if (matchIdx === -1) {
+        unique.push({ ...item, score, total });
+      } else if ((!unique[matchIdx].id && item.id) || (String(unique[matchIdx].id || '').startsWith('legacy_') && item.id && !String(item.id).startsWith('legacy_'))) {
+        unique[matchIdx] = { ...unique[matchIdx], id: item.id };
+      }
+    });
+    return unique;
+  }
+
   function mergeProgressMaps(localProg, cloudProg, deletedSubIds = null) {
     const base = (localProg && typeof localProg === 'object') ? { ...localProg } : {};
     Object.keys(base).forEach(uid => {
@@ -2451,7 +2481,7 @@
     if (Array.isArray(cloudData.deletedStudentIds)) {
       const mergedDeleted = Array.from(new Set([...localDeleted, ...cloudData.deletedStudentIds]));
       if (mergedDeleted.length !== localDeleted.length) {
-        localStorage.setItem(STORAGE_KEY_DELETED, JSON.stringify(mergedDeleted));
+        safeLocalStorageSet(STORAGE_KEY_DELETED, JSON.stringify(mergedDeleted));
         localDeleted = mergedDeleted;
         changed = true;
       }
@@ -2462,7 +2492,7 @@
     if (Array.isArray(cloudData.deletedQuizIds)) {
       const mergedDelQuizzes = Array.from(new Set([...localDeletedQuizzes, ...cloudData.deletedQuizIds]));
       if (mergedDelQuizzes.length !== localDeletedQuizzes.length) {
-        localStorage.setItem(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(mergedDelQuizzes));
+        safeLocalStorageSet(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(mergedDelQuizzes));
         localDeletedQuizzes = mergedDelQuizzes;
         changed = true;
       }
@@ -2473,7 +2503,7 @@
     if (Array.isArray(cloudData.deletedQuizSubIds)) {
       const mergedDelSubs = Array.from(new Set([...localDeletedSubIds, ...cloudData.deletedQuizSubIds]));
       if (mergedDelSubs.length !== localDeletedSubIds.length) {
-        localStorage.setItem(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(mergedDelSubs));
+        safeLocalStorageSet(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(mergedDelSubs));
         localDeletedSubIds = mergedDelSubs;
         changed = true;
       }
@@ -2639,7 +2669,7 @@
       const localStr = localStorage.getItem(STORAGE_KEY_STUDENTS);
       const newStr = JSON.stringify(finalStudents);
       if (localStr !== newStr) {
-        localStorage.setItem(STORAGE_KEY_STUDENTS, newStr);
+        safeLocalStorageSet(STORAGE_KEY_STUDENTS, newStr);
         changed = true;
       }
 
@@ -2648,7 +2678,7 @@
       if (currentUser) {
         const freshUser = finalStudents.find(s => s.id === currentUser.id || s.username === currentUser.username);
         if (freshUser && JSON.stringify(freshUser) !== JSON.stringify(currentUser)) {
-          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(freshUser));
+          safeLocalStorageSet(STORAGE_KEY_USER, JSON.stringify(freshUser));
           window.dispatchEvent(new CustomEvent('tkst_user_changed', { detail: freshUser }));
           changed = true;
         }
@@ -2737,23 +2767,33 @@
       } catch (e) {}
     }
 
-    // 6. Sync Quiz Submissions (Filter out tombstoned deleted tests)
+    // 6. Sync Quiz Submissions (Filter out tombstoned deleted tests, preserving compacted details)
     if (Array.isArray(cloudData.quiz_submissions)) {
       const localSubs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS)) || [];
       const subMap = new Map();
-      localSubs.forEach(s => {
-        if (!localDeletedSubIds.includes(s.id)) {
-          const { details, ...lightweight } = s || {};
-          subMap.set(s.id, lightweight);
+      const putCompactSub = (s) => {
+        if (!s || !s.id || localDeletedSubIds.includes(s.id)) return;
+        const nextItem = Array.isArray(s.details) && s.details.length > 0
+          ? { ...s, details: compactQuizDetailsArray(s.details) }
+          : s;
+        const prev = subMap.get(s.id);
+        if (!prev) {
+          subMap.set(s.id, nextItem);
+        } else {
+          const prevHas = Array.isArray(prev.details) && prev.details.length > 0;
+          const nextHas = Array.isArray(nextItem.details) && nextItem.details.length > 0;
+          if (!prevHas && nextHas) {
+            subMap.set(s.id, { ...prev, ...nextItem });
+          } else if (prevHas && !nextHas) {
+            subMap.set(s.id, { ...nextItem, details: prev.details });
+          } else {
+            subMap.set(s.id, nextItem);
+          }
         }
-      });
-      cloudData.quiz_submissions.forEach(s => {
-        if (!localDeletedSubIds.includes(s.id)) {
-          const { details, ...lightweight } = s || {};
-          subMap.set(s.id, lightweight);
-        }
-      });
-      const mergedSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 2000, 200);
+      };
+      localSubs.forEach(putCompactSub);
+      cloudData.quiz_submissions.forEach(putCompactSub);
+      const mergedSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 1200, 200);
       const newSubsStr = JSON.stringify(mergedSubs);
       if (localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) !== newSubsStr) {
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, newSubsStr);
@@ -3130,7 +3170,7 @@
       if (fbUrl) {
         try {
           const fbController = new AbortController();
-          const fbTimeout = setTimeout(() => fbController.abort(), 3500);
+          const fbTimeout = setTimeout(() => fbController.abort(), 12000);
           const fbRes = await fetch(fbUrl + '/sync_state.json', { cache: 'no-store', signal: fbController.signal });
           clearTimeout(fbTimeout);
           if (fbRes.ok) {
@@ -5793,16 +5833,17 @@
     normalizeBelt: normalizeBelt,
 
     scanAndSyncAllSimuladoScores: async function() {
-      const fetchJsonSafe = async (url, timeoutMs = 4500) => {
+      const fetchJsonMeta = async (url, timeoutMs = 9000) => {
         try {
           const ctrl = new AbortController();
           const tid = setTimeout(() => ctrl.abort(), timeoutMs);
           const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
           clearTimeout(tid);
-          if (!res.ok) return null;
-          return await res.json();
+          if (!res.ok) return { ok: false, data: null };
+          const data = await res.json().catch(() => null);
+          return { ok: true, data };
         } catch(e) {
-          return null;
+          return { ok: false, data: null };
         }
       };
 
@@ -5822,36 +5863,82 @@
       const normName = (v) => (v || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 
       try {
-        const beforeSubsRaw = localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]';
-        const beforeSubsList = deduplicateQuizSubmissions(JSON.parse(beforeSubsRaw) || []);
+        let beforeSubsList = [];
+        try {
+          const beforeSubsRaw = localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]';
+          beforeSubsList = deduplicateQuizSubmissions(JSON.parse(beforeSubsRaw) || []);
+        } catch(e) { beforeSubsList = []; }
+
         const fbUrl = getEffectiveFirebaseUrl();
         const bust = Date.now();
+        const noopMeta = Promise.resolve({ ok: false, data: null });
 
         const [
-          fbSyncState,
-          fbCorrected,
-          fbCorrectedDeleted,
-          apiSyncJson,
-          apiSubCommitJson,
-          apiStudentCommitJson,
+          fbStudentsMeta,
+          fbRolesMeta,
+          fbProgressMeta,
+          fbSubsMeta,
+          fbDelSubsMeta,
+          fbDelStudentsMeta,
+          fbResetMeta,
+          fbPausedMeta,
+          fbPausedAtMeta,
+          fbPauseUpdMeta,
+          fbCorrectedMeta,
+          fbCorrectedDelMeta,
+          apiSubCommitMeta,
+          apiStudentCommitMeta,
           ntfyText
         ] = await Promise.all([
-          fbUrl ? fetchJsonSafe(`${fbUrl}/sync_state.json?_=${bust}`, 5000) : Promise.resolve(null),
-          fbUrl ? fetchJsonSafe(`${fbUrl}/corrected_exams.json?_=${bust}`, 5000) : Promise.resolve(null),
-          fbUrl ? fetchJsonSafe(`${fbUrl}/corrected_exams_deleted.json?_=${bust}`, 4000) : Promise.resolve(null),
-          fetchJsonSafe(`/api/sync?_=${bust}`, 4500),
-          fetchJsonSafe(`/api/submission-commit?_=${bust}`, 4500),
-          fetchJsonSafe(`/api/student-commit?_=${bust}`, 4500),
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/students.json?_=${bust}`, 9000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/student_roles.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/progress.json?_=${bust}`, 9000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/quiz_submissions.json?_=${bust}`, 9500) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/deletedQuizSubIds.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/deletedStudentIds.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/kyu_ranking_reset_at.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/kyu_ranking_paused.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/kyu_ranking_paused_at.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/sync_state/kyu_ranking_pause_updated_at.json?_=${bust}`, 6000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/corrected_exams.json?_=${bust}`, 7000) : noopMeta,
+          fbUrl ? fetchJsonMeta(`${fbUrl}/corrected_exams_deleted.json?_=${bust}`, 6000) : noopMeta,
+          fetchJsonMeta(`/api/submission-commit?_=${bust}`, 5500),
+          fetchJsonMeta(`/api/student-commit?_=${bust}`, 5500),
           fetchTextSafe(`${SYNC_URL}/json?poll=1&since=24h`, 4000)
         ]);
-        const ghRawSubs = null;
-        const staticSubs = null;
-        const ghRawStudents = null;
 
-        // 1. Atualiza data de zeramento oficial e tombstones a partir de todas as fontes
-        const deletedSubIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS) || '[]'));
-        const deletedStudentIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED) || '[]'));
-        const deletedCorrectedIds = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_CORRECTED) || '[]'));
+        const fbSyncState = {
+          students: Array.isArray(fbStudentsMeta.data) ? fbStudentsMeta.data : null,
+          student_roles: (fbRolesMeta.data && typeof fbRolesMeta.data === 'object') ? fbRolesMeta.data : null,
+          progress: (fbProgressMeta.data && typeof fbProgressMeta.data === 'object') ? fbProgressMeta.data : null,
+          quiz_submissions: Array.isArray(fbSubsMeta.data) ? fbSubsMeta.data : null,
+          deletedQuizSubIds: Array.isArray(fbDelSubsMeta.data) ? fbDelSubsMeta.data : null,
+          deletedStudentIds: Array.isArray(fbDelStudentsMeta.data) ? fbDelStudentsMeta.data : null,
+          kyu_ranking_reset_at: (fbResetMeta.data && fbResetMeta.data !== 'null') ? fbResetMeta.data : null,
+          kyu_ranking_paused: Boolean(fbPausedMeta.data),
+          kyu_ranking_paused_at: (fbPausedAtMeta.data && fbPausedAtMeta.data !== 'null') ? fbPausedAtMeta.data : null,
+          kyu_ranking_pause_updated_at: Number(fbPauseUpdMeta.data || 0)
+        };
+        const fbCorrected = fbCorrectedMeta.data;
+        const fbCorrectedDeleted = fbCorrectedDelMeta.data;
+        const apiSubCommitJson = apiSubCommitMeta.data;
+        const apiStudentCommitJson = apiStudentCommitMeta.data;
+
+        const cloudReachable = Boolean(
+          fbStudentsMeta.ok || fbSubsMeta.ok || fbProgressMeta.ok ||
+          apiSubCommitMeta.ok || apiStudentCommitMeta.ok
+        );
+
+        // 1. Atualiza data de zeramento oficial, pausa e tombstones a partir de todas as fontes
+        const parseIdsArr = (key) => {
+          try {
+            const p = JSON.parse(localStorage.getItem(key) || '[]');
+            return Array.isArray(p) ? p.filter(Boolean) : [];
+          } catch(e) { return []; }
+        };
+        const deletedSubIds = new Set(parseIdsArr(STORAGE_KEY_DELETED_QUIZ_SUBS));
+        const deletedStudentIds = new Set(parseIdsArr(STORAGE_KEY_DELETED));
+        const deletedCorrectedIds = new Set(parseIdsArr(STORAGE_KEY_DELETED_CORRECTED));
 
         let latestResetIso = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
         let rankingResetTime = latestResetIso ? new Date(latestResetIso).getTime() : 0;
@@ -5867,16 +5954,18 @@
 
         [
           fbSyncState,
-          apiSyncJson && apiSyncJson.data,
-          apiSubCommitJson && apiSubCommitJson.data,
-          ghRawSubs,
-          staticSubs
+          apiSubCommitJson && apiSubCommitJson.data
         ].forEach(src => {
           if (!src || typeof src !== 'object') return;
           considerResetIso(src.kyu_ranking_reset_at);
+          applySyncedKyuPauseState(src);
           if (Array.isArray(src.deletedQuizSubIds)) src.deletedQuizSubIds.forEach(id => id && deletedSubIds.add(id));
           if (Array.isArray(src.deletedStudentIds)) src.deletedStudentIds.forEach(id => id && deletedStudentIds.add(id));
         });
+
+        if (fbSyncState.student_roles) {
+          applyStudentRolesMap(fbSyncState.student_roles);
+        }
 
         if (fbCorrectedDeleted && typeof fbCorrectedDeleted === 'object') {
           Object.keys(fbCorrectedDeleted).forEach(k => {
@@ -5885,15 +5974,21 @@
         }
 
         if (latestResetIso) {
-          localStorage.setItem('tkst_kyu_ranking_reset_at', latestResetIso);
+          safeLocalStorageSet('tkst_kyu_ranking_reset_at', latestResetIso);
         }
-        localStorage.setItem(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(Array.from(deletedSubIds)));
-        localStorage.setItem(STORAGE_KEY_DELETED, JSON.stringify(Array.from(deletedStudentIds)));
-        localStorage.setItem(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(Array.from(deletedCorrectedIds)));
+        safeLocalStorageSet(STORAGE_KEY_DELETED_QUIZ_SUBS, JSON.stringify(Array.from(deletedSubIds)));
+        safeLocalStorageSet(STORAGE_KEY_DELETED, JSON.stringify(Array.from(deletedStudentIds)));
+        safeLocalStorageSet(STORAGE_KEY_DELETED_CORRECTED, JSON.stringify(Array.from(deletedCorrectedIds)));
 
         // 2. Mescla lista completa de alunos preservando a união de quizScores e o cargo mais recente
         const storedRolesMap = (() => {
           try { return JSON.parse(localStorage.getItem(STORAGE_KEY_ROLES) || '{}') || {}; } catch(e) { return {}; }
+        })();
+        const localStudentsArr = (() => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+          } catch(e) { return []; }
         })();
         const studentMap = new Map();
         const mergeStudentsSource = (arr) => {
@@ -5918,11 +6013,9 @@
           });
         };
 
-        mergeStudentsSource(JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS) || '[]'));
-        mergeStudentsSource(fbSyncState && fbSyncState.students);
-        mergeStudentsSource(apiSyncJson && apiSyncJson.data && apiSyncJson.data.students);
+        mergeStudentsSource(localStudentsArr);
+        mergeStudentsSource(fbSyncState.students);
         mergeStudentsSource(apiStudentCommitJson && apiStudentCommitJson.data && apiStudentCommitJson.data.students);
-        mergeStudentsSource(ghRawStudents && ghRawStudents.students);
 
         studentMap.forEach((st, sid) => {
           const rec = storedRolesMap[sid];
@@ -5956,14 +6049,11 @@
             deletedSubIds
           );
         } catch(e) { mergedProgress = {}; }
-        if (fbSyncState && fbSyncState.progress) {
+        if (fbSyncState.progress) {
           mergedProgress = mergeProgressMaps(mergedProgress, fbSyncState.progress, deletedSubIds);
         }
-        if (apiSyncJson && apiSyncJson.data && apiSyncJson.data.progress) {
-          mergedProgress = mergeProgressMaps(mergedProgress, apiSyncJson.data.progress, deletedSubIds);
-        }
 
-        // 4. Mescla todas as submissões de simulados conhecidas
+        // 4. Mescla todas as submissões de simulados conhecidas (preservando detalhes compactados)
         const subMap = new Map();
         const addSubIfValid = (s) => {
           if (!s || !s.id || deletedSubIds.has(s.id)) return;
@@ -5971,17 +6061,32 @@
           if (rankingResetTime > 0 && !isNaN(dt) && dt <= rankingResetTime && isKyuCandidate(s.studentBelt, s.studentKyu, '', s.studentUsername)) {
             return;
           }
-          const { details, ...lightweight } = s;
-          subMap.set(s.id, lightweight);
+          const compacted = (Array.isArray(s.details) && s.details.length > 0)
+            ? { ...s, details: compactQuizDetailsArray(s.details) }
+            : s;
+          const prev = subMap.get(s.id);
+          if (!prev) {
+            subMap.set(s.id, compacted);
+          } else {
+            const prevHas = Array.isArray(prev.details) && prev.details.length > 0;
+            const nextHas = Array.isArray(compacted.details) && compacted.details.length > 0;
+            if (!prevHas && nextHas) {
+              subMap.set(s.id, { ...prev, ...compacted });
+            } else if (prevHas && !nextHas) {
+              subMap.set(s.id, { ...compacted, details: prev.details });
+            } else {
+              subMap.set(s.id, compacted);
+            }
+          }
         };
 
-        (JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]') || []).forEach(addSubIfValid);
+        try {
+          const localSubsArr = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]');
+          if (Array.isArray(localSubsArr)) localSubsArr.forEach(addSubIfValid);
+        } catch(e) {}
         [
-          fbSyncState && fbSyncState.quiz_submissions,
-          apiSyncJson && apiSyncJson.data && apiSyncJson.data.quiz_submissions,
-          apiSubCommitJson && apiSubCommitJson.data && apiSubCommitJson.data.quiz_submissions,
-          ghRawSubs && ghRawSubs.quiz_submissions,
-          staticSubs && staticSubs.quiz_submissions
+          fbSyncState.quiz_submissions,
+          apiSubCommitJson && apiSubCommitJson.data && apiSubCommitJson.data.quiz_submissions
         ].forEach(arr => {
           if (Array.isArray(arr)) arr.forEach(addSubIfValid);
         });
@@ -6160,7 +6265,7 @@
           }
         });
 
-        const finalSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 2000, 200);
+        const finalSubs = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(subMap.values())), 1200, 200);
         const deletedArr = Array.from(deletedSubIds);
 
         // Compara somente submissões Kyu elegíveis válidas após a deduplicação final
@@ -6187,8 +6292,8 @@
 
         safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(finalSubs));
         safeLocalStorageSet(STORAGE_KEY_PROGRESS, JSON.stringify(mergedProgress));
-        if (allStudents.length > 0 && (newlyComputedCount > 0 || updatedStudentProfiles)) {
-          localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
+        if (allStudents.length > 0 && (newlyComputedCount > 0 || updatedStudentProfiles || allStudents.length !== localStudentsArr.length)) {
+          safeLocalStorageSet(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
           this._cachedStudents = null;
           this._cachedStudentsRaw = null;
         }
@@ -6198,17 +6303,24 @@
         this._cachedSubsDelRaw = null;
 
         if (newlyComputedCount > 0 || updatedStudentProfiles) {
-          pushQuizSubmissionsToServer(finalSubs, deletedArr);
+          pushQuizSubmissionsToServer(finalSubs, deletedArr).catch(() => {});
           if (updatedStudentProfiles && allStudents.length > 0) {
-            pushStudentsToServer(allStudents, Array.from(deletedStudentIds));
+            pushStudentsToServer(allStudents, Array.from(deletedStudentIds)).catch(() => {});
           }
-          pushToCloud();
+          if (fbUrl) {
+            fetch(`${fbUrl}/sync_state/quiz_submissions.json`, {
+              method: 'PUT',
+              headers: getClientAuthHeaders(),
+              body: JSON.stringify(finalSubs)
+            }).catch(() => {});
+          }
+          pushToCloud().catch(() => {});
         }
 
         window.dispatchEvent(new CustomEvent('tkst_submissions_updated', { detail: finalSubs }));
 
         return {
-          success: true,
+          success: cloudReachable,
           recoveredCount: newlyComputedCount,
           totalSubmissions: finalSubs.length
         };

@@ -3,6 +3,7 @@
 // Protegido por Token de Sessão HMAC-SHA256
 
 import { getCorsHeaders, verifyAuth, sanitizeStudent } from './_auth.js';
+import { mergeQuizSubmissionsLists } from './_firebase.js';
 
 const DEFAULT_DOJOS = [
   'TKST Santo Aleixo',
@@ -30,10 +31,6 @@ export async function onRequestGet(context) {
     success: true,
     timestamp: Date.now(),
     data: inMemoryState,
-    dojos: inMemoryState.dojos || DEFAULT_DOJOS,
-    custom_quiz_bank: inMemoryState.custom_quiz_bank || [],
-    edited_quiz_questions: inMemoryState.edited_quiz_questions || {},
-    generated_exams: inMemoryState.generated_exams || {},
     status: 'online'
   }), { status: 200, headers });
 }
@@ -60,6 +57,13 @@ export async function onRequestPost(context) {
       const sanitizedBody = { ...body };
       if (Array.isArray(sanitizedBody.students)) {
         sanitizedBody.students = sanitizedBody.students.map(sanitizeStudent).filter(Boolean);
+      }
+      if (Array.isArray(sanitizedBody.quiz_submissions)) {
+        sanitizedBody.quiz_submissions = mergeQuizSubmissionsLists(
+          inMemoryState.quiz_submissions,
+          sanitizedBody.quiz_submissions,
+          sanitizedBody.deletedQuizSubIds
+        );
       }
       const existingEdited = inMemoryState.edited_quiz_questions || {};
       const newEdited = sanitizedBody.edited_quiz_questions || {};
