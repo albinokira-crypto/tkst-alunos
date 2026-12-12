@@ -168,7 +168,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.60';
+  const APP_DISPLAY_VERSION = 'V-3.61';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1279,11 +1279,39 @@ function bootTkstApp() {
     } catch (e) { }
 
     const user = window.TKST_AUTH.getCurrentUser();
+    let initialTab = 'login';
     if (!user) {
-      if (!window.location.hash) {
-        history.replaceState({ tab: 'login' }, '', '#login');
+      initialTab = 'login';
+    } else {
+      // Preservar aba ativa (via hash da URL ou sessionStorage)
+      initialTab = 'dashboard';
+      const validTabs = ['dashboard', 'admin', 'my-exam', 'katas', 'kumite', 'glossary', 'media', 'quiz', 'philosophy'];
+      const rawHash = (window.location.hash || '').replace(/^#/, '').trim();
+      let savedTab = null;
+      try { savedTab = sessionStorage.getItem('tkst_active_tab'); } catch (e) { }
+
+      if (rawHash && validTabs.includes(rawHash)) {
+        initialTab = rawHash;
+      } else if (savedTab && validTabs.includes(savedTab)) {
+        initialTab = savedTab;
       }
-      switchTab('login');
+
+      if (hasRecoverableQuizSession(user.id)) {
+        initialTab = 'quiz';
+      }
+    }
+
+    try {
+      const rootHash = '#' + initialTab;
+      if (!window.history.state || !window.history.state.__tkstEntry) {
+        history.replaceState({ __tkstExitSentinel: true, tab: user ? 'dashboard' : 'login' }, '', rootHash);
+        history.pushState({ tab: initialTab, albumId: null, subAlbum: null, __tkstEntry: true }, '', rootHash);
+      }
+    } catch (e) { }
+
+    switchTab(initialTab, true);
+
+    if (!user) {
       // Auto open registration modal if accessed via invitation link (?cadastro=1, ?convite=1, ?registro=1, etc.)
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('cadastro') === '1' || urlParams.get('convite') === '1' || urlParams.get('registro') === '1' || urlParams.has('cadastro') || urlParams.has('convite')) {
@@ -1293,28 +1321,6 @@ function bootTkstApp() {
           }
         }, 350);
       }
-    } else {
-      // Preservar aba ativa (via hash da URL ou sessionStorage)
-      let targetTab = 'dashboard';
-      const validTabs = ['dashboard', 'admin', 'my-exam', 'katas', 'kumite', 'glossary', 'media', 'quiz', 'philosophy'];
-      const rawHash = (window.location.hash || '').replace(/^#/, '').trim();
-      let savedTab = null;
-      try { savedTab = sessionStorage.getItem('tkst_active_tab'); } catch (e) { }
-
-      if (rawHash && validTabs.includes(rawHash)) {
-        targetTab = rawHash;
-      } else if (savedTab && validTabs.includes(savedTab)) {
-        targetTab = savedTab;
-      }
-
-      if (hasRecoverableQuizSession(user.id)) {
-        targetTab = 'quiz';
-      }
-
-      if (!window.location.hash || window.location.hash !== '#' + targetTab) {
-        history.replaceState({ tab: targetTab }, '', '#' + targetTab);
-      }
-      switchTab(targetTab);
     }
 
     updateInstallPromptsVisibility();
@@ -1392,7 +1398,81 @@ function bootTkstApp() {
     });
   }
 
-  function switchTab(tabName) {
+  let tkstIgnorePopCount = 0;
+  let tkstPopClosedModalCount = 0;
+  let tkstAllowExit = false;
+
+  function ensureTkstActiveHistoryState() {
+    try {
+      const hash = '#' + (currentTab || 'dashboard');
+      if (!history.state || history.state.__tkstExitSentinel) {
+        history.pushState({ tab: currentTab || 'dashboard', albumId: currentAlbumId, subAlbum: currentSubAlbumName, __tkstEntry: true }, '', hash);
+      }
+    } catch (e) { }
+  }
+
+  function showTkstExitConfirmModal() {
+    let modal = document.getElementById('tkstExitConfirmModal');
+    if (modal) {
+      modal.classList.add('active');
+      modal.style.display = 'flex';
+      return;
+    }
+
+    modal = document.createElement('div');
+    modal.id = 'tkstExitConfirmModal';
+    modal.className = 'modal-overlay active';
+    modal.style.cssText = 'position: fixed; inset: 0; z-index: 10090; background: rgba(5, 7, 12, 0.85); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px;';
+    modal.innerHTML = `
+      <div class="modal-container" style="max-width: 360px; width: 100%; border-radius: 16px; overflow: hidden;">
+        <div class="modal-header" style="padding: 16px 20px;">
+          <h3 style="margin: 0; font-size: 1.05rem;">Sair do TKST Alunos?</h3>
+        </div>
+        <div class="modal-body" style="padding: 18px 20px; text-align: center;">
+          <p style="margin: 0 0 18px; color: #CBD5E1; font-size: 0.9rem; line-height: 1.45;">
+            Você está na tela inicial. Deseja realmente sair do aplicativo?
+          </p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <button type="button" id="tkstExitStayBtn" class="btn btn-secondary" style="width: 100%; justify-content: center; font-weight: 700;">Ficar</button>
+            <button type="button" id="tkstExitLeaveBtn" class="btn btn-danger" style="width: 100%; justify-content: center; font-weight: 700;">Sair</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeExit = (shouldLeave) => {
+      modal.classList.remove('active');
+      modal.style.display = 'none';
+      if (!shouldLeave) ensureTkstActiveHistoryState();
+    };
+
+    document.getElementById('tkstExitStayBtn')?.addEventListener('click', () => closeExit(false));
+    document.getElementById('tkstExitLeaveBtn')?.addEventListener('click', () => {
+      tkstAllowExit = true;
+      closeExit(true);
+      try {
+        history.back();
+        setTimeout(() => { try { window.close(); } catch (e) { } }, 120);
+      } catch (e) { }
+    });
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeExit(false);
+    });
+  }
+
+  function closeTkstExitConfirmModalIfOpen() {
+    const modal = document.getElementById('tkstExitConfirmModal');
+    if (modal && modal.classList.contains('active')) {
+      modal.classList.remove('active');
+      modal.style.display = 'none';
+      ensureTkstActiveHistoryState();
+      return true;
+    }
+    return false;
+  }
+
+  function switchTab(tabName, skipHistoryPush = false) {
     if (currentTab === 'quiz' && quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length && tabName !== 'quiz') {
       if (quizPracticeMode !== 'official') {
         finalizeQuizWithoutPenalty(tabName);
@@ -1434,15 +1514,26 @@ function bootTkstApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     // Push state para o botão voltar do celular funcionar dentro do app
-    const state = { tab: tabName, albumId: currentAlbumId, subAlbum: currentSubAlbumName };
-    const hash = '#' + tabName;
-    if (window.location.hash !== hash) {
-      history.pushState(state, '', hash);
+    if (!skipHistoryPush) {
+      const state = { tab: tabName, albumId: currentAlbumId, subAlbum: currentSubAlbumName, __tkstEntry: true };
+      const hash = '#' + tabName;
+      if (window.location.hash !== hash) {
+        history.pushState(state, '', hash);
+      }
     }
   }
 
   // Listener do botão voltar do Android / iOS
   window.addEventListener('popstate', (e) => {
+    if (tkstAllowExit) return;
+
+    if (tkstIgnorePopCount > 0) {
+      tkstIgnorePopCount--;
+      return;
+    }
+
+    if (closeTkstExitConfirmModalIfOpen()) return;
+
     // 1. Se lightbox de foto/vídeo estiver aberto, fecha o lightbox
     const lightbox = document.getElementById('mediaLightboxModal');
     if (lightbox && lightbox.classList.contains('active')) {
@@ -1464,21 +1555,32 @@ function bootTkstApp() {
       return;
     }
 
-    // 4. Se menu lateral estiver aberto no mobile, fecha
-    const sidebarEl = document.getElementById('sidebar');
-    const backdropEl = document.getElementById('sidebarBackdrop');
-    if (sidebarEl && sidebarEl.classList.contains('open')) {
-      sidebarEl.classList.remove('open');
-      if (backdropEl) backdropEl.classList.remove('active');
+    // 4. Outros modais ativos (de cima pra baixo) e menu lateral mobile
+    if (typeof closeAnyModalForBackButton === 'function' && closeAnyModalForBackButton()) {
+      tkstPopClosedModalCount++;
       return;
     }
 
     const state = e.state;
+    if (state && state.__tkstExitSentinel) {
+      if (currentTab !== 'dashboard' && currentTab !== 'login') {
+        const homeTab = window.TKST_AUTH && window.TKST_AUTH.getCurrentUser() ? 'dashboard' : 'login';
+        switchTab(homeTab, true);
+        ensureTkstActiveHistoryState();
+        return;
+      }
+      showTkstExitConfirmModal();
+      return;
+    }
+
     if (!state) {
       // Estado vazio / inicial: se não estiver no dashboard/login, volta para o dashboard
       if (currentTab !== 'dashboard' && currentTab !== 'login') {
-        switchTab(window.TKST_AUTH && window.TKST_AUTH.getCurrentUser() ? 'dashboard' : 'login');
+        switchTab(window.TKST_AUTH && window.TKST_AUTH.getCurrentUser() ? 'dashboard' : 'login', true);
+        ensureTkstActiveHistoryState();
+        return;
       }
+      showTkstExitConfirmModal();
       return;
     }
 
@@ -1500,12 +1602,7 @@ function bootTkstApp() {
     // Navega para a aba do estado salvo
     const targetTab = state.tab || 'dashboard';
     if (targetTab !== currentTab) {
-      currentTab = targetTab;
-      navLinks.forEach(l => {
-        l.classList.toggle('active', l.getAttribute('data-tab') === targetTab);
-      });
-      renderView(targetTab);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      switchTab(targetTab, true);
     }
   });
 
@@ -21520,6 +21617,206 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       mediaLightboxBody.innerHTML = '';
     }
   }
+
+  function getVisibleFocusOverlays() {
+    const overlays = [];
+    document.querySelectorAll('.modal-overlay.active, #manageKyuRankingModal, #quizExitConfirmModal, #tkstExitConfirmModal, #sidebar.open').forEach(el => {
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      overlays.push(el);
+    });
+    const omr = document.getElementById('examOmrScannerModal');
+    if (omr && (omr.classList.contains('active') || omr.style.display === 'flex')) {
+      if (!overlays.includes(omr)) overlays.push(omr);
+    }
+    return overlays.sort((a, b) => {
+      const za = parseInt(window.getComputedStyle(a).zIndex, 10) || 0;
+      const zb = parseInt(window.getComputedStyle(b).zIndex, 10) || 0;
+      return za - zb;
+    });
+  }
+
+  function closeAnyModalForBackButton() {
+    const manageRank = document.getElementById('manageKyuRankingModal');
+    if (manageRank) {
+      const closeBtn = document.getElementById('manageRankingCloseBtn');
+      if (closeBtn) closeBtn.click();
+      else manageRank.remove();
+      return true;
+    }
+
+    const quizExit = document.getElementById('quizExitConfirmModal');
+    if (quizExit) {
+      const contBtn = document.getElementById('quizExitContinueBtn');
+      if (contBtn) contBtn.click();
+      else quizExit.remove();
+      return true;
+    }
+
+    const videoEl = document.getElementById('videoModal');
+    if (videoEl && videoEl.classList.contains('active')) {
+      videoEl.classList.remove('active');
+      stopModalMedia(videoEl);
+      return true;
+    }
+
+    const omrEl = document.getElementById('examOmrScannerModal');
+    if (omrEl && (omrEl.classList.contains('active') || omrEl.style.display === 'flex')) {
+      if (window.TKST_APP && typeof window.TKST_APP.closeExamOmrModal === 'function') {
+        window.TKST_APP.closeExamOmrModal();
+      } else {
+        omrEl.classList.remove('active');
+        omrEl.style.display = 'none';
+      }
+      return true;
+    }
+
+    const detailEl = document.getElementById('detailModal');
+    if (detailEl && detailEl.classList.contains('active')) {
+      detailEl.removeAttribute('data-prevent-outside-close');
+      detailEl.classList.remove('active');
+      stopModalMedia(detailEl);
+      return true;
+    }
+
+    const adminModalEl = document.getElementById('adminTabModal');
+    if (adminModalEl && adminSubTab) {
+      if (window.TKST_APP && typeof window.TKST_APP.setAdminSubTab === 'function') {
+        window.TKST_APP.setAdminSubTab(null);
+      }
+      return true;
+    }
+
+    const sidebarEl = document.getElementById('sidebar');
+    const backdropEl = document.getElementById('sidebarBackdrop');
+    if (sidebarEl && sidebarEl.classList.contains('open')) {
+      sidebarEl.classList.remove('open');
+      if (backdropEl) backdropEl.classList.remove('active');
+      return true;
+    }
+
+    return false;
+  }
+
+  (function setupGlobalModalScrollLockAndHistory() {
+    const HASH_MANAGED_IDS = new Set(['mediaLightboxModal', 'createAlbumModal', 'adminMediaModal']);
+    let prevOtherDepth = 0;
+    let cleanupTimer = null;
+
+    function sync() {
+      const visible = getVisibleFocusOverlays();
+      const hasAny = visible.length > 0;
+      document.documentElement.classList.toggle('modal-scroll-locked', hasAny);
+      document.body.classList.toggle('modal-scroll-locked', hasAny);
+
+      const otherCount = visible.filter(el => el.id !== 'tkstExitConfirmModal' && !HASH_MANAGED_IDS.has(el.id)).length;
+      if (cleanupTimer) {
+        clearTimeout(cleanupTimer);
+        cleanupTimer = null;
+      }
+
+      if (otherCount > prevOtherDepth) {
+        tkstPopClosedModalCount = 0;
+        try {
+          const st = Object.assign({}, history.state || {}, {
+            tab: currentTab || 'dashboard',
+            __tkstOtherModalDepth: otherCount,
+            __tkstEntry: true
+          });
+          history.pushState(st, '', window.location.hash || ('#' + (currentTab || 'dashboard')));
+        } catch (e) { }
+      } else if (otherCount < prevOtherDepth) {
+        if (tkstPopClosedModalCount > 0) {
+          tkstPopClosedModalCount = Math.max(0, tkstPopClosedModalCount - 1);
+        } else {
+          const curStateDepth = Number((history.state && history.state.__tkstOtherModalDepth) || 0);
+          if (curStateDepth > otherCount) {
+            const delta = curStateDepth - otherCount;
+            cleanupTimer = setTimeout(() => {
+              cleanupTimer = null;
+              const liveDepth = getVisibleFocusOverlays().filter(el => el.id !== 'tkstExitConfirmModal' && !HASH_MANAGED_IDS.has(el.id)).length;
+              const stDepth = Number((history.state && history.state.__tkstOtherModalDepth) || 0);
+              if (stDepth > liveDepth && delta > 0) {
+                tkstIgnorePopCount += 1;
+                history.go(-Math.min(delta, stDepth - liveDepth));
+              }
+            }, 60);
+          }
+        }
+      }
+      prevOtherDepth = otherCount;
+    }
+
+    if (typeof MutationObserver !== 'undefined') {
+      new MutationObserver(sync).observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+    sync();
+
+    document.addEventListener('pointerdown', ensureTkstActiveHistoryState, { passive: true });
+
+    let touchStartY = 0;
+    let touchStartX = 0;
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 1) {
+        touchStartY = e.touches[0].clientY;
+        touchStartX = e.touches[0].clientX;
+      }
+    }, { passive: true });
+
+    function findScrollableInside(target, boundary, dx, dy) {
+      let cur = target instanceof Element ? target : (target && target.parentElement);
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const cs = window.getComputedStyle(cur);
+        const canX = (cs.overflowX === 'auto' || cs.overflowX === 'scroll') && cur.scrollWidth > cur.clientWidth + 1;
+        const canY = (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 1;
+        if (canX && Math.abs(dx) > Math.abs(dy)) return true;
+        if (canY && Math.abs(dy) >= Math.abs(dx)) {
+          const atTop = cur.scrollTop <= 0;
+          const atBottom = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1;
+          if ((dy < 0 && !atTop) || (dy > 0 && !atBottom) || dy === 0) return true;
+        }
+        if (cur === boundary) break;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    document.addEventListener('touchmove', (e) => {
+      const visible = getVisibleFocusOverlays();
+      if (visible.length === 0 || (e.touches && e.touches.length > 1)) return;
+      const top = visible[visible.length - 1];
+      const target = e.target;
+      if (!(target instanceof Node) || !top.contains(target)) {
+        e.preventDefault();
+        return;
+      }
+      if (target instanceof Element && target.closest('input[type="range"], canvas, select, [data-allow-touch]')) return;
+      const curY = e.touches && e.touches[0] ? e.touches[0].clientY : touchStartY;
+      const curX = e.touches && e.touches[0] ? e.touches[0].clientX : touchStartX;
+      if (!findScrollableInside(target, top, touchStartX - curX, touchStartY - curY)) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
+    document.addEventListener('wheel', (e) => {
+      const visible = getVisibleFocusOverlays();
+      if (visible.length === 0) return;
+      const top = visible[visible.length - 1];
+      const target = e.target;
+      if (!(target instanceof Node) || !top.contains(target)) {
+        e.preventDefault();
+        return;
+      }
+      if (!findScrollableInside(target, top, e.deltaX || 0, e.deltaY || 0)) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+  })();
 
   function closeTopmostOverlayOnEscape() {
     // Priority order matches visual z-index stack so closing the video keeps the detail modal open underneath

@@ -1744,6 +1744,7 @@ body.login-view-active .content-body {
   opacity: 0;
   visibility: hidden;
   transition: all var(--transition-normal);
+  overscroll-behavior: contain;
 }
 
 .modal-overlay.active {
@@ -1804,6 +1805,8 @@ body.login-view-active .content-body {
   padding: 20px;
   overflow-y: auto;
   flex: 1;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* ==========================================
@@ -7878,4 +7881,15 @@ body.login-view-active .content-body {
     opacity: 1 !important;
     transform: none !important;
   }
+}
+
+html.modal-scroll-locked,
+body.modal-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+.sidebar {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
