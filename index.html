@@ -29,15 +29,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Favicon & PWA -->
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=362">
-  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=362">
-  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=362">
-  <link rel="manifest" href="manifest.json?v=362">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=363">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=363">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=363">
+  <link rel="manifest" href="manifest.json?v=363">
 
   <!-- Stylesheets -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="assets/css/main.css?v=362">
-  <link rel="stylesheet" href="assets/css/components.css?v=362">
+  <link rel="stylesheet" href="assets/css/main.css?v=363">
+  <link rel="stylesheet" href="assets/css/components.css?v=363">
 
   <!-- Early Session Detector: elimina tela preta removendo login-view-active se já houver sessão -->
   <script>
@@ -1122,19 +1122,19 @@
     </script>
 
     <!-- JavaScript Modules -->
-    <script src="assets/js/data-curriculum.js?v=362"></script>
-    <script src="assets/js/data-katas.js?v=362"></script>
-    <script src="assets/js/data-kumite.js?v=362"></script>
-    <script src="assets/js/data-glossary.js?v=362"></script>
-    <script src="assets/js/data-quiz.js?v=362"></script>
-    <script src="assets/js/shotokan-ai-engine.js?v=362"></script>
-    <script src="assets/js/data-media.js?v=362"></script>
-    <script src="assets/js/data-exams.js?v=362"></script>
-    <script src="assets/js/qr-generator.js?v=362"></script>
-    <script src="assets/js/auth.js?v=362"></script>
-    <script src="assets/js/app.js?v=362"></script>
+    <script src="assets/js/data-curriculum.js?v=363"></script>
+    <script src="assets/js/data-katas.js?v=363"></script>
+    <script src="assets/js/data-kumite.js?v=363"></script>
+    <script src="assets/js/data-glossary.js?v=363"></script>
+    <script src="assets/js/data-quiz.js?v=363"></script>
+    <script src="assets/js/shotokan-ai-engine.js?v=363"></script>
+    <script src="assets/js/data-media.js?v=363"></script>
+    <script src="assets/js/data-exams.js?v=363"></script>
+    <script src="assets/js/qr-generator.js?v=363"></script>
+    <script src="assets/js/auth.js?v=363"></script>
+    <script src="assets/js/app.js?v=363"></script>
 
-    <!-- Fail-Safe Boot Recovery: impede travamento infinito na tela de carregamento se algum script/cache falhar -->
+    <!-- Fail-Safe Boot & CSS Recovery: impede travamento no loader ou tela branca sem CSS -->
     <script>
       (function () {
         async function recoverStuckBoot() {
@@ -1155,6 +1155,23 @@
             window.location.replace(nextUrl.toString());
           } catch (e) { }
         }
+        function isCssMissing() {
+          try {
+            var sheets = Array.from(document.styleSheets || []);
+            var hasMain = sheets.some(function (s) { return s.href && s.href.indexOf('main.css') !== -1 && s.cssRules && s.cssRules.length > 0; });
+            var hasComp = sheets.some(function (s) { return s.href && s.href.indexOf('components.css') !== -1 && s.cssRules && s.cssRules.length > 0; });
+            if (hasMain && hasComp) return false;
+            var bg = getComputedStyle(document.body).backgroundColor;
+            return !bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent' || bg === 'rgb(255, 255, 255)';
+          } catch (e) {
+            return false;
+          }
+        }
+        window.addEventListener('load', function () {
+          setTimeout(function () {
+            if (isCssMissing()) recoverStuckBoot();
+          }, 800);
+        });
         if (typeof window.bootTkstApp !== 'function') {
           recoverStuckBoot();
         } else {
@@ -1193,7 +1210,7 @@
         });
 
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=362', { updateViaCache: 'none' }).then(reg => {
+          navigator.serviceWorker.register('./sw.js?v=363', { updateViaCache: 'none' }).then(reg => {
             try { reg.update(); } catch (e) { }
 
             reg.addEventListener('updatefound', () => {
