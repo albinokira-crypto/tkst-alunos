@@ -1,31 +1,31 @@
-const CACHE_NAME = 'tkst-alunos-v357';
+const CACHE_NAME = 'tkst-alunos-v358';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './sincronizar.html',
-  './assets/css/main.css?v=357',
-  './assets/css/components.css?v=357',
-  './assets/js/data-curriculum.js?v=357',
-  './assets/js/data-katas.js?v=357',
-  './assets/js/data-kumite.js?v=357',
-  './assets/js/data-glossary.js?v=357',
-  './assets/js/data-quiz.js?v=357',
-  './assets/js/shotokan-ai-engine.js?v=357',
-  './assets/js/data-media.js?v=357',
-  './assets/js/data-exams.js?v=357',
-  './assets/js/qr-generator.js?v=357',
-  './assets/js/auth.js?v=357',
-  './assets/js/app.js?v=357',
-  './assets/data/kumite-videos.json?v=357',
+  './assets/css/main.css?v=358',
+  './assets/css/components.css?v=358',
+  './assets/js/data-curriculum.js?v=358',
+  './assets/js/data-katas.js?v=358',
+  './assets/js/data-kumite.js?v=358',
+  './assets/js/data-glossary.js?v=358',
+  './assets/js/data-quiz.js?v=358',
+  './assets/js/shotokan-ai-engine.js?v=358',
+  './assets/js/data-media.js?v=358',
+  './assets/js/data-exams.js?v=358',
+  './assets/js/qr-generator.js?v=358',
+  './assets/js/auth.js?v=358',
+  './assets/js/app.js?v=358',
+  './assets/data/kumite-videos.json?v=358',
   './assets/audio/interstellar-ticktock-15s.mp3',
   './assets/images/logo-tkst.png',
   './assets/images/logo-tkst-alunos.png',
   './assets/images/logo-header-tkst.png',
   './assets/images/quadro-citacao-funakoshi.png',
-  './assets/images/icon-192.png?v=357',
-  './assets/images/icon-512.png?v=357',
-  './assets/images/icon-maskable.png?v=357',
-  './assets/images/apple-touch-icon.png?v=357',
+  './assets/images/icon-192.png?v=358',
+  './assets/images/icon-512.png?v=358',
+  './assets/images/icon-maskable.png?v=358',
+  './assets/images/apple-touch-icon.png?v=358',
   './assets/images/tigre.png',
   './assets/images/faixas/quimono-branca.svg',
   './assets/images/faixas/quimono-amarela.svg',
@@ -101,7 +101,7 @@ self.addEventListener('fetch', (event) => {
   };
 
   event.respondWith(
-    fetchWithTimeout(event.request, event.request.mode === 'navigate' ? 2200 : 2500)
+    fetchWithTimeout(event.request, event.request.mode === 'navigate' ? 3200 : 2800)
       .then((networkResponse) => {
         if (
           networkResponse &&

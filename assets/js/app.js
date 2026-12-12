@@ -168,7 +168,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.57';
+  const APP_DISPLAY_VERSION = 'V-3.58';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -906,6 +906,8 @@ function bootTkstApp() {
     }
     return '';
   }
+
+  function compressImageSource(src, maxWidth = 400, maxHeight = 400, quality = 0.62) {
     return new Promise((resolve) => {
       if (!src || typeof src !== 'string' || !src.trim()) {
         return resolve('');
@@ -1395,14 +1397,6 @@ function bootTkstApp() {
       if (typeof clearHomeSlideInterval === 'function') clearHomeSlideInterval();
     }
 
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
 
     // Guard: Require login for private tabs
@@ -1526,14 +1520,6 @@ function bootTkstApp() {
   }
 
   function setupUserDisplay() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     const userNames = document.querySelectorAll('.user-name-display');
     const userBelts = document.querySelectorAll('.user-belt-display');
@@ -1743,15 +1729,7 @@ function bootTkstApp() {
   // Master View Switcher
   function renderView(viewName) {
     try {
-      try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
-    const user = window.TKST_AUTH.getCurrentUser();
+      const user = window.TKST_AUTH.getCurrentUser();
 
       if (!user) {
         document.body.classList.add('login-view-active');
@@ -1851,14 +1829,6 @@ function bootTkstApp() {
   // 1. RENDER STUDENT ACCOUNT (FOR REGULAR STUDENTS)
   // =========================================================================
   function renderStudentAccount() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) {
       renderLogin();
@@ -1914,14 +1884,6 @@ function bootTkstApp() {
   // 2. RENDER LOGIN (PURE SINGLE LOGIN SCREEN WITH NICK EXPLANATION)
   // =========================================================================
   function renderLogin() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     if (user) {
       if (window.TKST_AUTH.isAdmin()) {
@@ -4153,14 +4115,6 @@ function bootTkstApp() {
   }
 
   function renderDashboard() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     if (!user) { renderLogin(); return; }
 
@@ -6191,14 +6145,6 @@ function bootTkstApp() {
   }
 
   function renderMyExam() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     const allCurriculums = window.TKST_AUTH ? window.TKST_AUTH.getCustomCurriculum() : (window.TKST_CURRICULUM || []);
     const curr = allCurriculums.find(c => c.kyuNumber === selectedBeltKyu) || allCurriculums[0];
@@ -8858,14 +8804,6 @@ function bootTkstApp() {
       TKST_AUDIO.stopInterstellarTrack();
     }
 
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     const isAdmin = window.TKST_AUTH.isAdmin();
     const userProgress = window.TKST_AUTH.getProgress();
@@ -9844,14 +9782,6 @@ function bootTkstApp() {
   }
 
   function renderMedia() {
-    try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
     const user = window.TKST_AUTH.getCurrentUser();
     const isAdmin = window.TKST_AUTH ? window.TKST_AUTH.isAdmin() : false;
     const allMedia = getNormalizedMediaList();
@@ -17418,15 +17348,7 @@ function bootTkstApp() {
     },
 
     openEditProfileModal: () => {
-      try {
-      const cleanUrl = new URL(window.location.href);
-      if (cleanUrl.searchParams.has('_tkst_v')) {
-        cleanUrl.searchParams.delete('_tkst_v');
-        history.replaceState(history.state, '', cleanUrl.pathname + (cleanUrl.search || '') + (cleanUrl.hash || ''));
-      }
-    } catch (e) { }
-
-    const user = window.TKST_AUTH.getCurrentUser();
+      const user = window.TKST_AUTH.getCurrentUser();
       if (!user) {
         window.TKST_APP.switchTab('login');
         return;
