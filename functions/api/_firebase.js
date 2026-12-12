@@ -548,3 +548,79 @@ export function mergeProgressMaps(cloudProgress, incomingProgress, deletedSubIds
   });
   return base;
 }
+
+/**
+ * Mescla arrays de questões do simulado preservando sempre a versão com updatedAt mais recente,
+ * impedindo perda de imagens existentes por payloads compactados e respeitando IDs excluídos.
+ */
+export function mergeQuizQuestionsArrays(cloudArr, incomingArr, deletedIds = []) {
+  const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(id => String(id || '').trim()).filter(Boolean));
+  const byId = new Map();
+
+  const applyList = (arr, isIncoming) => {
+    const list = Array.isArray(arr) ? arr : (arr && typeof arr === 'object' ? Object.values(arr) : []);
+    for (let i = 0; i < list.length; i++) {
+      const q = list[i];
+      if (!q || typeof q !== 'object' || !q.id || !q.question) continue;
+      const qid = String(q.id).trim();
+      if (deletedSet.has(qid)) continue;
+      const existing = byId.get(qid);
+      if (!existing) {
+        byId.set(qid, { ...q, id: qid });
+        continue;
+      }
+      const exUpd = Number(existing.updatedAt || 0);
+      const inUpd = Number(q.updatedAt || 0);
+      const exImg = typeof existing.image === 'string' ? existing.image : '';
+      const inImg = typeof q.image === 'string' ? q.image : '';
+      const pickIncoming = isIncoming ? (inUpd > exUpd || (inUpd === exUpd && inUpd > 0 && !exImg && !!inImg)) : (inUpd >= exUpd);
+      if (pickIncoming) {
+        const preservedImage = q._imageCleared ? '' : (inImg || exImg || '');
+        byId.set(qid, { ...existing, ...q, id: qid, image: preservedImage });
+      } else if (!exImg && inImg && !existing._imageCleared) {
+        byId.set(qid, { ...existing, image: inImg });
+      }
+    }
+  };
+
+  applyList(cloudArr, false);
+  applyList(incomingArr, true);
+  return Array.from(byId.values());
+}
+
+/**
+ * Mescla mapas de edições individuais de questões por updatedAt e preserva imagens existentes.
+ */
+export function mergeEditedQuizMaps(cloudMap, incomingMap, deletedIds = []) {
+  const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(id => String(id || '').trim()).filter(Boolean));
+  const merged = {};
+
+  const applyMap = (src, isIncoming) => {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+    Object.keys(src).forEach(rawKey => {
+      const q = src[rawKey];
+      if (!q || typeof q !== 'object' || !q.id || !q.question) return;
+      const qid = String(q.id).trim();
+      if (deletedSet.has(qid)) return;
+      const existing = merged[qid];
+      if (!existing) {
+        merged[qid] = { ...q, id: qid };
+        return;
+      }
+      const exUpd = Number(existing.updatedAt || 0);
+      const inUpd = Number(q.updatedAt || 0);
+      const exImg = typeof existing.image === 'string' ? existing.image : '';
+      const inImg = typeof q.image === 'string' ? q.image : '';
+      if ((isIncoming && inUpd >= exUpd) || (!isIncoming && inUpd > exUpd)) {
+        const preservedImage = q._imageCleared ? '' : (inImg || exImg || '');
+        merged[qid] = { ...existing, ...q, id: qid, image: preservedImage };
+      } else if (!exImg && inImg && !existing._imageCleared) {
+        merged[qid] = { ...existing, image: inImg };
+      }
+    });
+  };
+
+  applyMap(cloudMap, false);
+  applyMap(incomingMap, true);
+  return merged;
+}

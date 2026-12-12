@@ -468,6 +468,24 @@
           headers: fbHeaders,
           body: JSON.stringify({ timestamp: Date.now(), senderId: CLIENT_SENDER_ID, count: customOnly.length })
         }).catch(() => {});
+
+        fetch(`${fbUrl}/sync_state/custom_quiz_bank.json`, {
+          method: 'PUT',
+          headers: fbHeaders,
+          body: JSON.stringify(customOnly)
+        }).catch(() => {});
+
+        fetch(`${fbUrl}/sync_state/edited_quiz_questions.json`, {
+          method: 'PUT',
+          headers: fbHeaders,
+          body: JSON.stringify(editedMap)
+        }).catch(() => {});
+
+        fetch(`${fbUrl}/sync_state/deletedQuizIds.json`, {
+          method: 'PUT',
+          headers: fbHeaders,
+          body: JSON.stringify(deleted)
+        }).catch(() => {});
       }
 
       // 1. Endpoint dedicado /api/quiz-bank (persistência entre requisições)
@@ -803,16 +821,50 @@
 
   async function pullQuizBankFromCloud() {
     try {
-      const QUIZ_STAMP = 'tkst_quiz_stamp_v310_restore_all';
+      const QUIZ_STAMP = 'tkst_quiz_stamp_v365_protected';
       if (localStorage.getItem('tkst_quiz_official_stamp') !== QUIZ_STAMP) {
         localStorage.setItem('tkst_quiz_official_stamp', QUIZ_STAMP);
-        // Limpa cache estático antigo e IDs deletados por engano para restaurar todas as 170 questoes imediatamente
-        try { localStorage.removeItem(STORAGE_KEY_QUIZ_BANK); } catch(e) {}
-        try { localStorage.removeItem('tkst_quiz_vault_permanent'); } catch(e) {}
-        try { localStorage.removeItem(STORAGE_KEY_DELETED_QUIZZES); } catch(e) {}
-        try { localStorage.removeItem('tkst_deleted_quiz_ids'); } catch(e) {}
       }
-      const deletedIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZZES)) || [];
+      let deletedIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZZES)) || [];
+      try {
+        const legacyDel = JSON.parse(localStorage.getItem('tkst_deleted_quizzes') || '[]');
+        if (Array.isArray(legacyDel) && legacyDel.length > 0) {
+          deletedIds = Array.from(new Set([...deletedIds, ...legacyDel]));
+        }
+      } catch(e) {}
+      const mergeEditedMapSafe = (targetMap, incomingObj) => {
+        if (!incomingObj || typeof incomingObj !== 'object') return;
+        Object.keys(incomingObj).forEach(qId => {
+          const inc = incomingObj[qId];
+          if (!inc || !inc.id || !inc.question) return;
+          const cur = targetMap[qId];
+          const curUpd = Number((cur && cur.updatedAt) || 0);
+          const inUpd = Number(inc.updatedAt || 0);
+          if (!cur || inUpd > curUpd || (inUpd === curUpd && !cur.image && inc.image)) {
+            const keptImg = inc._imageCleared ? '' : (inc.image || (cur && cur.image) || '');
+            targetMap[qId] = { ...(cur || {}), ...inc, image: keptImg };
+          }
+        });
+      };
+      const mergeCloudBankListSafe = (targetMap, list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach(q => {
+          if (!q || !q.id || !q.question) return;
+          const ex = targetMap.get(q.id);
+          if (!ex) {
+            targetMap.set(q.id, q);
+            return;
+          }
+          const exUpd = Number(ex.updatedAt || 0);
+          const inUpd = Number(q.updatedAt || 0);
+          if (inUpd > exUpd || (inUpd === exUpd && !ex.image && q.image)) {
+            const keptImg = q._imageCleared ? '' : (q.image || ex.image || '');
+            targetMap.set(q.id, { ...ex, ...q, image: keptImg });
+          } else if (!ex.image && q.image && !ex._imageCleared) {
+            targetMap.set(q.id, { ...ex, image: q.image });
+          }
+        });
+      };
       const defaultList = [
       ...(Array.isArray(window.TKST_DEFAULT_QUIZ_BANK) ? window.TKST_DEFAULT_QUIZ_BANK : []),
       ...(Array.isArray(window.TKST_CUSTOM_VAULT_QUESTIONS) ? window.TKST_CUSTOM_VAULT_QUESTIONS : [])
@@ -853,41 +905,61 @@
         });
       }
 
-      // 3. 1ª tentativa: Google Firebase Realtime Database (Nuvem Oficial Permanente)
+      // 3. 1ª tentativa: Google Firebase Realtime Database (Nuvem Oficial Permanente: quiz_bank + sync_state)
       let cloudQuestions = [];
       const cloudMap = new Map();
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
         try {
           const fbController = new AbortController();
-          const fbTimeout = setTimeout(() => fbController.abort(), 4000);
-          const fbRes = await fetch(fbUrl + '/quiz_bank.json', { cache: 'no-store', signal: fbController.signal });
+          const fbTimeout = setTimeout(() => fbController.abort(), 12000);
+          const [fbRes, ssBankRes, ssEdRes, ssDelRes] = await Promise.all([
+            fetch(fbUrl + '/quiz_bank.json', { cache: 'no-store', signal: fbController.signal }).catch(() => null),
+            fetch(fbUrl + '/sync_state/custom_quiz_bank.json', { cache: 'no-store', signal: fbController.signal }).catch(() => null),
+            fetch(fbUrl + '/sync_state/edited_quiz_questions.json', { cache: 'no-store', signal: fbController.signal }).catch(() => null),
+            fetch(fbUrl + '/sync_state/deletedQuizIds.json', { cache: 'no-store', signal: fbController.signal }).catch(() => null)
+          ]);
           clearTimeout(fbTimeout);
-          if (fbRes.ok) {
-            const fbData = await fbRes.json();
+          const curMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}');
+          if (fbRes && fbRes.ok) {
+            const fbData = await fbRes.json().catch(() => null);
             if (fbData && typeof fbData === 'object') {
               if (fbData.edited_questions && typeof fbData.edited_questions === 'object') {
-                try {
-                  const curMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}');
-                  Object.assign(curMap, fbData.edited_questions);
-                  localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(curMap));
-                } catch(e) {}
+                mergeEditedMapSafe(curMap, fbData.edited_questions);
               }
               if (Array.isArray(fbData.deleted_ids) && fbData.deleted_ids.length > 0) {
-                try {
-                  const curDel = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZZES) || '[]');
-                  const setDel = new Set([...curDel, ...fbData.deleted_ids]);
-                  deletedIds = Array.from(setDel);
-                  localStorage.setItem(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(deletedIds));
-                } catch(e) {}
+                deletedIds = Array.from(new Set([...deletedIds, ...fbData.deleted_ids]));
               }
               if (Array.isArray(fbData.master_bank) && fbData.master_bank.length > 0) {
-                fbData.master_bank.forEach(q => { if (q && q.id) cloudMap.set(q.id, q); });
+                mergeCloudBankListSafe(cloudMap, fbData.master_bank);
               } else if (Array.isArray(fbData.custom_bank) && fbData.custom_bank.length > 0) {
-                fbData.custom_bank.forEach(q => { if (q && q.id) cloudMap.set(q.id, q); });
+                mergeCloudBankListSafe(cloudMap, fbData.custom_bank);
               }
             }
           }
+          if (ssDelRes && ssDelRes.ok) {
+            const ssDel = await ssDelRes.json().catch(() => null);
+            if (Array.isArray(ssDel) && ssDel.length > 0) {
+              deletedIds = Array.from(new Set([...deletedIds, ...ssDel]));
+            }
+          }
+          if (ssEdRes && ssEdRes.ok) {
+            const ssEd = await ssEdRes.json().catch(() => null);
+            if (ssEd && typeof ssEd === 'object' && !Array.isArray(ssEd)) {
+              mergeEditedMapSafe(curMap, ssEd);
+            }
+          }
+          if (ssBankRes && ssBankRes.ok) {
+            const ssBank = await ssBankRes.json().catch(() => null);
+            const ssArr = Array.isArray(ssBank) ? ssBank : (ssBank && typeof ssBank === 'object' ? Object.values(ssBank) : []);
+            if (ssArr.length > 0) {
+              mergeCloudBankListSafe(cloudMap, ssArr);
+            }
+          }
+          try {
+            localStorage.setItem(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(deletedIds));
+            localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(curMap));
+          } catch(e) {}
         } catch(fbErr) {
           console.warn('Firebase quiz_bank pull notice:', fbErr);
         }
@@ -899,43 +971,37 @@
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-            json.data.forEach(q => { if (q && q.id) cloudMap.set(q.id, q); });
+            mergeCloudBankListSafe(cloudMap, json.data);
           }
           if (json && json.editedMap && typeof json.editedMap === 'object' && Object.keys(json.editedMap).length > 0) {
             try {
               const curMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}');
-              localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify({ ...curMap, ...json.editedMap }));
+              mergeEditedMapSafe(curMap, json.editedMap);
+              localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(curMap));
             } catch(e) {}
           }
           if (json && Array.isArray(json.deletedQuizIds) && json.deletedQuizIds.length > 0) {
-            try {
-              const curDel = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZZES) || '[]');
-              const setDel = new Set([...curDel, ...json.deletedQuizIds]);
-              localStorage.setItem(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(Array.from(setDel)));
-            } catch(e) {}
+            deletedIds = Array.from(new Set([...deletedIds, ...json.deletedQuizIds]));
+            try { localStorage.setItem(STORAGE_KEY_DELETED_QUIZZES, JSON.stringify(deletedIds)); } catch(e) {}
           }
         }
       } catch(e) {}
 
-      // 4. 2ª tentativa: busca de /api/sync e mescla com cloudMap (sincronização em tempo real celular x pc)
+      // 4. 2ª tentativa: busca de /api/sync e mescla com cloudMap por timestamp
       try {
         const syncRes = await fetch('/api/sync', { cache: 'no-store' });
         if (syncRes.ok) {
           const syncJson = await syncRes.json();
           const syncBank = (syncJson && syncJson.custom_quiz_bank) || (syncJson && syncJson.data && syncJson.data.custom_quiz_bank);
           if (Array.isArray(syncBank) && syncBank.length > 0) {
-            syncBank.forEach(q => {
-              if (q && q.id) {
-                const ex = cloudMap.get(q.id);
-                cloudMap.set(q.id, ex ? { ...ex, ...q } : q);
-              }
-            });
+            mergeCloudBankListSafe(cloudMap, syncBank);
           }
           const syncEdited = (syncJson && syncJson.edited_quiz_questions) || (syncJson && syncJson.data && syncJson.data.edited_quiz_questions);
           if (syncEdited && typeof syncEdited === 'object' && Object.keys(syncEdited).length > 0) {
             try {
               const curMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}');
-              localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify({ ...curMap, ...syncEdited }));
+              mergeEditedMapSafe(curMap, syncEdited);
+              localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(curMap));
             } catch(e) {}
           }
         }
@@ -990,13 +1056,18 @@
         const restoredCloud = restoreDefaultImages(cloudQuestions);
         restoredCloud.forEach(q => {
           if (q && q.id && q.question && !deletedIds.includes(q.id)) {
-            if (activeEditedMap[q.id]) {
-              const eq = activeEditedMap[q.id];
-              if (q._edited && q.updatedAt && eq.updatedAt && q.updatedAt > eq.updatedAt) {
-                activeEditedMap[q.id] = q;
-                bankMap.set(q.id, q);
+            const eq = activeEditedMap[q.id];
+            if (eq) {
+              const eqUpd = Number(eq.updatedAt || 0);
+              const qUpd = Number(q.updatedAt || 0);
+              if (qUpd > eqUpd || (qUpd === eqUpd && !eq.image && q.image)) {
+                const keptImg = q._imageCleared ? '' : (q.image || eq.image || '');
+                const mergedQ = { ...eq, ...q, image: keptImg };
+                activeEditedMap[q.id] = mergedQ;
+                bankMap.set(q.id, mergedQ);
               } else {
-                bankMap.set(q.id, eq);
+                const keptImg = eq._imageCleared ? '' : (eq.image || q.image || '');
+                bankMap.set(q.id, { ...q, ...eq, image: keptImg });
               }
             } else {
               bankMap.set(q.id, q);
@@ -1005,14 +1076,21 @@
         });
       }
 
-      // Re-aplica TODAS as questões editadas do Sensei com prioridade absoluta substituindo exatamente pelo ID
+      // Re-aplica edições somente se forem >= à versão do banco para aquele ID (e preserva imagem)
       Object.keys(activeEditedMap).forEach(qId => {
         const eq = activeEditedMap[qId];
         if (eq && eq.id && eq.question && !deletedIds.includes(eq.id)) {
           const vaultQ = bankMap.get(eq.id);
-          const finalItem = { ...(vaultQ || {}), ...eq, _edited: true, _custom: true, image: eq.image || (vaultQ && vaultQ.image) || '' };
-          bankMap.set(eq.id, finalItem);
-          activeEditedMap[qId] = finalItem;
+          const vaultUpd = Number((vaultQ && vaultQ.updatedAt) || 0);
+          const eqUpd = Number(eq.updatedAt || 0);
+          if (!vaultQ || eqUpd >= vaultUpd) {
+            const keptImg = eq._imageCleared ? '' : (eq.image || (vaultQ && vaultQ.image) || '');
+            const finalItem = { ...(vaultQ || {}), ...eq, _edited: true, _custom: true, image: keptImg };
+            bankMap.set(eq.id, finalItem);
+            activeEditedMap[qId] = finalItem;
+          } else {
+            activeEditedMap[qId] = { ...vaultQ };
+          }
         }
       });
 
@@ -2166,7 +2244,17 @@
       pendingQuizSubs.forEach(s => { if (s && s.id && !deletedQuizSubIds.includes(s.id)) pushSubMap.set(s.id, s); });
       const quiz_submissions = trimQuizSubmissions(deduplicateQuizSubmissions(Array.from(pushSubMap.values())), 2000, 200);
       const allSavedQuiz = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_BANK)) || [];
-      const custom_quiz_bank = stripDefaultImages(allSavedQuiz.filter(q => q && q.id && q.question && !deletedQuizIds.includes(q.id)));
+      const currentUserForQuizGuard = (() => {
+        try { return JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null'); } catch(e) { return null; }
+      })();
+      const isAdminWriter = Boolean(
+        currentUserForQuizGuard &&
+        (currentUserForQuizGuard.role === 'admin' ||
+          String(currentUserForQuizGuard.username || '').trim().toLowerCase() === 'irons365')
+      );
+      const custom_quiz_bank = isAdminWriter
+        ? stripDefaultImages(allSavedQuiz.filter(q => q && q.id && q.question && !deletedQuizIds.includes(q.id)))
+        : undefined;
       
       const allGlossary = JSON.parse(localStorage.getItem(STORAGE_KEY_GLOSSARY)) || {};
       const custom_glossary = {};
@@ -2201,8 +2289,10 @@
         custom_kumite_videos: kumite_videos,
         progress,
         quiz_submissions,
-        custom_quiz_bank,
-        edited_quiz_questions: JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}'),
+        ...(isAdminWriter ? {
+          custom_quiz_bank,
+          edited_quiz_questions: JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}')
+        } : {}),
         custom_glossary,
         custom_media,
         custom_albums,
@@ -2223,7 +2313,7 @@
         deletedAlbums,
         deletedSubAlbums,
         deletedStudentIds,
-        deletedQuizIds,
+        ...(isAdminWriter ? { deletedQuizIds } : {}),
         deletedQuizSubIds,
         deletedGlossaryTerms,
         deletedDojos,
@@ -6482,7 +6572,7 @@
         rawDefault.forEach(q => { if (q && q.id) bankMap.set(q.id, { ...q }); });
       }
 
-      // Sobrepõe o mapa permanente de edições locais do usuário
+      // Sobrepõe apenas edições >= à versão atual no banco e preserva imagens existentes
       try {
         const editedStored = localStorage.getItem('tkst_edited_quiz_questions');
         if (editedStored) {
@@ -6492,7 +6582,10 @@
               const eq = editedMap[qId];
               if (eq && eq.id && eq.question && !del.includes(eq.id)) {
                 const vaultQ = bankMap.get(eq.id);
-                bankMap.set(eq.id, { ...(vaultQ || {}), ...eq, image: eq.image || (vaultQ && vaultQ.image) || '' });
+                if (!vaultQ || Number(eq.updatedAt || 0) >= Number(vaultQ.updatedAt || 0)) {
+                  const keptImg = eq._imageCleared ? '' : (eq.image || (vaultQ && vaultQ.image) || '');
+                  bankMap.set(eq.id, { ...(vaultQ || {}), ...eq, image: keptImg });
+                }
               }
             });
           }

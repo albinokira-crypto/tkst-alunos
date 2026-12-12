@@ -171,14 +171,33 @@ export async function onRequestPost(context) {
       incoming.forEach(q => {
         if (!q || !q.id || deletedSet.has(q.id)) return;
         const prev = qMap.get(q.id);
-        qMap.set(q.id, prev ? { ...prev, ...q } : q);
+        if (!prev) {
+          qMap.set(q.id, q);
+          return;
+        }
+        const prevUpd = Number(prev.updatedAt || 0);
+        const inUpd = Number(q.updatedAt || 0);
+        if (inUpd >= prevUpd) {
+          const keptImg = q._imageCleared ? '' : (q.image || prev.image || '');
+          qMap.set(q.id, { ...prev, ...q, image: keptImg });
+        } else if (!prev.image && q.image && !prev._imageCleared) {
+          qMap.set(q.id, { ...prev, image: q.image });
+        }
       });
     }
 
-    const finalEdited = {
-      ...(currentData.editedQuestions || {}),
-      ...incomingEdited
-    };
+    const finalEdited = { ...(currentData.editedQuestions || {}) };
+    Object.keys(incomingEdited).forEach(k => {
+      const inc = incomingEdited[k];
+      if (!inc || typeof inc !== 'object' || !inc.id || deletedSet.has(inc.id)) return;
+      const prev = finalEdited[k];
+      if (!prev || Number(inc.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+        const keptImg = inc._imageCleared ? '' : (inc.image || (prev && prev.image) || '');
+        finalEdited[k] = { ...(prev || {}), ...inc, image: keptImg };
+      } else if (prev && !prev.image && inc.image && !prev._imageCleared) {
+        finalEdited[k] = { ...prev, image: inc.image };
+      }
+    });
     finalDeleted.forEach(id => { delete finalEdited[id]; });
 
     const finalQuestions = Array.from(qMap.values());

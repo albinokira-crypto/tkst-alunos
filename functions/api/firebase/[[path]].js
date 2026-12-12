@@ -9,7 +9,9 @@ import {
   firebaseFetch,
   mergeStudentsLists,
   mergeQuizSubmissionsLists,
-  mergeProgressMaps
+  mergeProgressMaps,
+  mergeQuizQuestionsArrays,
+  mergeEditedQuizMaps
 } from '../_firebase.js';
 
 const ALLOWED_ROOT_NODES = new Set([
@@ -88,7 +90,7 @@ function validateMutationSafety(method, target, bodyText) {
   return null;
 }
 
-async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
+async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin = false) {
   try {
     const incoming = JSON.parse(bodyText);
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
@@ -106,7 +108,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudPausedRes,
       cloudPausedAtRes,
       cloudPauseUpdRes,
-      cloudSlideFilterRes
+      cloudSlideFilterRes,
+      cloudQuizBankRes,
+      cloudEditedQuizRes,
+      cloudDeletedQuizRes
     ] = await Promise.all([
       firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null),
@@ -118,7 +123,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       firebaseFetch(env, 'sync_state/kyu_ranking_paused.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_paused_at.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_pause_updated_at.json', { method: 'GET' }).catch(() => null),
-      firebaseFetch(env, 'sync_state/home_slide_filter.json', { method: 'GET' }).catch(() => null)
+      firebaseFetch(env, 'sync_state/home_slide_filter.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/custom_quiz_bank.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/edited_quiz_questions.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/deletedQuizIds.json', { method: 'GET' }).catch(() => null)
     ]);
 
     const readJsonOr = async (res, fallback) => {
@@ -138,7 +146,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudPaused,
       cloudPausedAt,
       cloudPauseUpdatedAt,
-      cloudSlideFilter
+      cloudSlideFilter,
+      cloudQuizBank,
+      cloudEditedQuiz,
+      cloudDeletedQuiz
     ] = await Promise.all([
       readJsonOr(cloudStudentsRes, []),
       readJsonOr(cloudDeletedRes, []),
@@ -150,7 +161,10 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       readJsonOr(cloudPausedRes, false),
       readJsonOr(cloudPausedAtRes, null),
       readJsonOr(cloudPauseUpdRes, 0),
-      readJsonOr(cloudSlideFilterRes, null)
+      readJsonOr(cloudSlideFilterRes, null),
+      readJsonOr(cloudQuizBankRes, []),
+      readJsonOr(cloudEditedQuizRes, {}),
+      readJsonOr(cloudDeletedQuizRes, [])
     ]);
 
     const mergedDeleted = Array.from(new Set([
@@ -212,6 +226,19 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
     const iSlideUpd = Number((incoming.home_slide_filter && incoming.home_slide_filter.updatedAt) || 0);
     if (cSlideUpd > iSlideUpd) {
       incoming.home_slide_filter = cloudSlideFilter;
+    }
+
+    const cDelQuizzes = Array.isArray(cloudDeletedQuiz) ? cloudDeletedQuiz : [];
+    const iDelQuizzes = (!isKnownNonAdmin && Array.isArray(incoming.deletedQuizIds)) ? incoming.deletedQuizIds : [];
+    const mergedDeletedQuizzes = Array.from(new Set([...cDelQuizzes, ...iDelQuizzes]));
+    incoming.deletedQuizIds = mergedDeletedQuizzes;
+
+    if (isKnownNonAdmin) {
+      incoming.custom_quiz_bank = Array.isArray(cloudQuizBank) ? cloudQuizBank : [];
+      incoming.edited_quiz_questions = (cloudEditedQuiz && typeof cloudEditedQuiz === 'object' && !Array.isArray(cloudEditedQuiz)) ? cloudEditedQuiz : {};
+    } else {
+      incoming.custom_quiz_bank = mergeQuizQuestionsArrays(cloudQuizBank, incoming.custom_quiz_bank, mergedDeletedQuizzes);
+      incoming.edited_quiz_questions = mergeEditedQuizMaps(cloudEditedQuiz, incoming.edited_quiz_questions, mergedDeletedQuizzes);
     }
 
     return JSON.stringify(incoming);
@@ -281,6 +308,7 @@ async function handleRequest(context) {
     });
   }
 
+  let isKnownNonAdmin = false;
   const isWrite = request.method !== 'GET';
   if (isWrite) {
     const authHeader = request.headers.get('Authorization') || '';
@@ -292,6 +320,9 @@ async function handleRequest(context) {
           status: 403,
           headers: corsHeaders
         });
+      }
+      if (authCheck && authCheck.authenticated && authCheck.student && authCheck.student.role !== 'admin') {
+        isKnownNonAdmin = true;
       }
     }
   }
@@ -307,7 +338,7 @@ async function handleRequest(context) {
       });
     }
     if (request.method === 'PUT' && target.relativeJsonPath === 'sync_state.json') {
-      bodyText = await mergeSyncStateStudentsBeforeWrite(env, bodyText);
+      bodyText = await mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin);
     } else if (request.method === 'PUT' && target.relativeJsonPath === 'sync_state/quiz_submissions.json') {
       try {
         const parsedSubs = JSON.parse(bodyText);
@@ -315,6 +346,56 @@ async function handleRequest(context) {
           const delRes = await firebaseFetch(env, 'sync_state/deletedQuizSubIds.json', { method: 'GET' }).catch(() => null);
           const delIds = (delRes && delRes.ok) ? (await delRes.json().catch(() => [])) : [];
           bodyText = JSON.stringify(mergeQuizSubmissionsLists([], parsedSubs, Array.isArray(delIds) ? delIds : []));
+        }
+      } catch (e) {}
+    } else if (
+      request.method === 'PUT' &&
+      (target.relativeJsonPath === 'sync_state/custom_quiz_bank.json' ||
+        target.relativeJsonPath === 'quiz_bank/master_bank.json' ||
+        target.relativeJsonPath === 'quiz_bank/custom_bank.json')
+    ) {
+      try {
+        const parsedArr = JSON.parse(bodyText);
+        if (Array.isArray(parsedArr)) {
+          const delNode = target.rootNode === 'quiz_bank' ? 'quiz_bank/deleted_ids.json' : 'sync_state/deletedQuizIds.json';
+          const [curRes, delRes] = await Promise.all([
+            firebaseFetch(env, target.relativeJsonPath, { method: 'GET' }).catch(() => null),
+            firebaseFetch(env, delNode, { method: 'GET' }).catch(() => null)
+          ]);
+          const curArr = (curRes && curRes.ok) ? (await curRes.json().catch(() => [])) : [];
+          const delIds = (delRes && delRes.ok) ? (await delRes.json().catch(() => [])) : [];
+          bodyText = JSON.stringify(mergeQuizQuestionsArrays(curArr, parsedArr, Array.isArray(delIds) ? delIds : []));
+        }
+      } catch (e) {}
+    } else if (
+      request.method === 'PUT' &&
+      (target.relativeJsonPath === 'sync_state/edited_quiz_questions.json' ||
+        target.relativeJsonPath === 'quiz_bank/edited_questions.json')
+    ) {
+      try {
+        const parsedMap = JSON.parse(bodyText);
+        if (parsedMap && typeof parsedMap === 'object' && !Array.isArray(parsedMap)) {
+          const delNode = target.rootNode === 'quiz_bank' ? 'quiz_bank/deleted_ids.json' : 'sync_state/deletedQuizIds.json';
+          const [curRes, delRes] = await Promise.all([
+            firebaseFetch(env, target.relativeJsonPath, { method: 'GET' }).catch(() => null),
+            firebaseFetch(env, delNode, { method: 'GET' }).catch(() => null)
+          ]);
+          const curMap = (curRes && curRes.ok) ? (await curRes.json().catch(() => ({}))) : {};
+          const delIds = (delRes && delRes.ok) ? (await delRes.json().catch(() => [])) : [];
+          bodyText = JSON.stringify(mergeEditedQuizMaps(curMap, parsedMap, Array.isArray(delIds) ? delIds : []));
+        }
+      } catch (e) {}
+    } else if (
+      request.method === 'PUT' &&
+      (target.relativeJsonPath === 'sync_state/deletedQuizIds.json' ||
+        target.relativeJsonPath === 'quiz_bank/deleted_ids.json')
+    ) {
+      try {
+        const parsedDel = JSON.parse(bodyText);
+        if (Array.isArray(parsedDel)) {
+          const curRes = await firebaseFetch(env, target.relativeJsonPath, { method: 'GET' }).catch(() => null);
+          const curDel = (curRes && curRes.ok) ? (await curRes.json().catch(() => [])) : [];
+          bodyText = JSON.stringify(Array.from(new Set([...(Array.isArray(curDel) ? curDel : []), ...parsedDel])));
         }
       } catch (e) {}
     }

@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.64';
-  const APP_BUILD_NUMBER = 364;
+  const APP_DISPLAY_VERSION = 'V-3.65';
+  const APP_BUILD_NUMBER = 365;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -281,9 +281,6 @@ function bootTkstApp() {
     if (typeof showToast === 'function') {
       showToast(`🔄 Limpando cache e atualizando para ${versionToShow}...`, 'info', 2500);
     }
-    try {
-      localStorage.removeItem('tkst_quiz_official_stamp');
-    } catch (e) { }
     if ('serviceWorker' in navigator) {
       try {
         const regs = await navigator.serviceWorker.getRegistrations();
@@ -16614,17 +16611,21 @@ function bootTkstApp() {
         // Salvar imediatamente no mapa de questões editadas para garantia total de persistência
         try {
           const editedMap = JSON.parse(localStorage.getItem('tkst_edited_quiz_questions') || '{}');
-          const cleanToStore = { ...bank[saveIdx] };
-          if (cleanToStore.image && cleanToStore.image.length > 50000) {
-            cleanToStore.image = '';
-          }
-          editedMap[qId] = cleanToStore;
-          // Limpa do editedMap quaisquer IDs duplicados que foram deletados
+          const editedItem = { ...bank[saveIdx] };
           const deletedIds = JSON.parse(localStorage.getItem('tkst_deleted_quiz_ids') || '[]');
           if (Array.isArray(deletedIds)) {
             deletedIds.forEach(dId => { delete editedMap[dId]; });
           }
-          localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(editedMap));
+          editedMap[qId] = editedItem;
+          try {
+            localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(editedMap));
+          } catch (quotaErr) {
+            const compactMap = { ...editedMap };
+            if (editedItem.image && editedItem.image.length > 20000) {
+              compactMap[qId] = { ...editedItem, image: '' };
+            }
+            try { localStorage.setItem('tkst_edited_quiz_questions', JSON.stringify(compactMap)); } catch (e2) {}
+          }
 
           // Transmissão direta e atômica para o Google Firebase Realtime Database via Proxy Cloudflare (< 100ms)
           try {
@@ -16634,10 +16635,16 @@ function bootTkstApp() {
               const fbHeaders = (window.TKST_AUTH && typeof window.TKST_AUTH.getAuthHeaders === 'function')
                 ? window.TKST_AUTH.getAuthHeaders()
                 : { 'Content-Type': 'application/json' };
+              const payloadItemStr = JSON.stringify(editedItem);
               fetch(`${cleanFb}/quiz_bank/edited_questions/${qId}.json`, {
                 method: 'PUT',
                 headers: fbHeaders,
-                body: JSON.stringify(cleanToStore)
+                body: payloadItemStr
+              }).catch(() => {});
+              fetch(`${cleanFb}/sync_state/edited_quiz_questions/${qId}.json`, {
+                method: 'PUT',
+                headers: fbHeaders,
+                body: payloadItemStr
               }).catch(() => {});
             }
           } catch(e) {}
@@ -16658,13 +16665,14 @@ function bootTkstApp() {
 
         if (window.TKST_AUTH && typeof window.TKST_AUTH.saveCustomQuizBank === 'function') {
           window.TKST_AUTH.saveCustomQuizBank(bank);
+        } else {
+          window.TKST_QUIZ_BANK = bank;
+          window.TKST_QUIZ = bank;
+          try {
+            localStorage.setItem('tkst_custom_quiz_bank', JSON.stringify(bank));
+            localStorage.setItem('tkst_quiz_vault_permanent', JSON.stringify(bank));
+          } catch(e) {}
         }
-        window.TKST_QUIZ_BANK = bank;
-        window.TKST_QUIZ = bank;
-        try {
-          localStorage.setItem('tkst_custom_quiz_bank', JSON.stringify(bank));
-          localStorage.setItem('tkst_quiz_vault_permanent', JSON.stringify(bank));
-        } catch(e) {}
 
         quizModalTempImage = null;
         const modal = document.getElementById('detailModal') || (typeof detailModal !== 'undefined' ? detailModal : null);

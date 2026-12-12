@@ -67,6 +67,16 @@ export async function onRequestPost(context) {
       }
       const existingEdited = inMemoryState.edited_quiz_questions || {};
       const newEdited = sanitizedBody.edited_quiz_questions || {};
+      const mergedEdited = { ...existingEdited };
+      Object.keys(newEdited).forEach(k => {
+        const inc = newEdited[k];
+        if (!inc || typeof inc !== 'object' || !inc.id) return;
+        const prev = mergedEdited[k];
+        if (!prev || Number(inc.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+          const keptImg = inc._imageCleared ? '' : (inc.image || (prev && prev.image) || '');
+          mergedEdited[k] = { ...(prev || {}), ...inc, image: keptImg };
+        }
+      });
       const existingExams = inMemoryState.generated_exams || {};
       const newExams = sanitizedBody.generated_exams || {};
 
@@ -74,14 +84,25 @@ export async function onRequestPost(context) {
       const incomingBank = Array.isArray(sanitizedBody.custom_quiz_bank) ? sanitizedBody.custom_quiz_bank : [];
       const qMap = new Map();
       existingBank.forEach(q => { if (q && q.id) qMap.set(q.id, q); });
-      incomingBank.forEach(q => { if (q && q.id) qMap.set(q.id, { ...(qMap.get(q.id) || {}), ...q }); });
+      incomingBank.forEach(q => {
+        if (!q || !q.id) return;
+        const prev = qMap.get(q.id);
+        if (!prev) {
+          qMap.set(q.id, q);
+          return;
+        }
+        if (Number(q.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+          const keptImg = q._imageCleared ? '' : (q.image || prev.image || '');
+          qMap.set(q.id, { ...prev, ...q, image: keptImg });
+        }
+      });
       const mergedBank = Array.from(qMap.values());
 
       inMemoryState = { 
         ...inMemoryState, 
         ...sanitizedBody, 
         custom_quiz_bank: mergedBank,
-        edited_quiz_questions: { ...existingEdited, ...newEdited },
+        edited_quiz_questions: mergedEdited,
         generated_exams: { ...existingExams, ...newExams },
         timestamp: Date.now() 
       };
