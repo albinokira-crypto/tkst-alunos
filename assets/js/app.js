@@ -168,7 +168,7 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.59';
+  const APP_DISPLAY_VERSION = 'V-3.60';
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -229,34 +229,71 @@ function bootTkstApp() {
       el._smoothRevealTimer = setTimeout(cleanup, durationMs + 140);
     });
   }
+  let _pendingServerVersion = '';
+
+  function updateVersionNoticeButtons(newVersion = '') {
+    _pendingServerVersion = newVersion || '';
+    const headerBtn = document.getElementById('headerUpdateNoticeBtn');
+    const headerLabel = document.getElementById('headerUpdateNoticeLabel');
+    if (headerBtn) {
+      if (_pendingServerVersion && _pendingServerVersion !== APP_DISPLAY_VERSION) {
+        if (headerLabel) {
+          headerLabel.textContent = `Atualizar ${_pendingServerVersion}`;
+        }
+        headerBtn.title = `Nova versão ${_pendingServerVersion} disponível! Toque para atualizar o app agora.`;
+        headerBtn.style.display = 'inline-flex';
+      } else {
+        headerBtn.style.display = 'none';
+      }
+    }
+    if (appVersionBadgeEl && _pendingServerVersion && _pendingServerVersion !== APP_DISPLAY_VERSION) {
+      appVersionBadgeEl.innerHTML = `<span style="color: var(--accent-gold); font-weight: 800;">🔄 ${_pendingServerVersion}</span>`;
+      appVersionBadgeEl.title = `Nova versão ${_pendingServerVersion} disponível! Toque para atualizar.`;
+    }
+  }
+
+  async function forceAppUpdate(targetVersion = '') {
+    const versionToShow = targetVersion || _pendingServerVersion || APP_DISPLAY_VERSION;
+    const headerBtn = document.getElementById('headerUpdateNoticeBtn');
+    if (headerBtn) {
+      headerBtn.disabled = true;
+      headerBtn.innerHTML = '<i class="fas fa-sync-alt fa-spin"></i> <span>Atualizando...</span>';
+    }
+    if (typeof showToast === 'function') {
+      showToast(`🔄 Limpando cache e atualizando para ${versionToShow}...`, 'info', 2500);
+    }
+    try {
+      localStorage.removeItem('tkst_quiz_official_stamp');
+    } catch (e) { }
+    if ('serviceWorker' in navigator) {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      } catch (e) { }
+    }
+    if ('caches' in window) {
+      try {
+        const names = await caches.keys();
+        await Promise.all(names.map(name => caches.delete(name)));
+      } catch (e) { }
+    }
+    setTimeout(() => {
+      try {
+        const targetUrl = new URL(window.location.href);
+        targetUrl.searchParams.set('_tkst_v', String(Date.now()));
+        window.location.replace(targetUrl.toString());
+      } catch (e) {
+        window.location.reload(true);
+      }
+    }, 350);
+  }
+
   const appVersionBadgeEl = document.getElementById('appVersionBadge');
   if (appVersionBadgeEl) {
     appVersionBadgeEl.textContent = APP_DISPLAY_VERSION;
     appVersionBadgeEl.title = `Versão atual ${APP_DISPLAY_VERSION}. Toque para atualizar e limpar cache.`;
     appVersionBadgeEl.style.cursor = 'pointer';
-    appVersionBadgeEl.onclick = async () => {
-      if (typeof showToast === 'function') {
-        showToast(`🔄 Limpando cache e atualizando para ${APP_DISPLAY_VERSION}...`, 'info', 2500);
-      }
-      try {
-        localStorage.removeItem('tkst_quiz_official_stamp');
-      } catch (e) { }
-      if ('serviceWorker' in navigator) {
-        try {
-          const regs = await navigator.serviceWorker.getRegistrations();
-          regs.forEach(r => r.unregister());
-        } catch (e) { }
-      }
-      if ('caches' in window) {
-        try {
-          const names = await caches.keys();
-          await Promise.all(names.map(name => caches.delete(name)));
-        } catch (e) { }
-      }
-      setTimeout(() => {
-        window.location.reload(true);
-      }, 400);
-    };
+    appVersionBadgeEl.onclick = () => forceAppUpdate();
   }
 
   // Rastreamento suave de atividade do usuário com throttle de 5s (evita I/O síncrono a cada tecla digitada)
@@ -290,12 +327,9 @@ function bootTkstApp() {
       const skipRerender = typeof shouldSkipRerender === 'function' && shouldSkipRerender();
       const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender && !quizActive && currentQuizQuestions.length === 0;
 
-      // Anti-loop guard: impede recarregamentos repetitivos em menos de 90 segundos
+      // Anti-loop guard controlado apenas para recarga automática (botão no topo sempre aparece)
       const lastReloadKey = 'tkst_last_ver_reload_ts';
       const lastReloadTime = Number(sessionStorage.getItem(lastReloadKey) || 0);
-      if (nowTs - lastReloadTime < 90000) {
-        return;
-      }
 
       const vRes = await fetch('./assets/data/version.json?_=' + nowTs, { cache: 'no-store' });
       if (vRes.ok) {
@@ -303,39 +337,20 @@ function bootTkstApp() {
         if (vData && vData.version && vData.version !== APP_DISPLAY_VERSION) {
           console.log('[Auto-Update] Nova versão disponível:', vData.version, 'Versão atual:', APP_DISPLAY_VERSION);
 
-          if (appVersionBadgeEl) {
-            appVersionBadgeEl.innerHTML = `<span style="color: var(--accent-gold); font-weight: 800;">🔄 ${vData.version}</span>`;
-            appVersionBadgeEl.title = `Nova versão ${vData.version} disponível! Toque para atualizar.`;
-          }
+          updateVersionNoticeButtons(vData.version);
 
-          if (isSafeToAutoReload) {
+          if (isSafeToAutoReload && (nowTs - lastReloadTime >= 90000)) {
             sessionStorage.setItem(lastReloadKey, String(nowTs));
-            if ('caches' in window) {
-              try {
-                const names = await caches.keys();
-                await Promise.all(names.map(n => caches.delete(n)));
-              } catch (e) { }
-            }
-            if ('serviceWorker' in navigator) {
-              try {
-                const regs = await navigator.serviceWorker.getRegistrations();
-                await Promise.all(regs.map(r => r.unregister()));
-              } catch (e) { }
-            }
-            try {
-              const targetUrl = new URL(window.location.href);
-              targetUrl.searchParams.set('_tkst_v', String(vData.build || nowTs));
-              window.location.replace(targetUrl.toString());
-            } catch (e) {
-              window.location.reload();
-            }
+            await forceAppUpdate(vData.version);
           } else {
-            // Se estiver em estudo, modal ou digitando, apenas atualiza o badge e notifica sem fechar a tela
+            // Se estiver em estudo, modal ou aguardo, mantém o botão visível ao lado do menu e notifica
             if (typeof showToast === 'function' && !sessionStorage.getItem('tkst_ver_toast_shown_' + vData.version)) {
               sessionStorage.setItem('tkst_ver_toast_shown_' + vData.version, '1');
-              showToast(`✨ Nova versão ${vData.version} disponível! Toque na versão no menu lateral para atualizar quando terminar.`, 'info', 6000);
+              showToast(`✨ Nova versão ${vData.version} disponível! Toque em "Atualizar" ao lado do menu quando quiser.`, 'info', 6000);
             }
           }
+        } else {
+          updateVersionNoticeButtons('');
         }
       }
     } catch (e) { }
@@ -1581,8 +1596,8 @@ function bootTkstApp() {
             <i class="fas fa-crown"></i> <span>Painel Admin</span>
             ${pendingCount > 0 ? `<span class="header-notification-pill" title="${pendingCount} cadastro(s) pendente(s)">${pendingCount}</span>` : ''}
           </button>
-          <button class="btn" onclick="window.TKST_APP.openInviteModal()" style="font-size: 0.78rem; padding: 6px 11px; background: #25D366; color: #FFF; font-weight: 700; border: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 211, 102, 0.35);" title="Compartilhar Link de Acesso ou Convite de Cadastro via WhatsApp">
-            <i class="fab fa-whatsapp"></i> <span>Acesso / Convite</span>
+          <button class="btn" onclick="window.TKST_APP.openInviteModal()" style="font-size: 0.78rem; padding: 6px 11px; background: #25D366; color: #FFF; font-weight: 700; border: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 211, 102, 0.35);" title="Compartilhar Link Único de Acesso ao App via WhatsApp">
+            <i class="fab fa-whatsapp"></i> <span>Link do App</span>
           </button>
         ` : ''}
         <button class="btn btn-secondary" onclick="window.TKST_APP.openEditProfileModal()" style="font-size: 0.78rem; padding: 6px 10px; border-color: rgba(255, 183, 3, 0.35); color: var(--accent-gold); white-space: nowrap;" title="Editar Perfil e Informações">
@@ -1934,6 +1949,11 @@ function bootTkstApp() {
               <i class="fas fa-sign-in-alt"></i> Entrar no Sistema
             </button>
 
+            <!-- Botão Destacado para Novo Cadastro na Tela de Login -->
+            <button type="button" onclick="window.TKST_APP.openRegisterModal();" class="btn btn-secondary" style="width: 100%; margin-top: 10px; padding: 13px; font-size: 0.94rem; font-weight: 700; background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(16, 185, 129, 0.55); color: #6EE7B7; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <i class="fas fa-user-plus"></i> Novo Aluno? Fazer Cadastro
+            </button>
+
             <!-- Botão de Recuperação de Senha e Login -->
             <div style="text-align: center; margin-top: 14px; margin-bottom: 2px;">
               <a href="#" onclick="event.preventDefault(); window.TKST_APP.openForgotPasswordModal();" style="color: var(--accent-gold); font-size: 0.86rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: var(--radius-sm); background: rgba(255, 183, 3, 0.06); border: 1px solid rgba(255, 183, 3, 0.25); transition: all 0.2s ease;">
@@ -1950,11 +1970,8 @@ function bootTkstApp() {
             ` : ''}
           </form>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border-color); font-size: 0.85rem; position: relative; z-index: 1;">
-            <a href="#" onclick="event.preventDefault(); window.TKST_APP.openRegisterModal();" style="color: var(--accent-gold); text-decoration: none; font-weight: 600;">
-              <i class="fas fa-user-plus"></i> Novo Aluno? Cadastrar Matrícula
-            </a>
-            <span style="color: #64748B; font-size: 0.8rem;">TKST Shotokan 2026</span>
+          <div style="display: flex; justify-content: center; align-items: center; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border-color); font-size: 0.8rem; color: #64748B; position: relative; z-index: 1;">
+            <span>TKST Shotokan • Portal Oficial do Aluno</span>
           </div>
         </div>
       </div>
@@ -2083,8 +2100,8 @@ function bootTkstApp() {
 
         <div style="display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; width: 100%; margin-top: 8px; position: relative; z-index: 1;">
           ${canManageStudents ? `
-            <button class="btn" onclick="window.TKST_APP.openInviteModal()" style="flex: 1; min-width: 0; font-size: 0.82rem; padding: 9px 12px; background: #25D366; color: #FFF; font-weight: 700; border: none; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.3); display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Convite ao sistema">
-              <i class="fab fa-whatsapp"></i> <span>Convite ao sistema</span>
+            <button class="btn" onclick="window.TKST_APP.openInviteModal()" style="flex: 1; min-width: 0; font-size: 0.82rem; padding: 9px 12px; background: #25D366; color: #FFF; font-weight: 700; border: none; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.3); display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Compartilhar link único de acesso e cadastro">
+              <i class="fab fa-whatsapp"></i> <span>Enviar Link do App</span>
             </button>
             <button class="btn btn-primary" onclick="window.TKST_APP.openManualStudentModal()" style="flex: 1; min-width: 0; font-size: 0.82rem; padding: 9px 12px; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Novo Aluno Manual">
               <i class="fas fa-user-plus"></i> <span>Novo Aluno Manual</span>
@@ -11736,6 +11753,7 @@ function bootTkstApp() {
   // 7. PUBLIC APPLICATION API (Attached to window.TKST_APP)
   // =========================================================================
   window.TKST_APP = {
+    forceAppUpdate: (targetVersion = '') => forceAppUpdate(targetVersion),
     promptResetKyuRanking: async function (showResetConfirm = false) {
       const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
 
@@ -18258,97 +18276,64 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    openInviteModal: (initialMode = 'access') => {
+    openInviteModal: () => {
       const modalTitle = document.getElementById('detailModalTitle');
       const modalBody = document.getElementById('detailModalBody');
 
-      modalTitle.innerHTML = `<span><i class="fab fa-whatsapp" style="color: #25D366;"></i> Compartilhar Link / Convite</span>`;
+      const portalUrl = 'https://tkst-alunos.pages.dev/';
+      const previewText = `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 Toque no link abaixo para entrar ou fazer seu cadastro na tela de login:\n${portalUrl}`;
 
-      const renderInviteBody = (mode) => {
-        const isAccess = mode === 'access';
-        const url = isAccess
-          ? 'https://tkst-alunos.pages.dev/'
-          : 'https://tkst-alunos.pages.dev/?cadastro=1';
+      modalTitle.innerHTML = `<span><i class="fab fa-whatsapp" style="color: #25D366;"></i> Link Único de Acesso</span>`;
+      modalBody.innerHTML = `
+        <div style="padding: 6px 2px;">
+          <p style="font-size: 0.85rem; color: #94A3B8; margin-bottom: 14px; line-height: 1.5;">
+            Envie este <strong>link único oficial</strong> do <strong>TKST Alunos</strong>. Quem já tem matrícula faz login direto e novos alunos tocam em <strong>Novo Aluno? Fazer Cadastro</strong> na mesma tela:
+          </p>
 
-        const previewText = isAccess
-          ? `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 Toque no link abaixo para entrar no app:\n${url}`
-          : `OSS!!! 🥋\nO Sensei Diego convida você para se cadastrar no portal de estudos TKST Alunos.\n\n👉 Toque no link abaixo para realizar seu cadastro:\n${url}`;
-
-        const descText = isAccess
-          ? `Envie o link direto de <strong>Acesso ao Portal / App</strong> para alunos que já possuem conta ou que desejam acessar a plataforma:`
-          : `Envie o convite oficial do portal <strong>TKST Alunos</strong> para novos praticantes realizarem o cadastro no sistema:`;
-
-        modalBody.innerHTML = `
-          <div style="padding: 6px 2px;">
-            <!-- Seletor de Tipo de Link: Acesso ao App vs Novo Cadastro -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px;">
-              <button type="button" class="btn ${isAccess ? 'btn-gold' : 'btn-secondary'}" onclick="window.TKST_APP.openInviteModal('access')" style="padding: 10px 8px; font-size: 0.82rem; font-weight: 700; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; ${isAccess ? 'box-shadow: 0 4px 12px rgba(255, 183, 3, 0.3);' : ''}">
-                <i class="fas fa-mobile-alt"></i> Acesso ao App
-              </button>
-              <button type="button" class="btn ${!isAccess ? 'btn-gold' : 'btn-secondary'}" onclick="window.TKST_APP.openInviteModal('register')" style="padding: 10px 8px; font-size: 0.82rem; font-weight: 700; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; ${!isAccess ? 'box-shadow: 0 4px 12px rgba(255, 183, 3, 0.3);' : ''}">
-                <i class="fas fa-user-plus"></i> Novo Cadastro
-              </button>
-            </div>
-
-            <p style="font-size: 0.85rem; color: #94A3B8; margin-bottom: 14px; line-height: 1.5;">
-              ${descText}
-            </p>
-
-            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 14px; margin-bottom: 16px; font-size: 0.85rem; color: #E2E8F0; line-height: 1.5;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <div style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 700; text-transform: uppercase;">
-                  <i class="fas fa-comment-dots"></i> ${isAccess ? 'Mensagem com Link do App:' : 'Mensagem Oficial de Convite:'}
-                </div>
-                <span style="font-size: 0.72rem; color: #64748B; font-family: monospace;">${isAccess ? 'Link Direto' : 'Formulário Cadastro'}</span>
+          <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 14px; margin-bottom: 16px; font-size: 0.85rem; color: #E2E8F0; line-height: 1.5;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <div style="font-size: 0.78rem; color: var(--accent-gold); font-weight: 700; text-transform: uppercase;">
+                <i class="fas fa-comment-dots"></i> Mensagem Oficial (Login + Cadastro):
               </div>
-              <div id="inviteMsgPreview" style="font-family: monospace; font-size: 0.84rem; white-space: pre-wrap; color: #CBD5E1; background: rgba(0,0,0,0.35); padding: 12px; border-radius: 6px; line-height: 1.6; border: 1px solid rgba(255,255,255,0.06);">${previewText}</div>
+              <span style="font-size: 0.72rem; color: #6EE7B7; font-family: monospace;">Link Único</span>
             </div>
+            <div id="inviteMsgPreview" style="font-family: monospace; font-size: 0.84rem; white-space: pre-wrap; color: #CBD5E1; background: rgba(0,0,0,0.35); padding: 12px; border-radius: 6px; line-height: 1.6; border: 1px solid rgba(255,255,255,0.06);">${previewText}</div>
+          </div>
 
-            <div id="inviteFeedback" style="margin-bottom: 12px;"></div>
+          <div id="inviteFeedback" style="margin-bottom: 12px;"></div>
 
-            <div style="display: flex; flex-direction: column; gap: 10px;">
-              <button type="button" class="btn" onclick="window.TKST_APP.sendInviteWhatsApp('${mode}')" style="width: 100%; padding: 13px; font-weight: 700; background: #25D366; color: #FFF; font-size: 0.95rem; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 15px rgba(37, 211, 102, 0.35); border: none;">
-                <i class="fab fa-whatsapp" style="font-size: 1.25rem;"></i> ${isAccess ? 'Enviar Link de Acesso no WhatsApp' : 'Enviar Convite de Cadastro no WhatsApp'}
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <button type="button" class="btn" onclick="window.TKST_APP.sendInviteWhatsApp()" style="width: 100%; padding: 13px; font-weight: 700; background: #25D366; color: #FFF; font-size: 0.95rem; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 15px rgba(37, 211, 102, 0.35); border: none;">
+              <i class="fab fa-whatsapp" style="font-size: 1.25rem;"></i> Enviar Link Único no WhatsApp
+            </button>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.copyInviteText()" style="padding: 11px 8px; font-size: 0.84rem; font-weight: 600;">
+                <i class="fas fa-copy"></i> Copiar Mensagem
               </button>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.copyInviteText('${mode}')" style="padding: 11px 8px; font-size: 0.84rem; font-weight: 600;">
-                  <i class="fas fa-copy"></i> Copiar Mensagem
-                </button>
-                <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.copyInviteLink('${mode}')" style="padding: 11px 8px; font-size: 0.84rem; font-weight: 600;">
-                  <i class="fas fa-link"></i> Copiar Link
-                </button>
-              </div>
+              <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.copyInviteLink()" style="padding: 11px 8px; font-size: 0.84rem; font-weight: 600;">
+                <i class="fas fa-link"></i> Copiar Link
+              </button>
             </div>
           </div>
-        `;
-      };
+        </div>
+      `;
 
-      const wasAlreadyOpen = detailModal && detailModal.classList.contains('active');
-      renderInviteBody(initialMode);
-      if (wasAlreadyOpen) {
-        triggerSmoothReveal(modalBody, 'smooth-subpanel-enter', 420);
-      } else if (detailModal) {
+      if (detailModal) {
         detailModal.classList.add('active');
       }
     },
 
-    sendInviteWhatsApp: (mode = 'access') => {
-      const isAccess = mode === 'access';
-      const url = isAccess ? 'https://tkst-alunos.pages.dev/' : 'https://tkst-alunos.pages.dev/?cadastro=1';
-      const text = isAccess
-        ? `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 *Toque no link abaixo para entrar no app:*\n${url}`
-        : `OSS!!! 🥋\nO Sensei Diego convida você para se cadastrar no portal de estudos TKST Alunos.\n\n👉 *Toque no link abaixo para realizar seu cadastro:*\n${url}`;
+    sendInviteWhatsApp: () => {
+      const url = 'https://tkst-alunos.pages.dev/';
+      const text = `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 *Toque no link abaixo para entrar ou fazer seu cadastro na tela de login:*\n${url}`;
       const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
       window.open(waUrl, '_blank');
     },
 
-    copyInviteText: (mode = 'access') => {
-      const isAccess = mode === 'access';
-      const url = isAccess ? 'https://tkst-alunos.pages.dev/' : 'https://tkst-alunos.pages.dev/?cadastro=1';
-      const text = isAccess
-        ? `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 Toque no link abaixo para entrar no app:\n${url}`
-        : `OSS!!! 🥋\nO Sensei Diego convida você para se cadastrar no portal de estudos TKST Alunos.\n\n👉 Toque no link abaixo para realizar seu cadastro:\n${url}`;
+    copyInviteText: () => {
+      const url = 'https://tkst-alunos.pages.dev/';
+      const text = `OSS!!! 🥋\nAcesse o portal oficial de estudos e treinos TKST Alunos:\n\n👉 Toque no link abaixo para entrar ou fazer seu cadastro na tela de login:\n${url}`;
       navigator.clipboard.writeText(text).then(() => {
         const fb = document.getElementById('inviteFeedback');
         if (fb) {
@@ -18358,9 +18343,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       });
     },
 
-    copyInviteLink: (mode = 'access') => {
-      const isAccess = mode === 'access';
-      const url = isAccess ? 'https://tkst-alunos.pages.dev/' : 'https://tkst-alunos.pages.dev/?cadastro=1';
+    copyInviteLink: () => {
+      const url = 'https://tkst-alunos.pages.dev/';
       navigator.clipboard.writeText(url).then(() => {
         const fb = document.getElementById('inviteFeedback');
         if (fb) {
