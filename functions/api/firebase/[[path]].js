@@ -105,7 +105,8 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudResetAtRes,
       cloudPausedRes,
       cloudPausedAtRes,
-      cloudPauseUpdRes
+      cloudPauseUpdRes,
+      cloudSlideFilterRes
     ] = await Promise.all([
       firebaseFetch(env, 'sync_state/students.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/deletedStudentIds.json', { method: 'GET' }).catch(() => null),
@@ -116,7 +117,8 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       firebaseFetch(env, 'sync_state/kyu_ranking_reset_at.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_paused.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_paused_at.json', { method: 'GET' }).catch(() => null),
-      firebaseFetch(env, 'sync_state/kyu_ranking_pause_updated_at.json', { method: 'GET' }).catch(() => null)
+      firebaseFetch(env, 'sync_state/kyu_ranking_pause_updated_at.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/home_slide_filter.json', { method: 'GET' }).catch(() => null)
     ]);
 
     const readJsonOr = async (res, fallback) => {
@@ -135,7 +137,8 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       cloudResetAt,
       cloudPaused,
       cloudPausedAt,
-      cloudPauseUpdatedAt
+      cloudPauseUpdatedAt,
+      cloudSlideFilter
     ] = await Promise.all([
       readJsonOr(cloudStudentsRes, []),
       readJsonOr(cloudDeletedRes, []),
@@ -146,7 +149,8 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       readJsonOr(cloudResetAtRes, null),
       readJsonOr(cloudPausedRes, false),
       readJsonOr(cloudPausedAtRes, null),
-      readJsonOr(cloudPauseUpdRes, 0)
+      readJsonOr(cloudPauseUpdRes, 0),
+      readJsonOr(cloudSlideFilterRes, null)
     ]);
 
     const mergedDeleted = Array.from(new Set([
@@ -202,6 +206,12 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText) {
       incoming.kyu_ranking_paused = Boolean(incoming.kyu_ranking_paused);
       incoming.kyu_ranking_paused_at = incoming.kyu_ranking_paused ? (incoming.kyu_ranking_paused_at || null) : null;
       incoming.kyu_ranking_pause_updated_at = iPauseUpd;
+    }
+
+    const cSlideUpd = Number((cloudSlideFilter && cloudSlideFilter.updatedAt) || 0);
+    const iSlideUpd = Number((incoming.home_slide_filter && incoming.home_slide_filter.updatedAt) || 0);
+    if (cSlideUpd > iSlideUpd) {
+      incoming.home_slide_filter = cloudSlideFilter;
     }
 
     return JSON.stringify(incoming);

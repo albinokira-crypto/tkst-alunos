@@ -24,6 +24,7 @@
   const STORAGE_KEY_DELETED_ALBUMS = 'tkst_deleted_album_ids';
   const STORAGE_KEY_SUBALBUMS = 'tkst_custom_subalbums';
   const STORAGE_KEY_DELETED_SUBALBUMS = 'tkst_deleted_subalbums';
+  const STORAGE_KEY_HOME_SLIDE_FILTER = 'tkst_home_slide_filter_v1';
   const STORAGE_KEY_CURRICULUM = 'tkst_custom_curriculum';
   const STORAGE_KEY_CORRECTED_EXAMS = 'tkst_corrected_exams_v1';
   const STORAGE_KEY_DELETED_CORRECTED = 'tkst_deleted_corrected_exam_ids';
@@ -2207,6 +2208,12 @@
         custom_albums,
         custom_subalbums,
         custom_curriculum: JSON.parse(localStorage.getItem(STORAGE_KEY_CURRICULUM)) || {},
+        home_slide_filter: (() => {
+          try {
+            const f = JSON.parse(localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) || 'null');
+            return (f && typeof f === 'object') ? f : null;
+          } catch (e) { return null; }
+        })(),
         generated_exams: JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}'),
         kyu_ranking_reset_at: localStorage.getItem('tkst_kyu_ranking_reset_at') || null,
         kyu_ranking_paused: localStorage.getItem('tkst_kyu_ranking_paused') === 'true',
@@ -3073,6 +3080,22 @@
       }
     }
 
+    // 13. Sync Home Photo Slide Filter Config (Exclusivo Master)
+    if (cloudData.home_slide_filter && typeof cloudData.home_slide_filter === 'object') {
+      const nextFilter = normalizeHomeSlideFilter(cloudData.home_slide_filter);
+      const curFilter = normalizeHomeSlideFilter((() => {
+        try { return JSON.parse(localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) || 'null'); } catch (e) { return null; }
+      })());
+      if (nextFilter.updatedAt > 0 && nextFilter.updatedAt >= curFilter.updatedAt) {
+        const nextStr = JSON.stringify(nextFilter);
+        if (localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) !== nextStr) {
+          safeLocalStorageSet(STORAGE_KEY_HOME_SLIDE_FILTER, nextStr);
+          window.dispatchEvent(new CustomEvent('tkst_home_slide_filter_updated', { detail: nextFilter }));
+          changed = true;
+        }
+      }
+    }
+
     // 13. Sync Generated Exams (Provas Geradas vinculadas ao código de 5 caracteres)
     if (cloudData.generated_exams && typeof cloudData.generated_exams === 'object') {
       try {
@@ -3148,6 +3171,7 @@
 
       // 3. Endpoint dedicado de simulados permanentes no GitHub
       pullQuizSubmissionsFromCloud().catch(() => {});
+      pullHomeSlideFilterFromCloud().catch(() => {});
 
       // 3b. Endpoint dedicado de provas geradas permanentes no GitHub
       try {
@@ -3828,6 +3852,47 @@
     return match || null;
   }
 
+  function normalizeHomeSlideFilter(raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const albums = Array.isArray(src.albums)
+      ? Array.from(new Set(src.albums.map(v => String(v || '').trim()).filter(Boolean)))
+      : [];
+    const subAlbums = Array.isArray(src.subAlbums)
+      ? Array.from(new Set(src.subAlbums.map(v => String(v || '').trim().toLowerCase()).filter(Boolean)))
+      : [];
+    return {
+      enabled: Boolean(src.enabled),
+      albums,
+      subAlbums,
+      updatedAt: Number(src.updatedAt || 0) || 0
+    };
+  }
+
+  async function pullHomeSlideFilterFromCloud() {
+    try {
+      const fbUrl = getEffectiveFirebaseUrl();
+      if (!fbUrl) return null;
+      const res = await fetch(`${fbUrl}/sync_state/home_slide_filter.json?_=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const cloudCfg = await res.json().catch(() => null);
+      if (cloudCfg && typeof cloudCfg === 'object') {
+        const nextFilter = normalizeHomeSlideFilter(cloudCfg);
+        const curFilter = normalizeHomeSlideFilter((() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) || 'null'); } catch (e) { return null; }
+        })());
+        if (nextFilter.updatedAt > 0 && nextFilter.updatedAt >= curFilter.updatedAt) {
+          const nextStr = JSON.stringify(nextFilter);
+          if (localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) !== nextStr) {
+            safeLocalStorageSet(STORAGE_KEY_HOME_SLIDE_FILTER, nextStr);
+            window.dispatchEvent(new CustomEvent('tkst_home_slide_filter_updated', { detail: nextFilter }));
+          }
+        }
+        return nextFilter;
+      }
+    } catch (e) { }
+    return null;
+  }
+
   async function fetchFirebaseJsonWithTimeout(relativePath, timeoutMs = 4000) {
     const fbUrl = getEffectiveFirebaseUrl();
     if (!fbUrl) return null;
@@ -3859,6 +3924,45 @@
 
     pullQuizSubmissionsFromCloud: function() {
       return pullQuizSubmissionsFromCloud();
+    },
+
+    pullHomeSlideFilterFromCloud: function() {
+      return pullHomeSlideFilterFromCloud();
+    },
+
+    getHomeSlideFilter: function() {
+      try {
+        return normalizeHomeSlideFilter(JSON.parse(localStorage.getItem(STORAGE_KEY_HOME_SLIDE_FILTER) || 'null'));
+      } catch (e) {
+        return normalizeHomeSlideFilter(null);
+      }
+    },
+
+    saveHomeSlideFilter: async function(config) {
+      if (!this.isStrictMaster || !this.isStrictMaster()) {
+        return { success: false, message: 'Somente o login Master (Sensei Diego) pode configurar os álbuns do slide.' };
+      }
+      const nextConfig = normalizeHomeSlideFilter({
+        ...(config || {}),
+        updatedAt: Date.now()
+      });
+      safeLocalStorageSet(STORAGE_KEY_HOME_SLIDE_FILTER, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('tkst_home_slide_filter_updated', { detail: nextConfig }));
+
+      let cloudSynced = false;
+      const fbUrl = getEffectiveFirebaseUrl();
+      if (fbUrl) {
+        try {
+          const res = await fetch(`${fbUrl}/sync_state/home_slide_filter.json`, {
+            method: 'PUT',
+            headers: getClientAuthHeaders(),
+            body: JSON.stringify(nextConfig)
+          });
+          cloudSynced = Boolean(res && res.ok);
+        } catch (e) { }
+      }
+      pushToCloud().catch(() => {});
+      return { success: true, cloudSynced, config: nextConfig };
     },
 
     pushNow: function() {

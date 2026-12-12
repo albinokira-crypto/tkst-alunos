@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.63';
-  const APP_BUILD_NUMBER = 363;
+  const APP_DISPLAY_VERSION = 'V-3.64';
+  const APP_BUILD_NUMBER = 364;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1260,6 +1260,9 @@ function bootTkstApp() {
         if (typeof window.TKST_AUTH.pullQuizSubmissionsFromCloud === 'function') {
           window.TKST_AUTH.pullQuizSubmissionsFromCloud().catch(() => { });
         }
+        if (typeof window.TKST_AUTH.pullHomeSlideFilterFromCloud === 'function') {
+          window.TKST_AUTH.pullHomeSlideFilterFromCloud().catch(() => { });
+        }
       }
     }, 2000);
 
@@ -1852,6 +1855,14 @@ function bootTkstApp() {
 
     window.addEventListener('tkst_subalbums_updated', () => {
       if (currentTab === 'media') {
+        scheduleRerender(() => renderMedia());
+      }
+    });
+
+    window.addEventListener('tkst_home_slide_filter_updated', () => {
+      if (currentTab === 'dashboard' && typeof initHomePhotoSlide === 'function') {
+        initHomePhotoSlide(true);
+      } else if (currentTab === 'media') {
         scheduleRerender(() => renderMedia());
       }
     });
@@ -4627,11 +4638,33 @@ function bootTkstApp() {
     }
   }
 
+  function doesPhotoMatchSlideFilter(photo, filter) {
+    if (!photo) return false;
+    if (!filter || !filter.enabled) return true;
+    const albumId = String(photo.album || photo.category || '').trim();
+    if (!albumId) return false;
+    if (Array.isArray(filter.albums) && filter.albums.includes(albumId)) {
+      return true;
+    }
+    const subName = String(photo.subAlbum || '').trim().toLowerCase();
+    const subList = Array.isArray(filter.subAlbums) ? filter.subAlbums : [];
+    if (subName) {
+      return subList.includes(albumId + '::' + subName);
+    }
+    return subList.includes(albumId + '::__root__');
+  }
+
   function getHomeSlidePhotosData() {
     const allMedia = (typeof getNormalizedMediaList === 'function') ? getNormalizedMediaList() : [];
-    const photos = allMedia.filter(m => (m.type === 'image' || !m.type) && m.url);
-    const signature = photos.map(p => (p.id || '') + '|' + (p.url || '')).join('::');
-    return { photos, signature };
+    const slideFilter = (window.TKST_AUTH && typeof window.TKST_AUTH.getHomeSlideFilter === 'function')
+      ? window.TKST_AUTH.getHomeSlideFilter()
+      : null;
+    const photos = allMedia.filter(m => (m.type === 'image' || !m.type) && m.url && doesPhotoMatchSlideFilter(m, slideFilter));
+    const filterKey = (slideFilter && slideFilter.enabled)
+      ? ('f:' + (slideFilter.albums || []).join(',') + '|' + (slideFilter.subAlbums || []).join(','))
+      : 'all';
+    const signature = filterKey + '::' + photos.map(p => (p.id || '') + '|' + (p.url || '')).join('::');
+    return { photos, signature, slideFilter };
   }
 
   function shuffleHomePhotos(arr) {
@@ -4703,7 +4736,9 @@ function bootTkstApp() {
     const container = document.getElementById('homeSlideContainer');
     if (!container) return;
 
-    const { photos, signature } = getHomeSlidePhotosData();
+    const { photos, signature, slideFilter } = getHomeSlidePhotosData();
+    const isStrictMaster = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster());
+    const hasCustomFilter = Boolean(slideFilter && slideFilter.enabled);
 
     if (photos.length === 0) {
       clearHomeSlideInterval();
@@ -4713,10 +4748,17 @@ function bootTkstApp() {
       container.innerHTML = `
         <div class="home-slide-empty">
           <i class="fas fa-images"></i>
-          <p>Nenhuma foto cadastrada na galeria ainda.</p>
-          <button type="button" class="btn btn-sm btn-gold" onclick="window.TKST_APP.switchTab('media')">
-            <i class="fas fa-photo-video"></i> Acessar Galeria
-          </button>
+          <p>${hasCustomFilter ? 'Nenhuma foto nos álbuns selecionados para o slide.' : 'Nenhuma foto cadastrada na galeria ainda.'}</p>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
+            <button type="button" class="btn btn-sm btn-gold" onclick="window.TKST_APP.switchTab('media')">
+              <i class="fas fa-photo-video"></i> Acessar Galeria
+            </button>
+            ${isStrictMaster ? `
+              <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.openHomeSlideConfigModal()" style="border-color: rgba(16, 185, 129, 0.5); color: #6EE7B7;">
+                <i class="fas fa-sliders-h"></i> Escolher Álbuns
+              </button>
+            ` : ''}
+          </div>
         </div>
       `;
       return;
@@ -4903,10 +4945,17 @@ function bootTkstApp() {
     };
 
     if (isInitial || !container.querySelector('.home-slide-viewport')) {
+      const isStrictMasterUser = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster());
       container.innerHTML = `
         <div class="home-slide-viewport" id="homeSlideViewport" onclick="window.TKST_APP.openHomeSlideLightbox()" title="Toque para ver a foto em tela cheia" onmouseenter="window.TKST_APP.setHomeSlidePause(true)" onmouseleave="window.TKST_APP.setHomeSlidePause(false)">
           <div class="home-slide-backdrop" id="homeSlideBackdrop" style="background-image: url('${backdropSrc}');"></div>
           <img src="${photoSrc}" id="homeSlideImg" alt="Foto TKST" class="home-slide-img" onerror="this.src='assets/images/logo-tkst-2.jpg'">
+          ${isStrictMasterUser ? `
+            <button type="button" onclick="event.stopPropagation(); window.TKST_APP.openHomeSlideConfigModal();" title="Definir quais álbuns e subpastas passam no slide (Exclusivo Master)" aria-label="Configurar álbuns do slide"
+              style="position: absolute; top: 10px; left: 10px; z-index: 6; display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px); border: 1px solid rgba(255, 183, 3, 0.55); color: #FDE68A; font-size: 0.7rem; font-weight: 700; cursor: pointer;">
+              <i class="fas fa-sliders-h"></i> Álbuns do Slide
+            </button>
+          ` : ''}
 
           <button type="button" class="home-slide-nav-btn prev" onclick="event.stopPropagation(); window.TKST_APP.prevHomeSlide();" title="Foto Anterior" aria-label="Foto Anterior">
             <i class="fas fa-chevron-left"></i>
@@ -9917,6 +9966,7 @@ function bootTkstApp() {
   function renderMedia() {
     const user = window.TKST_AUTH.getCurrentUser();
     const isAdmin = window.TKST_AUTH ? window.TKST_AUTH.isAdmin() : false;
+    const isStrictMaster = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' ? window.TKST_AUTH.isStrictMaster() : false;
     const allMedia = getNormalizedMediaList();
     const albums = getAlbumsList();
 
@@ -9948,6 +9998,11 @@ function bootTkstApp() {
                 <button type="button" class="btn btn-secondary btn-sm" onclick="window.TKST_APP.openCreateAlbumModal()" style="font-weight: 700; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-color: rgba(255, 183, 3, 0.4);">
                   <i class="fas fa-folder-plus"></i> Criar Álbum
                 </button>
+                ${isStrictMaster ? `
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="window.TKST_APP.openHomeSlideConfigModal()" style="font-weight: 700; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-color: rgba(16, 185, 129, 0.5); color: #6EE7B7;" title="Escolher quais álbuns e subpastas passam no slide inicial (Exclusivo Master)">
+                    <i class="fas fa-sliders-h"></i> Slide da Home
+                  </button>
+                ` : ''}
               </div>
             ` : ''}
           </div>
@@ -10662,6 +10717,224 @@ function bootTkstApp() {
   // =========================================================================
   // SELEÇÃO MÚLTIPLA & EXCLUSÃO (UNITÁRIA E EM LOTE)
   // =========================================================================
+  function buildHomeSlideTreeData() {
+    const albums = getAlbumsList();
+    const allPhotos = getNormalizedMediaList().filter(m => (m.type === 'image' || !m.type) && m.url);
+    return albums.map(alb => {
+      const albPhotos = allPhotos.filter(m => m.album === alb.id);
+      const savedSubs = (window.TKST_AUTH && window.TKST_AUTH.getCustomSubAlbums)
+        ? window.TKST_AUTH.getCustomSubAlbums(alb.id)
+        : [];
+      const subNameMap = new Map();
+      savedSubs.forEach(s => {
+        if (s && s.name) {
+          const low = s.name.trim().toLowerCase();
+          if (!subNameMap.has(low)) subNameMap.set(low, { key: alb.id + '::' + low, name: s.name.trim(), count: 0 });
+        }
+      });
+      let rootLooseCount = 0;
+      albPhotos.forEach(p => {
+        const sn = String(p.subAlbum || '').trim();
+        if (sn) {
+          const low = sn.toLowerCase();
+          if (!subNameMap.has(low)) subNameMap.set(low, { key: alb.id + '::' + low, name: sn, count: 0 });
+          subNameMap.get(low).count++;
+        } else {
+          rootLooseCount++;
+        }
+      });
+      const subfolders = Array.from(subNameMap.values());
+      if (subfolders.length > 0 && rootLooseCount > 0) {
+        subfolders.push({ key: alb.id + '::__root__', name: 'Fotos fora de subpastas', count: rootLooseCount });
+      }
+      return {
+        id: alb.id,
+        title: alb.title || alb.badge || alb.id,
+        icon: alb.icon || 'fas fa-folder',
+        totalPhotos: albPhotos.length,
+        subfolders
+      };
+    });
+  }
+
+  function updateHomeSlideModalSelectionState() {
+    const modeCustom = Boolean(document.getElementById('homeSlideModeCustom')?.checked);
+    const treeWrap = document.getElementById('homeSlideTreeWrap');
+    if (treeWrap) {
+      treeWrap.style.opacity = modeCustom ? '1' : '0.45';
+      treeWrap.style.pointerEvents = modeCustom ? 'auto' : 'none';
+    }
+    const albums = getAlbumsList();
+    const validIds = new Set(albums.map(a => a.id));
+    const allPhotos = getNormalizedMediaList().filter(m => (m.type === 'image' || !m.type) && m.url && validIds.has(m.album));
+    const cfg = readHomeSlideModalSelections();
+    const count = allPhotos.filter(p => doesPhotoMatchSlideFilter(p, cfg)).length;
+    const summaryEl = document.getElementById('homeSlideSelectedSummary');
+    if (summaryEl) {
+      if (!cfg.enabled) {
+        summaryEl.innerHTML = `<span style="color: #6EE7B7;">✅ Modo Todos: <strong>${allPhotos.length}</strong> foto(s) de todos os álbuns aparecerão no slide.</span>`;
+      } else if (count === 0) {
+        summaryEl.innerHTML = `<span style="color: #FCA5A5;">⚠️ Nenhuma foto nos itens marcados. Selecione pelo menos um álbum ou subpasta com fotos.</span>`;
+      } else {
+        summaryEl.innerHTML = `<span style="color: #FDE68A;">📸 Selecionado: <strong>${count}</strong> foto(s) passarão no slide da tela inicial.</span>`;
+      }
+    }
+  }
+
+  function readHomeSlideModalSelections() {
+    const modeCustom = Boolean(document.getElementById('homeSlideModeCustom')?.checked);
+    const albums = [];
+    const subAlbums = [];
+    document.querySelectorAll('.home-slide-album-chk:checked').forEach(chk => {
+      const id = chk.getAttribute('data-album-id');
+      if (id) albums.push(id);
+    });
+    const albumSet = new Set(albums);
+    document.querySelectorAll('.home-slide-sub-chk:checked').forEach(chk => {
+      const aId = chk.getAttribute('data-album-id');
+      const sKey = chk.getAttribute('data-sub-key');
+      if (sKey && !albumSet.has(aId)) {
+        subAlbums.push(sKey);
+      }
+    });
+    return { enabled: modeCustom, albums, subAlbums };
+  }
+
+  function onHomeSlideAlbumCheckChange(albumId, checked) {
+    const subBoxes = document.querySelectorAll(`.home-slide-sub-chk[data-album-id="${albumId}"]`);
+    subBoxes.forEach(sb => { sb.checked = Boolean(checked); });
+    updateHomeSlideModalSelectionState();
+  }
+
+  function onHomeSlideSubCheckChange(albumId) {
+    const parentBox = document.querySelector(`.home-slide-album-chk[data-album-id="${albumId}"]`);
+    const subBoxes = Array.from(document.querySelectorAll(`.home-slide-sub-chk[data-album-id="${albumId}"]`));
+    if (parentBox && subBoxes.length > 0) {
+      parentBox.checked = subBoxes.every(sb => sb.checked);
+    }
+    updateHomeSlideModalSelectionState();
+  }
+
+  function openHomeSlideConfigModal() {
+    if (!window.TKST_AUTH || !window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) {
+      alert('⚠️ Acesso restrito: somente o login Master (Sensei Diego) pode definir quais álbuns passam no slide inicial.');
+      return;
+    }
+
+    const curCfg = window.TKST_AUTH.getHomeSlideFilter();
+    const tree = buildHomeSlideTreeData();
+    const selectedAlbums = new Set(curCfg.albums || []);
+    const selectedSubs = new Set(curCfg.subAlbums || []);
+
+    const modalTitle = document.getElementById('detailModalTitle');
+    const modalBody = document.getElementById('detailModalBody');
+    if (!modalTitle || !modalBody) return;
+
+    modalTitle.innerHTML = `<span><i class="fas fa-sliders-h" style="color: var(--accent-gold);"></i> Configurar Slide da Tela Inicial</span>`;
+    modalBody.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+        <div style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.45; background: rgba(255, 183, 3, 0.08); border: 1px solid rgba(255, 183, 3, 0.3); border-radius: 10px; padding: 10px 12px;">
+          <strong style="color: var(--accent-gold);"><i class="fas fa-crown"></i> Controle Exclusivo do Master:</strong><br>
+          Escolha abaixo quais álbuns ou subpastas passarão no slide inicial para <strong>todos os alunos</strong>.
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <label style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.14); cursor: pointer; font-size: 0.82rem; font-weight: 700; color: #F8FAFC;">
+            <input type="radio" name="homeSlideMode" id="homeSlideModeAll" value="all" ${!curCfg.enabled ? 'checked' : ''} onchange="window.TKST_APP.updateHomeSlideModalSelectionState()">
+            <span>Todos os álbuns</span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.14); cursor: pointer; font-size: 0.82rem; font-weight: 700; color: #F8FAFC;">
+            <input type="radio" name="homeSlideMode" id="homeSlideModeCustom" value="custom" ${curCfg.enabled ? 'checked' : ''} onchange="window.TKST_APP.updateHomeSlideModalSelectionState()">
+            <span>Escolher específico</span>
+          </label>
+        </div>
+
+        <div id="homeSlideTreeWrap" style="display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; padding-right: 4px;">
+          ${tree.length === 0 ? `
+            <div style="text-align: center; padding: 20px; color: #94A3B8; font-size: 0.84rem;">Nenhum álbum encontrado na galeria.</div>
+          ` : tree.map(alb => {
+            const albumChecked = selectedAlbums.has(alb.id);
+            return `
+              <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 10px 12px;">
+                <label style="display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer;">
+                  <span style="display: flex; align-items: center; gap: 9px; min-width: 0;">
+                    <input type="checkbox" class="home-slide-album-chk" data-album-id="${escapeHtml(alb.id)}" ${albumChecked ? 'checked' : ''} onchange="window.TKST_APP.onHomeSlideAlbumCheckChange('${escapeHtml(alb.id)}', this.checked)">
+                    <i class="${escapeHtml(alb.icon)}" style="color: var(--accent-gold); flex-shrink: 0;"></i>
+                    <strong style="color: #FFF; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(alb.title)}</strong>
+                  </span>
+                  <span style="font-size: 0.72rem; color: #94A3B8; white-space: nowrap;">${alb.totalPhotos} foto${alb.totalPhotos === 1 ? '' : 's'}</span>
+                </label>
+                ${alb.subfolders.length > 0 ? `
+                  <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,0.1); padding-left: 22px; display: flex; flex-direction: column; gap: 6px;">
+                    ${alb.subfolders.map(sf => {
+                      const subChecked = albumChecked || selectedSubs.has(sf.key);
+                      return `
+                        <label style="display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; font-size: 0.8rem; color: #E2E8F0;">
+                          <span style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                            <input type="checkbox" class="home-slide-sub-chk" data-album-id="${escapeHtml(alb.id)}" data-sub-key="${escapeHtml(sf.key)}" ${subChecked ? 'checked' : ''} onchange="window.TKST_APP.onHomeSlideSubCheckChange('${escapeHtml(alb.id)}')">
+                            <i class="fas fa-folder-open" style="color: #6EE7B7; font-size: 0.74rem;"></i>
+                            <span>${escapeHtml(sf.name)}</span>
+                          </span>
+                          <span style="font-size: 0.7rem; color: #94A3B8; white-space: nowrap;">${sf.count} foto${sf.count === 1 ? '' : 's'}</span>
+                        </label>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div id="homeSlideSelectedSummary" style="font-size: 0.8rem; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.04);"></div>
+
+        <div style="display: flex; gap: 10px;">
+          <button type="button" class="btn btn-gold" onclick="window.TKST_APP.saveHomeSlideConfigFromModal(this)" style="flex: 1; padding: 12px; font-weight: 800; font-size: 0.9rem;">
+            <i class="fas fa-save"></i> Salvar e Aplicar para Todos
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('detailModal').classList.remove('active');" style="padding: 12px 16px; font-weight: 700;">
+            Fechar
+          </button>
+        </div>
+      </div>
+    `;
+
+    updateHomeSlideModalSelectionState();
+    if (detailModal) {
+      detailModal.classList.add('active');
+    }
+  }
+
+  async function saveHomeSlideConfigFromModal(btnEl) {
+    if (!window.TKST_AUTH || !window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) {
+      alert('Somente o login Master pode alterar o slide.');
+      return;
+    }
+    const cfg = readHomeSlideModalSelections();
+    const original = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando na nuvem...';
+    }
+    try {
+      const res = await window.TKST_AUTH.saveHomeSlideFilter(cfg);
+      if (res && res.success) {
+        if (detailModal) detailModal.classList.remove('active');
+        if (currentTab === 'dashboard') initHomePhotoSlide(true);
+        if (typeof showToast === 'function') {
+          showToast(res.cloudSynced ? '✅ Slide da Home atualizado e salvo na nuvem para todos!' : '✅ Slide da Home salvo localmente (sincronizando na nuvem).', 'success', 4000);
+        }
+      } else {
+        alert((res && res.message) || 'Não foi possível salvar a configuração do slide.');
+      }
+    } finally {
+      if (btnEl && document.body.contains(btnEl)) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = original || '<i class="fas fa-save"></i> Salvar e Aplicar para Todos';
+      }
+    }
+  }
+
   function toggleMediaSelectionMode() {
     mediaSelectionMode = !mediaSelectionMode;
     selectedMediaIds.clear();
@@ -12168,6 +12441,11 @@ function bootTkstApp() {
     setHomeSlidePause,
     openHomeSlideLightbox,
     initHomePhotoSlide,
+    openHomeSlideConfigModal,
+    onHomeSlideAlbumCheckChange,
+    onHomeSlideSubCheckChange,
+    updateHomeSlideModalSelectionState,
+    saveHomeSlideConfigFromModal,
     dismissTodayRegistrationsBanner,
     TKST_IDB_MEDIA,
     deleteMediaItemConfirm: deleteSingleMedia,
