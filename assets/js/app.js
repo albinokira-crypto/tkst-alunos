@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.66';
-  const APP_BUILD_NUMBER = 366;
+  const APP_DISPLAY_VERSION = 'V-3.67';
+  const APP_BUILD_NUMBER = 367;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2940,6 +2940,9 @@ function bootTkstApp() {
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? `
+                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openShareTop10RankingModal()" style="font-size: 0.78rem; padding: 6px 12px; color: #FDE68A; border: 1px solid rgba(251, 191, 36, 0.5); background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(16, 185, 129, 0.16)); display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Gerar banner e compartilhar Top 10 do Ranking (Exclusivo Master)">
+                    <i class="fas fa-share-alt"></i> Compartilhar Top 10
+                  </button>
                   <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? '#FCD34D' : '#EF4444'}; border-color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.55)' : 'rgba(239, 68, 68, 0.5)'}; background: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.12)'}; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Pausar, Retomar ou Zerar Ranking dos Kyus (Exclusivo Master)">
                     <i class="fas ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'fa-pause-circle' : 'fa-undo-alt'}"></i> ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'Ranking Pausado' : 'Zerar Ranking dos Kyus'}
                   </button>
@@ -4531,6 +4534,9 @@ function bootTkstApp() {
                     </button>
                   ` : ''}
                   ${isStrictMasterUser ? `
+                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openShareTop10RankingModal()" style="font-size: 0.72rem; padding: 4px 10px; background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(16, 185, 129, 0.2)); color: #FDE68A; border: 1px solid rgba(251, 191, 36, 0.52); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Gerar banner comemorativo do Top 10 e compartilhar (Exclusivo Master)">
+                      <i class="fas fa-share-alt"></i> Compartilhar Top 10
+                    </button>
                     <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: ${rankingPaused ? 'rgba(245, 158, 11, 0.2)' : 'rgba(239, 68, 68, 0.18)'}; color: ${rankingPaused ? '#FCD34D' : '#EF4444'}; border: 1px solid ${rankingPaused ? 'rgba(245, 158, 11, 0.5)' : 'rgba(239, 68, 68, 0.45)'}; border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Pausar, Retomar ou Zerar Ranking (Exclusivo Master)">
                       <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-trash-alt'}"></i> ${rankingPaused ? 'Ranking Pausado' : 'Zerar Ranking'}
                     </button>
@@ -12163,8 +12169,751 @@ function bootTkstApp() {
   // =========================================================================
   // 7. PUBLIC APPLICATION API (Attached to window.TKST_APP)
   // =========================================================================
+  // =========================================================================
+  // SHARE TOP 10 RANKING BANNER (MASTER ONLY)
+  // =========================================================================
+  function loadBannerImageAsset(src, timeoutMs = 6000) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      let settled = false;
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      img.onload = () => {
+        clearTimeout(timer);
+        done(img);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        done(null);
+      };
+      img.src = src;
+    });
+  }
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  function getBeltColorHexForBanner(beltText) {
+    const t = String(beltText || '').toLowerCase();
+    if (t.includes('branca')) return '#F8FAFC';
+    if (t.includes('cinza')) return '#94A3B8';
+    if (t.includes('amarela')) return '#FACC15';
+    if (t.includes('vermelha')) return '#EF4444';
+    if (t.includes('laranja')) return '#F97316';
+    if (t.includes('verde')) return '#22C55E';
+    if (t.includes('roxa')) return '#A855F7';
+    if (t.includes('marrom')) return '#92400E';
+    if (t.includes('preta')) return '#1E293B';
+    return '#FBBF24';
+  }
+
+  function formatBeltCompactForBanner(beltText) {
+    const raw = String(beltText || 'Kyu').trim();
+    return raw.replace(/^Faixa\s+/i, 'Fx. ');
+  }
+
+  function truncateCanvasText(ctx, text, maxWidth) {
+    const str = String(text || '').trim();
+    if (!str) return '';
+    if (ctx.measureText(str).width <= maxWidth) return str;
+    let out = str;
+    while (out.length > 1 && ctx.measureText(out + '...').width > maxWidth) {
+      out = out.slice(0, -1);
+    }
+    return out.trim() + '...';
+  }
+
+  function wrapCanvasNameLines(ctx, fullName, maxWidth, maxLines = 2) {
+    const words = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [''];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(truncateCanvasText(ctx, current, maxWidth));
+        current = words[i];
+        if (lines.length === maxLines - 1) {
+          const rest = [current].concat(words.slice(i + 1)).join(' ');
+          lines.push(truncateCanvasText(ctx, rest, maxWidth));
+          return lines;
+        }
+      }
+    }
+    lines.push(truncateCanvasText(ctx, current, maxWidth));
+    return lines.slice(0, maxLines);
+  }
+
+  function formatRankingBannerTimestamp(date = new Date()) {
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = date.getFullYear();
+    const hh = String(date.getHours()).padStart(2, '0');
+    const min = String(date.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} às ${hh}:${min}`;
+  }
+
+  function buildTop10RankingShareText(rankingData) {
+    const top10 = (rankingData && Array.isArray(rankingData.top10Leaderboard)) ? rankingData.top10Leaderboard : [];
+    const nowStr = formatRankingBannerTimestamp(new Date());
+    const pausedTag = rankingData && rankingData.rankingPaused ? ' (PARCIAL - RANKING PAUSADO)' : '';
+    const lines = [
+      `🏆 *RANKING OFICIAL DO SIMULADO - TOP 10*${pausedTag}`,
+      `🥋 Associação de Karatê-Dô Shotokan TKST`,
+      `📅 Atualizado em ${nowStr}`,
+      ''
+    ];
+    top10.slice(0, 10).forEach((entry, idx) => {
+      const pos = entry.rank || (idx + 1);
+      const medal = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `▪️ ${pos}º`;
+      const pts = entry.points >= 0 ? `+${entry.points} pts` : `${entry.points} pts`;
+      const belt = entry.currentBelt || 'Kyu';
+      const dojo = entry.dojo || 'TKST';
+      lines.push(`${medal} *${entry.fullName}* — *${pts}*`);
+      lines.push(`    🥋 ${belt} | 🏛️ ${dojo}`);
+    });
+    lines.push('');
+    lines.push('🔥 Oss! Continue treinando no Portal TKST Alunos: https://tkst-alunos.pages.dev');
+    return lines.join('\n');
+  }
+
+  function drawVectorMedal(ctx, cx, cy, r, rankNum, palette) {
+    ctx.save();
+    ctx.shadowColor = palette.glow;
+    ctx.shadowBlur = 16;
+    const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.15, cx, cy, r);
+    grad.addColorStop(0, palette.light);
+    grad.addColorStop(0.55, palette.mid);
+    grad.addColorStop(1, palette.dark);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.border;
+    ctx.stroke();
+
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `900 ${Math.round(r * 1.05)}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(rankNum), cx, cy + 1);
+    ctx.restore();
+  }
+
+  async function renderTop10RankingBanner(rankingData) {
+    const W = 1080;
+    const H = 1620;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D indisponível neste navegador.');
+
+    const fontWait = (document.fonts && document.fonts.ready)
+      ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 800))])
+      : Promise.resolve();
+
+    const [bgImg, emblemImg] = await Promise.all([
+      loadBannerImageAsset(`./assets/images/ranking-podium-banner.jpg?v=${APP_BUILD_NUMBER}`),
+      loadBannerImageAsset(`./assets/images/logo-tkst-emblem-transp.png?v=${APP_BUILD_NUMBER}`),
+      fontWait
+    ]);
+
+    if (bgImg && bgImg.naturalWidth > 0) {
+      const scale = Math.max(W / bgImg.naturalWidth, H / bgImg.naturalHeight);
+      const dw = bgImg.naturalWidth * scale;
+      const dh = bgImg.naturalHeight * scale;
+      ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    } else {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+      bgGrad.addColorStop(0, '#070A12');
+      bgGrad.addColorStop(0.5, '#111827');
+      bgGrad.addColorStop(1, '#05080F');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const topVignette = ctx.createLinearGradient(0, 0, 0, H * 0.25);
+    topVignette.addColorStop(0, 'rgba(6, 9, 16, 0.72)');
+    topVignette.addColorStop(0.7, 'rgba(6, 9, 16, 0.35)');
+    topVignette.addColorStop(1, 'rgba(6, 9, 16, 0)');
+    ctx.fillStyle = topVignette;
+    ctx.fillRect(0, 0, W, H * 0.25);
+
+    if (emblemImg && emblemImg.naturalWidth > 0) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(251, 191, 36, 0.55)';
+      ctx.shadowBlur = 24;
+      const logoSize = 90;
+      ctx.drawImage(emblemImg, (W - logoSize) / 2, H * 0.032, logoSize, logoSize);
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const titleY = H * 0.122;
+    const titleGrad = ctx.createLinearGradient(W * 0.22, titleY - 24, W * 0.78, titleY + 24);
+    titleGrad.addColorStop(0, '#FFFBEB');
+    titleGrad.addColorStop(0.32, '#FCD34D');
+    titleGrad.addColorStop(0.68, '#F59E0B');
+    titleGrad.addColorStop(1, '#FEF08A');
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = titleGrad;
+    ctx.font = '900 44px "Cinzel", "Georgia", serif';
+    ctx.fillText('RANKING DO SIMULADO', W / 2, titleY);
+
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '800 19px "Segoe UI", system-ui, -apple-system, sans-serif';
+    ctx.fillText('TOP 10 OFICIAL  •  KARATÊ-DÔ SHOTOKAN TKST', W / 2, H * 0.160);
+
+    const isPaused = !!(rankingData && rankingData.rankingPaused);
+    const stampText = isPaused
+      ? `RANKING PAUSADO (PARCIAL)  •  ${formatRankingBannerTimestamp(new Date())}`
+      : `ATUALIZADO EM ${formatRankingBannerTimestamp(new Date())}`;
+    ctx.font = '700 14.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+    const stampW = Math.min(W * 0.68, ctx.measureText(stampText).width + 44);
+    const stampH = 34;
+    const stampX = (W - stampW) / 2;
+    const stampY = H * 0.189;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = isPaused ? 'rgba(120, 53, 15, 0.84)' : 'rgba(15, 23, 42, 0.82)';
+    drawRoundedRectPath(ctx, stampX, stampY, stampW, stampH, 17);
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = isPaused ? 'rgba(251, 191, 36, 0.7)' : 'rgba(251, 191, 36, 0.5)';
+    ctx.stroke();
+    ctx.fillStyle = isPaused ? '#FDE68A' : '#FCD34D';
+    ctx.fillText(stampText, W / 2, stampY + stampH / 2 + 0.5);
+    ctx.restore();
+
+    const top10 = (rankingData && Array.isArray(rankingData.top10Leaderboard)) ? rankingData.top10Leaderboard : [];
+
+    const podiumSpecs = [
+      {
+        idx: 0,
+        placeLabel: '1º LUGAR',
+        medalNum: '1',
+        cx: 0.50 * W,
+        plaqueY: 0.343 * H,
+        plaqueH: 0.082 * H,
+        plaqueW: 0.242 * W,
+        badgeY: 0.334 * H,
+        faceCenterY: 0.504 * H,
+        faceCompact: false,
+        palette: {
+          light: '#FFFBEB',
+          mid: '#FBBF24',
+          dark: '#B45309',
+          border: '#FDE68A',
+          glow: 'rgba(251, 191, 36, 0.65)',
+          pillBg: 'rgba(15, 23, 42, 0.88)',
+          scoreColor: '#FDE68A'
+        }
+      },
+      {
+        idx: 1,
+        placeLabel: '2º LUGAR',
+        medalNum: '2',
+        cx: 0.21 * W,
+        plaqueY: 0.359 * H,
+        plaqueH: 0.083 * H,
+        plaqueW: 0.238 * W,
+        badgeY: 0.350 * H,
+        faceCenterY: 0.506 * H,
+        faceCompact: true,
+        palette: {
+          light: '#FFFFFF',
+          mid: '#CBD5E1',
+          dark: '#64748B',
+          border: '#F1F5F9',
+          glow: 'rgba(226, 232, 240, 0.5)',
+          pillBg: 'rgba(15, 23, 42, 0.88)',
+          scoreColor: '#F1F5F9'
+        }
+      },
+      {
+        idx: 2,
+        placeLabel: '3º LUGAR',
+        medalNum: '3',
+        cx: 0.79 * W,
+        plaqueY: 0.369 * H,
+        plaqueH: 0.085 * H,
+        plaqueW: 0.238 * W,
+        badgeY: 0.360 * H,
+        faceCenterY: 0.508 * H,
+        faceCompact: true,
+        palette: {
+          light: '#FFEDD5',
+          mid: '#FB923C',
+          dark: '#9A3412',
+          border: '#FED7AA',
+          glow: 'rgba(251, 146, 60, 0.5)',
+          pillBg: 'rgba(15, 23, 42, 0.88)',
+          scoreColor: '#FED7AA'
+        }
+      }
+    ];
+
+    podiumSpecs.forEach((spec) => {
+      const entry = top10[spec.idx] || null;
+      const px = spec.cx - spec.plaqueW / 2;
+      const py = spec.plaqueY;
+      const pw = spec.plaqueW;
+      const ph = spec.plaqueH;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 12, 22, 0.72)';
+      drawRoundedRectPath(ctx, px + 8, py + 8, pw - 16, ph - 16, 10);
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.stroke();
+
+      const pillW = spec.idx === 0 ? 124 : 114;
+      const pillH = 26;
+      const pillX = spec.cx - pillW / 2;
+      const pillY = spec.badgeY - pillH / 2;
+      const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+      pillGrad.addColorStop(0, spec.palette.light);
+      pillGrad.addColorStop(0.5, spec.palette.mid);
+      pillGrad.addColorStop(1, spec.palette.dark);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = pillGrad;
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 13);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 13px "Segoe UI", system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(entry && entry.rank ? `${entry.rank}º LUGAR` : spec.placeLabel, spec.cx + 10, spec.badgeY + 0.5);
+
+      drawVectorMedal(ctx, pillX + 14, spec.badgeY, 15, entry && entry.rank ? entry.rank : spec.medalNum, spec.palette);
+
+      const innerMaxW = pw - 34;
+      if (entry) {
+        let nameFontSize = spec.idx === 0 ? 19.5 : 17.5;
+        ctx.font = `800 ${nameFontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+        let lines = wrapCanvasNameLines(ctx, entry.fullName || 'Aluno TKST', innerMaxW, 2);
+        if (lines.length === 2 && (ctx.measureText(lines[0]).width > innerMaxW || ctx.measureText(lines[1]).width > innerMaxW)) {
+          nameFontSize = spec.idx === 0 ? 17 : 15.5;
+          ctx.font = `800 ${nameFontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+          lines = wrapCanvasNameLines(ctx, entry.fullName || 'Aluno TKST', innerMaxW, 2);
+        }
+
+        const lineH = Math.round(nameFontSize * 1.2);
+        const nameStartY = lines.length === 1 ? py + ph * 0.40 : py + ph * 0.34;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = 6;
+        lines.forEach((line, li) => {
+          ctx.fillText(line, spec.cx, nameStartY + li * lineH);
+        });
+
+        ctx.shadowBlur = 0;
+        const beltShort = formatBeltCompactForBanner(entry.currentBelt);
+        ctx.font = '700 12px "Segoe UI", system-ui, -apple-system, sans-serif';
+        const beltDisplay = truncateCanvasText(ctx, beltShort, innerMaxW - 18);
+        const beltW = ctx.measureText(beltDisplay).width;
+        const beltY = py + ph * 0.67;
+        const dotR = 4.5;
+        const dotX = spec.cx - (beltW + 12) / 2 + dotR;
+        ctx.fillStyle = getBeltColorHexForBanner(entry.currentBelt);
+        ctx.beginPath();
+        ctx.arc(dotX, beltY, dotR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.stroke();
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillText(beltDisplay, spec.cx + 6, beltY + 0.5);
+
+        const dojoDisplay = truncateCanvasText(ctx, entry.dojo || 'TKST', innerMaxW);
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '600 11.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText(dojoDisplay, spec.cx, py + ph * 0.83);
+      } else {
+        ctx.fillStyle = '#64748B';
+        ctx.font = '700 14px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText('Vaga em aberto', spec.cx, py + ph * 0.52);
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (entry) {
+        const ptsText = entry.points >= 0 ? `+${entry.points} PTS` : `${entry.points} PTS`;
+        const isPos = entry.points >= 0;
+        const scoreFontPx = spec.idx === 0 ? 22 : 18.5;
+        ctx.font = `900 ${scoreFontPx}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+        const pillScoreW = Math.min(spec.plaqueW * 0.84, Math.max(128, ctx.measureText(ptsText).width + 32));
+        const pillScoreH = spec.idx === 0 ? 38 : 32;
+        const scoreBoxX = spec.cx - pillScoreW / 2;
+        const scoreBoxY = spec.faceCenterY - (spec.faceCompact ? 20 : 24);
+
+        ctx.fillStyle = spec.palette.pillBg;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+        ctx.shadowBlur = 10;
+        drawRoundedRectPath(ctx, scoreBoxX, scoreBoxY, pillScoreW, pillScoreH, pillScoreH / 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = isPos ? spec.palette.border : 'rgba(248, 113, 113, 0.75)';
+        ctx.stroke();
+
+        ctx.fillStyle = isPos ? spec.palette.scoreColor : '#FCA5A5';
+        ctx.fillText(ptsText, spec.cx, scoreBoxY + pillScoreH / 2 + 0.5);
+
+        const testsNum = Number(entry.testsTaken) || 0;
+        const subStats = `${testsNum} ${testsNum === 1 ? 'simulado' : 'simulados'}`;
+        ctx.fillStyle = '#E2E8F0';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = 6;
+        ctx.font = `700 ${spec.idx === 0 ? 13 : 11.5}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+        ctx.fillText(subStats, spec.cx, scoreBoxY + pillScoreH + (spec.faceCompact ? 13 : 16));
+      } else {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+        ctx.font = '800 16px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText('-- PTS', spec.cx, spec.faceCenterY);
+      }
+      ctx.restore();
+    });
+
+    ctx.save();
+    const listX = 0.172 * W;
+    const listW = 0.656 * W;
+    const headerY = 0.614 * H;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FCD34D';
+    ctx.font = '800 15.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+    const listTitle = 'CLASSIFICAÇÃO GERAL  •  4º AO 10º LUGAR';
+    ctx.fillText(listTitle, W / 2, headerY);
+    const titleSpan = ctx.measureText(listTitle).width / 2 + 16;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(listX, headerY);
+    ctx.lineTo(W / 2 - titleSpan, headerY);
+    ctx.moveTo(W / 2 + titleSpan, headerY);
+    ctx.lineTo(listX + listW, headerY);
+    ctx.stroke();
+
+    const startRowY = 0.640 * H;
+    const rowH = 62;
+    const rowGap = 8;
+
+    for (let i = 3; i < 10; i++) {
+      const entry = top10[i] || null;
+      const ry = startRowY + (i - 3) * (rowH + rowGap);
+
+      ctx.fillStyle = entry ? 'rgba(13, 19, 33, 0.84)' : 'rgba(13, 19, 33, 0.45)';
+      drawRoundedRectPath(ctx, listX, ry, listW, rowH, 12);
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = entry ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.05)';
+      ctx.stroke();
+
+      const posBadgeW = 46;
+      const posBadgeH = 38;
+      const posBadgeX = listX + 12;
+      const posBadgeY = ry + (rowH - posBadgeH) / 2;
+      ctx.fillStyle = entry ? 'rgba(251, 191, 36, 0.14)' : 'rgba(148, 163, 184, 0.08)';
+      drawRoundedRectPath(ctx, posBadgeX, posBadgeY, posBadgeW, posBadgeH, 9);
+      ctx.fill();
+      ctx.strokeStyle = entry ? 'rgba(251, 191, 36, 0.38)' : 'rgba(148, 163, 184, 0.16)';
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = entry ? '#FCD34D' : '#64748B';
+      ctx.font = '800 17px "Segoe UI", system-ui, -apple-system, sans-serif';
+      const displayRank = entry && entry.rank ? entry.rank : (i + 1);
+      ctx.fillText(`${displayRank}º`, posBadgeX + posBadgeW / 2, ry + rowH / 2 + 0.5);
+
+      if (entry) {
+        const ptsLabel = entry.points >= 0 ? `+${entry.points} pts` : `${entry.points} pts`;
+        const isPos = entry.points >= 0;
+        ctx.font = '800 16px "Segoe UI", system-ui, -apple-system, sans-serif';
+        const scoreW = Math.max(114, ctx.measureText(ptsLabel).width + 26);
+        const scoreH = 34;
+        const scoreX = listX + listW - scoreW - 12;
+        const scoreY = ry + (rowH - scoreH) / 2;
+
+        ctx.fillStyle = isPos ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+        drawRoundedRectPath(ctx, scoreX, scoreY, scoreW, scoreH, 9);
+        ctx.fill();
+        ctx.strokeStyle = isPos ? 'rgba(52, 211, 153, 0.45)' : 'rgba(248, 113, 113, 0.45)';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isPos ? '#34D399' : '#FCA5A5';
+        ctx.fillText(ptsLabel, scoreX + scoreW / 2, ry + rowH / 2 + 0.5);
+
+        const textX = posBadgeX + posBadgeW + 14;
+        const textMaxW = Math.max(120, scoreX - textX - 12);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 17.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText(truncateCanvasText(ctx, entry.fullName || 'Aluno TKST', textMaxW), textX, ry + 21);
+
+        const beltDotY = ry + 43;
+        ctx.fillStyle = getBeltColorHexForBanner(entry.currentBelt);
+        ctx.beginPath();
+        ctx.arc(textX + 5, beltDotY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.stroke();
+
+        const testsNum = Number(entry.testsTaken) || 0;
+        const subMeta = `${formatBeltCompactForBanner(entry.currentBelt)} • ${entry.dojo || 'TKST'} • ${testsNum} sim.`;
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '600 12.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText(truncateCanvasText(ctx, subMeta, textMaxW - 14), textX + 14, beltDotY + 0.5);
+      } else {
+        const textX = posBadgeX + posBadgeW + 14;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#64748B';
+        ctx.font = '600 14.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+        ctx.fillText('Vaga em aberto — Participe dos simulados!', textX, ry + rowH / 2 + 0.5);
+      }
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '700 13px "Segoe UI", system-ui, -apple-system, sans-serif';
+    ctx.fillText('PORTAL TKST ALUNOS  •  OSS! CONTINUE EVOLUINDO  •  tkst-alunos.pages.dev', W / 2, 0.966 * H);
+    ctx.restore();
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.96));
+    const objectUrl = blob ? URL.createObjectURL(blob) : canvas.toDataURL('image/png');
+    return { canvas, blob, objectUrl };
+  }
+
   window.TKST_APP = {
     forceAppUpdate: (targetVersion = '') => forceAppUpdate(targetVersion),
+    openShareTop10RankingModal: async function () {
+      const auth = window.TKST_AUTH;
+      if (!auth || typeof auth.isStrictMaster !== 'function' || !auth.isStrictMaster()) {
+        if (typeof showToast === 'function') showToast('Acesso exclusivo do Login Master.', 'error');
+        return;
+      }
+
+      const rankingData = computeRankingData();
+      const top10 = (rankingData && Array.isArray(rankingData.top10Leaderboard)) ? rankingData.top10Leaderboard : [];
+      if (!top10.length) {
+        if (typeof showToast === 'function') showToast('Ainda não há alunos pontuados no Ranking para compartilhar.', 'warning');
+        return;
+      }
+
+      const existing = document.getElementById('shareTop10RankingModal');
+      if (existing) {
+        if (existing._bannerObjectUrl && existing._bannerObjectUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(existing._bannerObjectUrl); } catch (e) { }
+        }
+        existing.remove();
+      }
+
+      const modal = document.createElement('div');
+      modal.id = 'shareTop10RankingModal';
+      modal.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(4,7,14,0.88);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:14px;overflow-y:auto;';
+      modal.innerHTML = `
+        <div style="background:linear-gradient(160deg,#0F172A,#182235);border:1px solid rgba(251,191,36,0.42);border-radius:18px;width:100%;max-width:520px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.72);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(15,23,42,0.85);">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div style="width:34px;height:34px;border-radius:9px;background:rgba(251,191,36,0.16);border:1px solid rgba(251,191,36,0.4);display:flex;align-items:center;justify-content:center;color:#FBBF24;">
+                <i class="fas fa-trophy"></i>
+              </div>
+              <div>
+                <h3 style="margin:0;color:#F8FAFC;font-size:0.98rem;font-weight:800;">Compartilhar Ranking Top 10</h3>
+                <p style="margin:2px 0 0;color:#94A3B8;font-size:0.74rem;">Banner Oficial com Pódio Destacado (Exclusivo Master)</p>
+              </div>
+            </div>
+            <button type="button" id="shareTop10CloseBtn" title="Fechar" style="width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#CBD5E1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:1rem;">&times;</button>
+          </div>
+
+          <div style="padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;align-items:center;">
+            <div id="shareTop10PreviewWrap" style="width:min(100%,320px);max-height:52vh;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:#070B14;border:1px solid rgba(251,191,36,0.28);display:flex;align-items:center;justify-content:center;position:relative;box-shadow:0 10px 28px rgba(0,0,0,0.5);">
+              <div style="text-align:center;color:#CBD5E1;padding:20px;">
+                <i class="fas fa-spinner fa-spin" style="font-size:1.6rem;color:#FBBF24;margin-bottom:8px;"></i>
+                <div style="font-size:0.82rem;font-weight:600;">Gerando banner do pódio...</div>
+              </div>
+            </div>
+
+            <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <button type="button" id="shareTop10NativeBtn" disabled style="grid-column:1 / -1;padding:11px 14px;border-radius:10px;border:1px solid rgba(52,211,153,0.55);background:linear-gradient(135deg,rgba(16,185,129,0.28),rgba(245,158,11,0.22));color:#ECFDF5;font-weight:800;font-size:0.86rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+                <i class="fab fa-whatsapp" style="font-size:1.05rem;color:#34D399;"></i> Compartilhar Imagem (WhatsApp / Redes)
+              </button>
+              <button type="button" id="shareTop10DownloadBtn" disabled style="padding:9px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.14);color:#FDE68A;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                <i class="fas fa-download"></i> Baixar Banner PNG
+              </button>
+              <button type="button" id="shareTop10CopyTextBtn" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);background:rgba(148,163,184,0.12);color:#E2E8F0;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                <i class="fas fa-copy"></i> Copiar Texto Top 10
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      let generatedBanner = null;
+      const closeModal = () => {
+        document.removeEventListener('keydown', onEsc);
+        if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
+        }
+        if (modal._bannerObjectUrl && modal._bannerObjectUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(modal._bannerObjectUrl); } catch (e) { }
+        }
+        modal.remove();
+      };
+      const onEsc = (e) => {
+        if (e.key === 'Escape') closeModal();
+      };
+      document.addEventListener('keydown', onEsc);
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+      const closeBtn = document.getElementById('shareTop10CloseBtn');
+      if (closeBtn) closeBtn.addEventListener('click', closeModal);
+
+      const copyTextBtn = document.getElementById('shareTop10CopyTextBtn');
+      const shareText = buildTop10RankingShareText(rankingData);
+      if (copyTextBtn) {
+        copyTextBtn.addEventListener('click', async () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(shareText);
+            } else {
+              const ta = document.createElement('textarea');
+              ta.value = shareText;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              ta.remove();
+            }
+            if (typeof showToast === 'function') showToast('Texto do Top 10 copiado para a área de transferência!', 'success');
+          } catch (err) {
+            if (typeof showToast === 'function') showToast('Não foi possível copiar o texto automaticamente.', 'warning');
+          }
+        });
+      }
+
+      try {
+        generatedBanner = await renderTop10RankingBanner(rankingData);
+        if (!document.body.contains(modal)) {
+          if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
+          }
+          return;
+        }
+        modal._bannerObjectUrl = generatedBanner.objectUrl;
+        const previewWrap = document.getElementById('shareTop10PreviewWrap');
+        if (previewWrap) {
+          previewWrap.innerHTML = `<img src="${generatedBanner.objectUrl}" alt="Banner Top 10 Ranking TKST" style="width:100%;height:100%;object-fit:contain;display:block;">`;
+        }
+
+        const stampFile = new Date().toISOString().slice(0, 10);
+        const fileName = `ranking-top10-tkst-${stampFile}.png`;
+
+        const downloadBanner = () => {
+          const a = document.createElement('a');
+          a.href = generatedBanner.objectUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        };
+
+        const downloadBtn = document.getElementById('shareTop10DownloadBtn');
+        const nativeShareBtn = document.getElementById('shareTop10NativeBtn');
+        if (downloadBtn) {
+          downloadBtn.disabled = false;
+          downloadBtn.addEventListener('click', () => {
+            downloadBanner();
+            if (typeof showToast === 'function') showToast('Banner Top 10 baixado com sucesso!', 'success');
+          });
+        }
+
+        if (nativeShareBtn) {
+          nativeShareBtn.disabled = false;
+          nativeShareBtn.addEventListener('click', async () => {
+            try {
+              if (generatedBanner.blob && typeof File === 'function' && navigator.share) {
+                const pngFile = new File([generatedBanner.blob], fileName, { type: 'image/png' });
+                if (!navigator.canShare || navigator.canShare({ files: [pngFile] })) {
+                  await navigator.share({
+                    files: [pngFile],
+                    title: 'Ranking Oficial Top 10 - Simulado TKST',
+                    text: shareText
+                  });
+                  if (typeof showToast === 'function') showToast('Ranking Top 10 compartilhado!', 'success');
+                  return;
+                }
+              }
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
+            }
+
+            downloadBanner();
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(shareText);
+              }
+            } catch (e) { }
+            if (typeof showToast === 'function') {
+              showToast('Banner baixado e texto copiado! Agora basta anexar a imagem no WhatsApp.', 'info', 5500);
+            }
+          });
+        }
+      } catch (err) {
+        console.error('Erro ao gerar banner Top 10:', err);
+        const previewWrap = document.getElementById('shareTop10PreviewWrap');
+        if (previewWrap) {
+          previewWrap.innerHTML = `<div style="padding:20px;text-align:center;color:#FCA5A5;font-size:0.84rem;">Erro ao gerar o banner: ${escapeHtml(err && err.message ? err.message : 'Tente novamente')}</div>`;
+        }
+      }
+    },
     promptResetKyuRanking: async function (showResetConfirm = false) {
       const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
 
@@ -21950,7 +22699,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
   function getVisibleFocusOverlays() {
     const overlays = [];
-    document.querySelectorAll('.modal-overlay.active, #manageKyuRankingModal, #quizExitConfirmModal, #tkstExitConfirmModal, #sidebar.open').forEach(el => {
+    document.querySelectorAll('.modal-overlay.active, #manageKyuRankingModal, #shareTop10RankingModal, #quizExitConfirmModal, #tkstExitConfirmModal, #sidebar.open').forEach(el => {
       const cs = window.getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') return;
       overlays.push(el);
@@ -21967,6 +22716,14 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   }
 
   function closeAnyModalForBackButton() {
+    const shareTop10 = document.getElementById('shareTop10RankingModal');
+    if (shareTop10) {
+      const closeBtn = document.getElementById('shareTop10CloseBtn');
+      if (closeBtn) closeBtn.click();
+      else shareTop10.remove();
+      return true;
+    }
+
     const manageRank = document.getElementById('manageKyuRankingModal');
     if (manageRank) {
       const closeBtn = document.getElementById('manageRankingCloseBtn');
