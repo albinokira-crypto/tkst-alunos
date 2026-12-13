@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.67';
-  const APP_BUILD_NUMBER = 367;
+  const APP_DISPLAY_VERSION = 'V-3.68';
+  const APP_BUILD_NUMBER = 368;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -4508,9 +4508,19 @@ function bootTkstApp() {
                   <h3 class="ranking-title">Rank do Simulado</h3>
                 </div>
               </div>
-              <span class="ranking-header-tag ${rankingPaused ? 'paused' : ''}">
-                <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-award'}"></i> ${rankingPaused ? 'Pausado' : 'Oficial'}
-              </span>
+              <div class="ranking-header-right">
+                ${(window.TKST_AUTH && (
+                  (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
+                  (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster())
+                )) ? `
+                  <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn ranking-refresh-inline" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
+                    <i class="fas fa-sync-alt"></i> Atualizar
+                  </button>
+                ` : ''}
+                <span class="ranking-header-tag ${rankingPaused ? 'paused' : ''}">
+                  <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-award'}"></i> ${rankingPaused ? 'Pausado' : 'Oficial'}
+                </span>
+              </div>
             </div>
 
             <div class="ranking-actions-bar">
@@ -4519,26 +4529,17 @@ function bootTkstApp() {
                   (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
                   (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin())
                 );
-                const canRefresh = window.TKST_AUTH && (
-                  (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()) ||
-                  (typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster())
-                );
                 const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
                 return `
-                  <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, '${canAccessGeneral ? 'general' : 'self'}')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="${canAccessGeneral ? 'Abrir Extrato Geral do Ranking (Admin / Master)' : 'Ver meu extrato pessoal no Ranking'}">
+                  <button type="button" class="btn btn-sm ranking-action-btn" onclick="window.TKST_APP.openRankingStatementModal(null, '${canAccessGeneral ? 'general' : 'self'}')" style="background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="${canAccessGeneral ? 'Abrir Extrato Geral do Ranking (Admin / Master)' : 'Ver meu extrato pessoal no Ranking'}">
                     <i class="fas fa-receipt"></i> ${canAccessGeneral ? 'Extrato Geral' : 'Meu Extrato'}
                   </button>
-                  ${canRefresh ? `
-                    <button type="button" id="refreshKyuRankingBtn" class="btn btn-sm ranking-refresh-btn" onclick="window.TKST_APP.refreshSimuladoRanking(this)" title="Fazer varredura no sistema para atualizar e recuperar pontuações">
-                      <i class="fas fa-sync-alt"></i> Atualizar
-                    </button>
-                  ` : ''}
                   ${isStrictMasterUser ? `
-                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openShareTop10RankingModal()" style="font-size: 0.72rem; padding: 4px 10px; background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(16, 185, 129, 0.2)); color: #FDE68A; border: 1px solid rgba(251, 191, 36, 0.52); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Gerar banner comemorativo do Top 10 e compartilhar (Exclusivo Master)">
-                      <i class="fas fa-share-alt"></i> Compartilhar Top 10
-                    </button>
-                    <button type="button" class="btn btn-sm" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.72rem; padding: 4px 10px; background: ${rankingPaused ? 'rgba(245, 158, 11, 0.2)' : 'rgba(239, 68, 68, 0.18)'}; color: ${rankingPaused ? '#FCD34D' : '#EF4444'}; border: 1px solid ${rankingPaused ? 'rgba(245, 158, 11, 0.5)' : 'rgba(239, 68, 68, 0.45)'}; border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Pausar, Retomar ou Zerar Ranking (Exclusivo Master)">
+                    <button type="button" class="btn btn-sm ranking-action-btn" onclick="window.TKST_APP.promptResetKyuRanking()" style="background: ${rankingPaused ? 'rgba(245, 158, 11, 0.2)' : 'rgba(239, 68, 68, 0.18)'}; color: ${rankingPaused ? '#FCD34D' : '#EF4444'}; border: 1px solid ${rankingPaused ? 'rgba(245, 158, 11, 0.5)' : 'rgba(239, 68, 68, 0.45)'}; border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Pausar, Retomar ou Zerar Ranking (Exclusivo Master)">
                       <i class="fas ${rankingPaused ? 'fa-pause-circle' : 'fa-trash-alt'}"></i> ${rankingPaused ? 'Ranking Pausado' : 'Zerar Ranking'}
+                    </button>
+                    <button type="button" class="btn btn-sm ranking-action-btn" onclick="window.TKST_APP.openShareTop10RankingModal()" style="background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(16, 185, 129, 0.2)); color: #FDE68A; border: 1px solid rgba(251, 191, 36, 0.52); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);" title="Gerar banner comemorativo do Top 10 e compartilhar (Exclusivo Master)">
+                      <i class="fas fa-share-alt"></i> Top 10
                     </button>
                   ` : ''}
                 `;

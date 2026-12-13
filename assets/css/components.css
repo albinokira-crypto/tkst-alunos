@@ -3446,12 +3446,32 @@ body.login-view-active .content-body {
   width: 100%;
 }
 
+.ranking-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .ranking-actions-bar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ranking-actions-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ranking-action-btn {
+  font-size: 0.72rem;
+  padding: 4px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ranking-header-title {
@@ -3538,6 +3558,13 @@ body.login-view-active .content-body {
 .ranking-refresh-btn:disabled {
   opacity: 0.7;
   cursor: wait;
+}
+
+.ranking-refresh-inline {
+  font-size: 0.68rem !important;
+  padding: 3px 9px !important;
+  border-radius: 999px !important;
+  white-space: nowrap;
 }
 
 .ranking-list {
@@ -4111,6 +4138,26 @@ body.login-view-active .content-body {
 
   .ranking-actions-bar {
     gap: 5px !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .ranking-action-btn {
+    font-size: 0.69rem !important;
+    padding: 5px 8px !important;
+  }
+
+  .ranking-header-right {
+    gap: 5px !important;
+  }
+
+  .ranking-refresh-inline {
+    font-size: 0.64rem !important;
+    padding: 3px 7px !important;
+  }
+
+  .ranking-header-tag {
+    font-size: 0.61rem !important;
+    padding: 3px 7px !important;
   }
 
   .ranking-header-icon {
@@ -4120,7 +4167,8 @@ body.login-view-active .content-body {
   }
 
   .ranking-title {
-    font-size: 0.90rem !important;
+    font-size: 0.86rem !important;
+    white-space: nowrap !important;
   }
 
   .ranking-subtitle {
