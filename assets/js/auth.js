@@ -1104,7 +1104,16 @@
 
       const merged = Array.from(bankMap.values());
       const prevBank = window.TKST_QUIZ_BANK || [];
-      const actuallyChanged = prevBank.length !== merged.length || JSON.stringify(prevBank.map(q => q.id + ':' + (q.question || '') + ':' + (q._edited || ''))) !== JSON.stringify(merged.map(q => q.id + ':' + (q.question || '') + ':' + (q._edited || '')));
+      const sig = (list) => JSON.stringify((Array.isArray(list) ? list : []).map(q => [
+        q.id,
+        q.updatedAt || 0,
+        q.question || '',
+        q.options || [],
+        q.correctIndex ?? 0,
+        q.image ? 1 : 0,
+        q._edited ? 1 : 0
+      ]));
+      const actuallyChanged = prevBank.length !== merged.length || sig(prevBank) !== sig(merged);
       safeSaveQuizBank(merged);
       window.TKST_QUIZ_BANK = merged;
       window.TKST_QUIZ = merged;
@@ -8059,6 +8068,19 @@
               if (meta.timestamp && meta.timestamp > lastSeenTs) {
                 sessionStorage.setItem('tkst_last_fb_meta_ts', String(meta.timestamp));
                 pullQuizBankFromCloud();
+              }
+            }
+          })
+          .catch(() => {});
+        fetch(fbUrl + '/sync_state/timestamp.json', { cache: 'no-store' })
+          .then(r => r.json())
+          .then(tsVal => {
+            const remoteTs = Number(tsVal || 0);
+            const lastSyncTs = Number(sessionStorage.getItem('tkst_last_ss_ts') || 0);
+            if (remoteTs > lastSyncTs) {
+              sessionStorage.setItem('tkst_last_ss_ts', String(remoteTs));
+              if (lastSyncTs > 0) {
+                pullFromCloud(true).catch(() => {});
               }
             }
           })

@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.65';
-  const APP_BUILD_NUMBER = 365;
+  const APP_DISPLAY_VERSION = 'V-3.66';
+  const APP_BUILD_NUMBER = 366;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -324,28 +324,45 @@ function bootTkstApp() {
     }, { passive: true });
   });
 
-  // Verificação periódica de nova versão no servidor (auto-upgrade rápido e seguro sem interromper provas/modais)
-  let _lastVersionCheckTs = 0;
-  async function checkAppVersionUpdate(forceCheck = false) {
+  function canSafelyAutoReloadApp() {
     try {
-      const nowTs = Date.now();
-      if (!forceCheck && (nowTs - _lastVersionCheckTs < 15000)) {
-        return;
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')) {
+        return false;
       }
-      _lastVersionCheckTs = nowTs;
-
       const omrModal = document.getElementById('examOmrScannerModal');
       const isOmrActive = !!omrModal && (omrModal.classList.contains('active') || omrModal.style.display !== 'none');
       const isAnyModalActive = !!document.querySelector('.modal-overlay.active, .modal-backdrop.active, .modal.active');
       const activeTab = typeof currentTab !== 'undefined' ? currentTab : '';
-      const isSafeQuizMenu = activeTab === 'quiz' && !quizActive && (!currentQuizQuestions || currentQuizQuestions.length === 0);
-      const isSafeTab = !activeTab || activeTab === 'dashboard' || activeTab === 'login' || isSafeQuizMenu;
-      const skipRerender = typeof shouldSkipRerender === 'function' && shouldSkipRerender();
-      const isSafeToAutoReload = isSafeTab && !isOmrActive && !isAnyModalActive && !examPreviewGenerated && !skipRerender && !quizActive && currentQuizQuestions.length === 0;
+      const isQuizInProgress = activeTab === 'quiz' && quizActive && currentQuizQuestions.length > 0 && currentQuizIndex < currentQuizQuestions.length;
+      const isReviewingQuizResult = activeTab === 'quiz' && !quizActive && currentQuizQuestions.length > 0 && currentQuizIndex >= currentQuizQuestions.length;
+      const isEditingAdmin = activeTab === 'admin' && typeof adminSubTab !== 'undefined' && !!adminSubTab;
+      if (isOmrActive || isAnyModalActive || examPreviewGenerated || isQuizInProgress || isReviewingQuizResult || isEditingAdmin) {
+        return false;
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  window.__tkstCanAutoUpdate = canSafelyAutoReloadApp;
 
-      // Anti-loop guard controlado apenas para recarga automática (botão no topo sempre aparece)
-      const lastReloadKey = 'tkst_last_ver_reload_ts';
-      const lastReloadTime = Number(sessionStorage.getItem(lastReloadKey) || 0);
+  // Verificação periódica de nova versão no servidor (auto-upgrade rápido e seguro sem interromper provas/modais)
+  let _lastVersionCheckTs = 0;
+  let _isCheckingAppVersion = false;
+  async function checkAppVersionUpdate(forceCheck = false) {
+    if (_isCheckingAppVersion) return;
+    _isCheckingAppVersion = true;
+    try {
+      const nowTs = Date.now();
+      if (!forceCheck && (nowTs - _lastVersionCheckTs < 4000)) {
+        return;
+      }
+      _lastVersionCheckTs = nowTs;
+
+      const isSafeToAutoReload = canSafelyAutoReloadApp();
+      const lastReloadVer = sessionStorage.getItem('tkst_last_ver_reload_ver') || '';
+      const lastReloadTime = Number(sessionStorage.getItem('tkst_last_ver_reload_ts') || 0);
 
       const vRes = await fetch('./assets/data/version.json?_=' + nowTs, { cache: 'no-store' });
       if (vRes.ok) {
@@ -355,11 +372,12 @@ function bootTkstApp() {
 
           updateVersionNoticeButtons(vData.version);
 
-          if (isSafeToAutoReload && (nowTs - lastReloadTime >= 90000)) {
-            sessionStorage.setItem(lastReloadKey, String(nowTs));
+          const alreadyTriedSameVer = lastReloadVer === vData.version && (nowTs - lastReloadTime < 45000);
+          if (isSafeToAutoReload && !alreadyTriedSameVer) {
+            sessionStorage.setItem('tkst_last_ver_reload_ver', String(vData.version));
+            sessionStorage.setItem('tkst_last_ver_reload_ts', String(nowTs));
             await forceAppUpdate(vData.version);
           } else {
-            // Se estiver em estudo, modal ou aguardo, mantém o botão visível ao lado do menu e notifica
             if (typeof showToast === 'function' && !sessionStorage.getItem('tkst_ver_toast_shown_' + vData.version)) {
               sessionStorage.setItem('tkst_ver_toast_shown_' + vData.version, '1');
               showToast(`✨ Nova versão ${vData.version} disponível! Toque em "Atualizar" ao lado do menu quando quiser.`, 'info', 6000);
@@ -369,12 +387,15 @@ function bootTkstApp() {
           updateVersionNoticeButtons('');
         }
       }
-    } catch (e) { }
+    } catch (e) {
+    } finally {
+      _isCheckingAppVersion = false;
+    }
   }
 
-  // Executa checagem rápida após 2 segundos e depois a cada 60 segundos
-  setTimeout(() => checkAppVersionUpdate(true), 2000);
-  setInterval(() => checkAppVersionUpdate(false), 60000);
+  // Executa checagem rápida após 1,2 segundo e depois a cada 25 segundos
+  setTimeout(() => checkAppVersionUpdate(true), 1200);
+  setInterval(() => checkAppVersionUpdate(false), 25000);
 
   // =========================================================================
   // SISTEMA DE NOTIFICAÇÃO VISUAL (TOAST)
@@ -1518,6 +1539,9 @@ function bootTkstApp() {
       tabName = 'login';
     }
 
+    if (tabName !== 'quiz' && !quizActive && currentQuizQuestions.length > 0) {
+      currentQuizQuestions = [];
+    }
     currentTab = tabName;
     try { sessionStorage.setItem('tkst_active_tab', tabName); } catch (e) { }
     navLinks.forEach(l => {
@@ -1531,6 +1555,7 @@ function bootTkstApp() {
     renderView(tabName);
     triggerSmoothReveal(mainContent, 'smooth-tab-enter', 520);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    setTimeout(() => checkAppVersionUpdate(false), 150);
 
     // Push state para o botão voltar do celular funcionar dentro do app
     if (!skipHistoryPush) {
