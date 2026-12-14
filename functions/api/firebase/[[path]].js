@@ -197,7 +197,7 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       Object.keys(inExams).forEach(code => {
         const loc = inExams[code];
         const rem = mergedExams[code];
-        if (!rem || (!rem.studentName && loc && loc.studentName) || Number((loc && loc.timestamp) || 0) > Number((rem && rem.timestamp) || 0)) {
+        if (!rem || (!rem.studentName && loc && loc.studentName) || (!Array.isArray(rem.questions) && Array.isArray(loc && loc.questions) && loc.questions.length > 0) || Number((loc && loc.timestamp) || 0) > Number((rem && rem.timestamp) || 0)) {
           mergedExams[code] = loc;
         }
       });

@@ -3994,6 +3994,15 @@ window.TKST_EXAM_GENERATOR = {
     const studentId = options.studentId || options.id || '';
 
     const sanitizedQuestions = (questions || []).map(q => this.sanitizeQuestionObject(q));
+    const compactQuestions = sanitizedQuestions.map(q => ({
+      id: q.id || '',
+      question: q.question || q.title || '',
+      options: Array.isArray(q.options) ? q.options.slice(0, 4) : [],
+      correctIndex: Number(q.correctIndex || 0),
+      image: (typeof q.image === 'string' && !q.image.startsWith('data:') && q.image.length < 1000)
+        ? q.image
+        : ((typeof q.fallbackImage === 'string' && !q.fallbackImage.startsWith('data:') && q.fallbackImage.length < 1000) ? q.fallbackImage : '')
+    }));
     const answerLetters = sanitizedQuestions.map(q => String.fromCharCode(65 + (q.correctIndex || 0)));
     const compactCode = this.encodeCompactExamCode(kyu, answerLetters);
 
@@ -4010,12 +4019,16 @@ window.TKST_EXAM_GENERATOR = {
       const effectiveStudentAbbr = studentName || (existingRecord && existingRecord.studentAbbr) || effectiveStudentName;
       const effectiveStudentId = studentId || (existingRecord && existingRecord.studentId) || "";
       const effectiveDojoName = dojoName || (existingRecord && existingRecord.dojoName) || "";
+      const effectiveQuestions = compactQuestions.length > 0
+        ? compactQuestions
+        : ((existingRecord && Array.isArray(existingRecord.questions)) ? existingRecord.questions : []);
 
       const examRecord = {
         kyu: Number(kyu),
         examId: compactCode,
         baseExamId: compactCode,
         answers: answerLetters,
+        questions: effectiveQuestions,
         date: dateStr,
         studentName: effectiveStudentName,
         studentAbbr: effectiveStudentAbbr,

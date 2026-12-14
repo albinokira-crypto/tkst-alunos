@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.68';
-  const APP_BUILD_NUMBER = 368;
+  const APP_DISPLAY_VERSION = 'V-3.69';
+  const APP_BUILD_NUMBER = 369;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -14812,7 +14812,7 @@ function bootTkstApp() {
       }, 50);
     },
 
-    pushGradeToDojobook: async function ({ studentName, studentId, score, total, beltName, kyu, examId, examDate }) {
+    pushGradeToDojobook: async function ({ studentName, studentId, score, total, beltName, kyu, examId, examDate, details, answers, expectedKey, silent = false }) {
       try {
         const resolveIsoExamDate = (rawDate) => {
           const s = String(rawDate || '').trim();
@@ -14901,6 +14901,25 @@ function bootTkstApp() {
         const targetId = (match && match.id) || (studentId && isUuid(studentId) ? studentId : null);
         const targetName = (match && match.nome) || studentName;
 
+        const compactDetalhes = Array.isArray(details) && details.length > 0
+          ? details.slice(0, 20).map((d, idx) => ({
+              num: Number(d && d.num) || (idx + 1),
+              question: String((d && d.question) || ''),
+              studentAnswer: d && d.studentAnswer ? String(d.studentAnswer) : undefined,
+              correctAnswer: d && d.correctAnswer ? String(d.correctAnswer) : undefined,
+              selectedText: d && d.selectedText ? String(d.selectedText) : undefined,
+              correctText: d && d.correctText ? String(d.correctText) : undefined,
+              isCorrect: Boolean(d && d.isCorrect),
+              options: Array.isArray(d && d.options) ? d.options.slice(0, 4) : undefined
+            }))
+          : undefined;
+        const cleanAnswers = Array.isArray(answers) && answers.length > 0
+          ? answers.slice(0, 20).map(a => String(a || ''))
+          : undefined;
+        const cleanExpectedKey = Array.isArray(expectedKey) && expectedKey.length > 0
+          ? expectedKey.slice(0, 20).map(k => String(k || ''))
+          : undefined;
+
         if (targetId) {
           console.log(`[DojôBook] Enviando nota ${score}/10 para aluno ${targetName} (${targetId})...`);
           const res = await fetch(`https://dojobook-five.vercel.app/api/alunos/${targetId}/notas-exame`, {
@@ -14912,26 +14931,39 @@ function bootTkstApp() {
               data: isoExamDate,
               graduacao: beltName || 'Exame de Faixa',
               exam_id: examId || null,
-              origem: 'tkst-alunos-correcao'
+              origem: 'tkst-alunos-correcao',
+              ...(compactDetalhes ? { detalhes: compactDetalhes } : {}),
+              ...(cleanAnswers ? { respostas: cleanAnswers } : {}),
+              ...(cleanExpectedKey ? { gabarito: cleanExpectedKey } : {})
             })
           });
 
           if (res.ok) {
+            const resJson = await res.json().catch(() => null);
             console.log(`[DojôBook] ✅ Nota ${score}/10 gravada com sucesso para ${targetName} (${targetId})`);
 
             // Atualiza cache local do DojôBook imediatamente
             try {
               if (dojobookCandidatesCache) {
+                const updatedNotas = (resJson && Array.isArray(resJson.notas_exames)) ? resJson.notas_exames : null;
                 const updateItem = (item) => {
                   if (item && (String(item.id) === String(targetId) || norm(item.nome) === targetNorm)) {
                     item.nota_teorica = Number(score);
-                    item.notas_exames = item.notas_exames || [];
-                    item.notas_exames.unshift({
-                      nota: Number(score),
-                      total: Number(total) || 10,
-                      data: isoExamDate,
-                      graduacao: beltName || 'Exame de Faixa'
-                    });
+                    if (updatedNotas) {
+                      item.notas_exames = updatedNotas;
+                    } else {
+                      item.notas_exames = item.notas_exames || [];
+                      item.notas_exames.unshift({
+                        nota: Number(score),
+                        total: Number(total) || 10,
+                        data: isoExamDate,
+                        graduacao: beltName || 'Exame de Faixa',
+                        exam_id: examId ? String(examId).toUpperCase() : null,
+                        ...(compactDetalhes ? { detalhes: compactDetalhes } : {}),
+                        ...(cleanAnswers ? { respostas: cleanAnswers } : {}),
+                        ...(cleanExpectedKey ? { gabarito: cleanExpectedKey } : {})
+                      });
+                    }
                   }
                 };
                 (dojobookCandidatesCache.candidatos || []).forEach(updateItem);
@@ -14940,19 +14972,21 @@ function bootTkstApp() {
               }
             } catch (e) { }
 
-            if (typeof showToast === 'function') {
+            if (!silent && typeof showToast === 'function') {
               showToast(`🥋 Nota ${score}/10 lançada com sucesso na ficha de ${targetName} no DojôBook!`, 'success', 4000);
             }
             return { success: true, targetId, matchedName: targetName };
           } else {
             const errTxt = await res.text().catch(() => '');
             console.warn(`[DojôBook] Resposta HTTP ${res.status}:`, errTxt);
+            return { success: false, status: res.status, error: errTxt };
           }
         } else {
           console.warn(`[DojôBook] Aluno "${studentName}" não vinculado ao DojôBook.`);
-          if (typeof showToast === 'function') {
+          if (!silent && typeof showToast === 'function') {
             showToast(`⚠️ Aluno "${studentName}" não encontrado no DojôBook. Nota salva no portal.`, 'warning', 4000);
           }
+          return { success: false, reason: 'not_found' };
         }
       } catch (err) {
         console.warn('[DojôBook] Erro ao sincronizar nota com DojôBook:', err);
@@ -15496,7 +15530,7 @@ function bootTkstApp() {
       return Array.from(dateSet).sort((a, b) => this._parseExamDateSortMs(b) - this._parseExamDateSortMs(a));
     },
 
-    openCorrectedExamsModal: async function () {
+    openCorrectedExamsModal: async function (preserveState = false) {
       if (!window.TKST_AUTH || !window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) {
         alert('Acesso restrito exclusivamente ao login Master.');
         return;
@@ -15507,8 +15541,10 @@ function bootTkstApp() {
       const modalBody = document.getElementById('detailModalBody');
       if (!modal || !modalTitle || !modalBody) return;
 
-      window._correctedExamSearchQuery = '';
-      window._correctedExamSelectedDate = null;
+      if (!preserveState) {
+        window._correctedExamSearchQuery = '';
+        window._correctedExamSelectedDate = null;
+      }
       window._correctedExamsSyncing = true;
 
       modal.setAttribute('data-prevent-outside-close', 'true');
@@ -15526,12 +15562,23 @@ function bootTkstApp() {
       `;
 
       // Renderiza imediatamente do cache local e seleciona a data mais recente
-      this.renderCorrectedExamsModalContent(true);
+      this.renderCorrectedExamsModalContent(!preserveState);
       modal.classList.add('active');
 
-      // Lazy load sob demanda: baixa e sincroniza apenas provas corrigidas da nuvem
+      // Lazy load sob demanda: baixa provas corrigidas da nuvem e lista atualizada do DojôBook
       try {
-        await window.TKST_AUTH.pullCorrectedExamsFromCloud();
+        await Promise.all([
+          window.TKST_AUTH.pullCorrectedExamsFromCloud(),
+          fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(freshData => {
+              if (freshData && Array.isArray(freshData.alunos)) {
+                dojobookCandidatesCache = freshData;
+                try { localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(freshData)); } catch (e) { }
+              }
+            })
+            .catch(() => null)
+        ]);
       } catch (e) { }
 
       window._correctedExamsSyncing = false;
@@ -15545,9 +15592,20 @@ function bootTkstApp() {
       window._correctedExamsSyncing = true;
       this.renderCorrectedExamsModalContent(false);
       try {
-        await window.TKST_AUTH.pullCorrectedExamsFromCloud();
+        await Promise.all([
+          window.TKST_AUTH.pullCorrectedExamsFromCloud(),
+          fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(freshData => {
+              if (freshData && Array.isArray(freshData.alunos)) {
+                dojobookCandidatesCache = freshData;
+                try { localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(freshData)); } catch (e) { }
+              }
+            })
+            .catch(() => null)
+        ]);
         if (typeof showToast === 'function') {
-          showToast('☁️ Provas corrigidas atualizadas da nuvem!', 'success', 2500);
+          showToast('☁️ Provas corrigidas e status do DojôBook atualizados!', 'success', 2500);
         }
       } catch (e) { }
       window._correctedExamsSyncing = false;
@@ -15595,6 +15653,383 @@ function bootTkstApp() {
       }
     },
 
+    _normCorrectedSearchText: (str) => {
+      return String(str || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/ph/g, 'f')
+        .replace(/th/g, 't')
+        .replace(/ll/g, 'l')
+        .replace(/nn/g, 'n')
+        .replace(/tt/g, 't')
+        .trim();
+    },
+
+    _findDojobookStudentForCorrectedItem: function (item) {
+      if (!item || !dojobookCandidatesCache || !Array.isArray(dojobookCandidatesCache.alunos)) return null;
+      const list = dojobookCandidatesCache.alunos;
+      const norm = this._normCorrectedSearchText;
+      if (item.studentId && String(item.studentId).length > 2) {
+        const byId = list.find(a => a && (String(a.id) === String(item.studentId) || String(a.cod) === String(item.studentId)));
+        if (byId) return byId;
+      }
+      const target = norm(item.studentName);
+      if (!target) return null;
+      const exact = list.find(a => a && norm(a.nome) === target);
+      if (exact) return exact;
+      return list.find(a => a && (norm(a.nome).includes(target) || target.includes(norm(a.nome)))) || null;
+    },
+
+    _checkCorrectedItemInDojobook: function (item) {
+      if (!dojobookCandidatesCache || !Array.isArray(dojobookCandidatesCache.alunos)) {
+        return { loaded: false, synced: false, hasMirror: false };
+      }
+      const aluno = this._findDojobookStudentForCorrectedItem(item);
+      if (!aluno) return { loaded: true, synced: false, hasMirror: false, notLinked: true };
+      const brDate = this._normalizeExamDateBr(item.examDate);
+      const m = brDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      const isoDate = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+      const notas = Array.isArray(aluno.notas_exames) ? aluno.notas_exames : [];
+      const itemCode = String(item.examCode || '').trim().toUpperCase();
+      const matchedNota = notas.find(n => {
+        if (!n) return false;
+        const nDate = String(n.data || '').split('T')[0];
+        const nCode = String(n.exam_id || '').trim().toUpperCase();
+        if (itemCode && nCode && nCode === itemCode && (!isoDate || nDate === isoDate)) return true;
+        return Boolean(isoDate && nDate === isoDate && Number(n.nota) === Number(item.score));
+      });
+      const hasMirror = Boolean(
+        matchedNota &&
+        ((Array.isArray(matchedNota.detalhes) && matchedNota.detalhes.length > 0) ||
+         (Array.isArray(matchedNota.respostas) && matchedNota.respostas.length > 0))
+      );
+      return { loaded: true, synced: Boolean(matchedNota), hasMirror, alunoId: aluno.id, alunoNome: aluno.nome };
+    },
+
+    _resolveCorrectedExamDetails: async function (item) {
+      if (!item) return { details: [], hasQuestions: false };
+      const hasRealQ = (arr) => Array.isArray(arr) && arr.some(d => d && d.question && !/^Quest[aã]o\s+\d+$/i.test(String(d.question).trim()));
+
+      if (Array.isArray(item.details) && item.details.length > 0 && hasRealQ(item.details)) {
+        return { details: item.details, hasQuestions: true };
+      }
+
+      // Tenta recuperar detalhes completos das submissões salvas (local ou nuvem)
+      const norm = this._normCorrectedSearchText;
+      const itemCode = String(item.examCode || '').trim().toUpperCase();
+      const itemName = norm(item.studentName);
+      const findMatchingSub = (subs) => (Array.isArray(subs) ? subs : []).find(s => {
+        if (!s || !Array.isArray(s.details) || s.details.length === 0) return false;
+        const sCode = String(s.examCode || '').trim().toUpperCase();
+        if (itemCode && sCode && sCode === itemCode && Number(s.score) === Number(item.score)) return true;
+        const sameStd = (item.studentId && s.studentId === item.studentId) || (itemName && norm(s.studentName) === itemName);
+        return Boolean(sameStd && Number(s.score) === Number(item.score) && s.examDate === item.examDate);
+      });
+
+      const localSubs = (window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function')
+        ? window.TKST_AUTH.getAllQuizSubmissions()
+        : [];
+      let matched = findMatchingSub(localSubs);
+      if ((!matched || !hasRealQ(matched.details)) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function') {
+        try {
+          const cloudSubs = await window.TKST_AUTH.fetchCloudSubmissionsWithDetails(false);
+          const cloudMatched = findMatchingSub(cloudSubs);
+          if (cloudMatched && (!matched || hasRealQ(cloudMatched.details))) {
+            matched = cloudMatched;
+          }
+        } catch (e) { }
+      }
+
+      if (matched && hasRealQ(matched.details)) {
+        return { details: matched.details, hasQuestions: true };
+      }
+
+      if (Array.isArray(item.details) && item.details.length > 0) {
+        return { details: item.details, hasQuestions: false };
+      }
+
+      // Espelho exato usando respostas marcadas x gabarito oficial
+      const ansArr = Array.isArray(item.answers) ? item.answers : [];
+      const expArr = Array.isArray(item.expectedKey) ? item.expectedKey : [];
+      if (ansArr.length > 0) {
+        const mirror = ansArr.map((ans, idx) => {
+          const exp = expArr[idx] || '';
+          const ok = exp ? (ans === exp) : true;
+          return {
+            num: idx + 1,
+            question: '',
+            studentAnswer: ans || '',
+            correctAnswer: exp || '',
+            selectedText: ans ? `Alternativa (${ans})` : 'Em branco (Não respondeu)',
+            correctText: exp ? `Alternativa (${exp})` : '—',
+            isCorrect: Boolean(ans && ok)
+          };
+        });
+        return { details: mirror, hasQuestions: false };
+      }
+
+      return { details: [], hasQuestions: false };
+    },
+
+    openCorrectedExamDetail: async function (recordId, filterMode = null) {
+      const allRecords = (window.TKST_AUTH && typeof window.TKST_AUTH.getCorrectedExamsLocal === 'function')
+        ? window.TKST_AUTH.getCorrectedExamsLocal()
+        : [];
+      const item = allRecords.find(r => r && String(r.id) === String(recordId));
+      if (!item) {
+        alert('Registro de prova não encontrado.');
+        return;
+      }
+
+      const modal = document.getElementById('detailModal');
+      const modalTitle = document.getElementById('detailModalTitle');
+      const modalBody = document.getElementById('detailModalBody');
+      if (!modal || !modalTitle || !modalBody) return;
+
+      modalTitle.innerHTML = `<span><i class="fas fa-file-alt" style="color: var(--accent-gold);"></i> Prova de ${escapeHtml(item.studentName || 'Aluno')}</span>`;
+      modalBody.innerHTML = `
+        <div style="padding: 28px 16px; text-align: center; color: #CBD5E1; font-size: 0.9rem;">
+          <i class="fas fa-spinner fa-spin" style="color: var(--accent-gold); font-size: 1.4rem; margin-bottom: 8px; display: block;"></i>
+          Carregando detalhes da prova...
+        </div>
+      `;
+      modal.classList.add('active');
+
+      const resolved = await this._resolveCorrectedExamDetails(item);
+      const details = resolved.details || [];
+      const wrongDetails = details.filter(d => d && !d.isCorrect);
+      const activeFilter = (filterMode === 'all' || filterMode === 'wrong')
+        ? filterMode
+        : (wrongDetails.length > 0 ? 'wrong' : 'all');
+      const itemsToRender = activeFilter === 'wrong' ? wrongDetails : details;
+      const safeId = escapeHtml(String(item.id || recordId));
+      const scoreNum = Number(item.score || 0);
+      const passed = item.passed !== undefined ? Boolean(item.passed) : scoreNum >= 7;
+      const rankLabel = formatStudentRankShort(item.beltLevel, item.kyu);
+      const timeStr = item.correctedAt ? new Date(item.correctedAt).toLocaleString('pt-BR') : (item.examDate || '-');
+
+      modalBody.innerHTML = `
+        <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openCorrectedExamsModal(true)" style="font-size: 0.76rem; padding: 6px 12px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); font-weight: 700;">
+            <i class="fas fa-arrow-left"></i> Voltar p/ Provas Corrigidas
+          </button>
+          <button type="button" class="btn btn-sm" onclick="window.TKST_APP.resendCorrectedExamToDojobook('${safeId}', this)" style="font-size: 0.76rem; padding: 6px 12px; background: rgba(16, 185, 129, 0.16); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700;">
+            <i class="fas fa-cloud-upload-alt"></i> Enviar / Atualizar no DojôBook
+          </button>
+        </div>
+
+        <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 16px; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <div style="font-size: 1.08rem; color: #FFF; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                ${item.examCode ? `<span class="badge badge-gold" style="font-family: monospace;">#${escapeHtml(item.examCode)}</span>` : ''}
+                <span>${escapeHtml(item.studentName || 'Aluno TKST')}</span>
+              </div>
+              <div style="font-size: 0.8rem; color: #94A3B8; margin-top: 4px;">
+                ${escapeHtml(rankLabel)} • Data: ${escapeHtml(item.examDate || '-')} • Corrigido em: ${escapeHtml(timeStr)}
+              </div>
+            </div>
+            <div style="text-align: right;">
+              <div style="font-size: 1.35rem; font-weight: 900; color: ${passed ? '#34D399' : '#F87171'};">
+                ${scoreNum.toFixed(1).replace('.', ',')} / ${item.total || 10}
+              </div>
+              <div style="font-size: 0.78rem; color: #94A3B8;">
+                ${passed ? 'Aprovado' : 'Reprovado'} (${details.filter(d => d.isCorrect).length} acertos, ${wrongDetails.length} erros)
+              </div>
+            </div>
+          </div>
+        </div>
+
+        ${!resolved.hasQuestions && details.length > 0 ? `
+          <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.78rem; color: #FDE68A;">
+            <i class="fas fa-info-circle"></i> Esta prova foi gerada antes do salvamento automático dos enunciados sorteados. Exibindo as alternativas marcadas versus o gabarito oficial desta folha.
+          </div>
+        ` : ''}
+
+        ${details.length > 0 ? `
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+            <h4 style="color: #FFF; font-family: var(--font-heading); font-size: 0.96rem; margin: 0;">
+              ${activeFilter === 'wrong' ? `Questões Erradas (${wrongDetails.length})` : `Todas as Questões (${details.length})`}
+            </h4>
+            <div style="display: inline-flex; gap: 4px; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 3px;">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openCorrectedExamDetail('${safeId}', 'wrong')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; border-radius: 6px; border: none; ${activeFilter === 'wrong' ? 'background: rgba(239, 68, 68, 0.85); color: #FFF;' : 'background: transparent; color: #94A3B8;'}">
+                Só Erradas (${wrongDetails.length})
+              </button>
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openCorrectedExamDetail('${safeId}', 'all')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; border-radius: 6px; border: none; ${activeFilter === 'all' ? 'background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000;' : 'background: transparent; color: #94A3B8;'}">
+                Todas (${details.length})
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div style="display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; padding-right: 4px;">
+          ${details.length === 0 ? `
+            <div style="background: rgba(255, 183, 3, 0.08); border: 1px solid rgba(255, 183, 3, 0.3); border-radius: 10px; padding: 18px 16px; color: #CBD5E1; font-size: 0.86rem; text-align: center;">
+              Nenhuma resposta detalhada foi registrada para este item.
+            </div>
+          ` : (itemsToRender.length === 0 ? `
+            <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 18px 16px; color: #6EE7B7; font-size: 0.88rem; text-align: center;">
+              <i class="fas fa-trophy" style="font-size: 1.4rem; margin-bottom: 6px; display: block;"></i>
+              Nenhuma questão errada! O aluno acertou 100% desta prova.
+            </div>
+          ` : itemsToRender.map((det, idx) => {
+            const origNum = det.num || (idx + 1);
+            const detImg = det.image || (typeof resolveQuestionImage === 'function' ? resolveQuestionImage(det) : '');
+            const qTitle = det.question || `Questão ${origNum}`;
+            const selAns = det.selectedText || (det.studentAnswer ? `Alternativa (${det.studentAnswer})` : 'Em branco');
+            const corAns = det.correctText || (det.correctAnswer ? `Alternativa (${det.correctAnswer})` : '—');
+            return `
+              <div style="background: rgba(10, 13, 20, 0.65); border: 1px solid var(--border-color); border-left: 4px solid ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'}; border-radius: var(--radius-sm); padding: 12px 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
+                  <strong style="color: #FFF; font-size: 0.88rem;">${origNum}. ${escapeHtml(qTitle)}</strong>
+                  <span class="badge ${det.isCorrect ? 'badge-verde' : 'badge-vermelha'}" style="font-size: 0.68rem; flex-shrink: 0;">
+                    ${det.isCorrect ? '✓ Acerto' : '✗ Erro'}
+                  </span>
+                </div>
+                ${detImg ? `
+                  <div style="margin: 6px 0; display: inline-flex; align-items: center; gap: 8px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); border-radius: var(--radius-sm); padding: 4px 8px;">
+                    <img src="${detImg}" alt="Ilustração" style="max-height: 80px; max-width: 110px; object-fit: contain; border-radius: 4px; cursor: pointer;" onclick="window.TKST_APP.openImagePreview(this.src)" title="Clique para ampliar">
+                    <span style="font-size: 0.72rem; color: #94A3B8;">Clique p/ ampliar</span>
+                  </div>
+                ` : ''}
+                <div style="font-size: 0.82rem; color: #CBD5E1; margin-bottom: 2px;">
+                  Marcou: <strong style="color: ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">${escapeHtml(selAns)}</strong>
+                </div>
+                ${!det.isCorrect ? `
+                  <div style="font-size: 0.82rem; color: #6EE7B7;">
+                    Correta: <strong>${escapeHtml(corAns)}</strong>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join(''))}
+        </div>
+      `;
+    },
+
+    resendCorrectedExamToDojobook: async function (recordId, btnEl = null) {
+      const allRecords = (window.TKST_AUTH && typeof window.TKST_AUTH.getCorrectedExamsLocal === 'function')
+        ? window.TKST_AUTH.getCorrectedExamsLocal()
+        : [];
+      const item = allRecords.find(r => r && String(r.id) === String(recordId));
+      if (!item) return;
+
+      const origHtml = btnEl ? btnEl.innerHTML : '';
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando...';
+      }
+
+      try {
+        const resolved = await this._resolveCorrectedExamDetails(item);
+        const beltName = item.beltLevel || getBeltNameFromKyu(item.kyu);
+        const res = await this.pushGradeToDojobook({
+          studentName: item.studentName,
+          studentId: item.studentId,
+          score: Number(item.score || 0),
+          total: Number(item.total || 10),
+          beltName,
+          kyu: item.kyu,
+          examId: item.examCode,
+          examDate: item.examDate,
+          details: resolved.details,
+          answers: item.answers,
+          expectedKey: item.expectedKey
+        });
+
+        if (res && res.success) {
+          this.renderCorrectedExamsModalContent(false);
+        } else if (typeof showToast === 'function') {
+          showToast(`⚠️ Não foi possível enviar a nota de ${item.studentName} ao DojôBook.`, 'warning', 4000);
+        }
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    },
+
+    syncMissingCorrectedExamsToDojobook: async function (btnEl = null) {
+      if (!window.TKST_AUTH || !window.TKST_AUTH.isStrictMaster || !window.TKST_AUTH.isStrictMaster()) return;
+      const allRecords = (window.TKST_AUTH && typeof window.TKST_AUTH.getCorrectedExamsLocal === 'function')
+        ? window.TKST_AUTH.getCorrectedExamsLocal()
+        : [];
+      const kyuRecords = allRecords.filter(r => r && !this._isBlackBeltExamItem(r.kyu, r.beltLevel));
+      const activeDate = window._correctedExamSelectedDate;
+      const dateRecords = activeDate
+        ? kyuRecords.filter(r => this._normalizeExamDateBr(r.examDate) === activeDate)
+        : kyuRecords;
+
+      if (dateRecords.length === 0) return;
+
+      const origHtml = btnEl ? btnEl.innerHTML : '';
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sincronizando...';
+      }
+
+      let sent = 0;
+      let skipped = 0;
+      let failed = [];
+      try {
+        // Garante dados frescos do DojôBook antes de comparar
+        try {
+          const freshRes = await fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' });
+          if (freshRes.ok) {
+            const freshData = await freshRes.json();
+            if (freshData && Array.isArray(freshData.alunos)) {
+              dojobookCandidatesCache = freshData;
+              try { localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(freshData)); } catch (e) { }
+            }
+          }
+        } catch (e) { }
+
+        for (const item of dateRecords) {
+          const status = this._checkCorrectedItemInDojobook(item);
+          if (status.loaded && status.synced && status.hasMirror) {
+            skipped++;
+            continue;
+          }
+          const resolved = await this._resolveCorrectedExamDetails(item);
+          const beltName = item.beltLevel || getBeltNameFromKyu(item.kyu);
+          const res = await this.pushGradeToDojobook({
+            studentName: item.studentName,
+            studentId: item.studentId,
+            score: Number(item.score || 0),
+            total: Number(item.total || 10),
+            beltName,
+            kyu: item.kyu,
+            examId: item.examCode,
+            examDate: item.examDate,
+            details: resolved.details,
+            answers: item.answers,
+            expectedKey: item.expectedKey,
+            silent: true
+          });
+          if (res && res.success) sent++;
+          else failed.push(item.studentName || item.examCode || 'Aluno');
+        }
+
+        if (typeof showToast === 'function') {
+          if (failed.length > 0) {
+            showToast(`✅ ${sent} prova(s) enviada(s)/atualizada(s) no DojôBook. Não vinculados: ${failed.join(', ')}`, 'warning', 5500);
+          } else if (sent > 0) {
+            showToast(`✅ ${sent} nota(s) e espelho(s) sincronizado(s) com o DojôBook!`, 'success', 4000);
+          } else {
+            showToast(`✅ Todas as ${skipped} prova(s) deste exame já estão sincronizadas no DojôBook!`, 'success', 3500);
+          }
+        }
+        this.renderCorrectedExamsModalContent(false);
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    },
+
     _buildCorrectedExamsGroupsHtml: function () {
       const allRecords = (window.TKST_AUTH && typeof window.TKST_AUTH.getCorrectedExamsLocal === 'function')
         ? window.TKST_AUTH.getCorrectedExamsLocal()
@@ -15606,7 +16041,7 @@ function bootTkstApp() {
         : kyuRecords;
 
       const rawQ = (window._correctedExamSearchQuery || '').trim();
-      const norm = (str) => String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      const norm = this._normCorrectedSearchText;
       const q = norm(rawQ);
 
       const filtered = q ? dateRecords.filter(r => {
@@ -15697,10 +16132,11 @@ function bootTkstApp() {
                 const scoreNum = Number(item.score || 0);
                 const passed = item.passed !== undefined ? Boolean(item.passed) : scoreNum >= 7;
                 const timeStr = item.correctedAt ? new Date(item.correctedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
-                const hasAns = Array.isArray(item.answers) && item.answers.length > 0;
+                const hasAns = (Array.isArray(item.answers) && item.answers.length > 0) || (Array.isArray(item.details) && item.details.length > 0);
                 const safeId = escapeHtml(item.id || `rec_${gIdx}_${idx}`);
                 const safeStudentEsc = (item.studentName || '').replace(/'/g, "\\'");
                 const safeCodeEsc = (item.examCode || '').replace(/'/g, "\\'");
+                const dojoStatus = this._checkCorrectedItemInDojobook(item);
 
                 return `
                   <div class="corrected-exam-row">
@@ -15716,6 +16152,11 @@ function bootTkstApp() {
                           <div style="font-size: 0.72rem; color: #94A3B8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px;">
                             <span class="badge ${getBeltBadgeClass(item.beltLevel || rankLabel)}" style="font-size: 0.65rem; padding: 1px 6px;">${rankLabel}</span>
                             ${item.dojoName ? `<span><i class="fas fa-torii-gate" style="color: var(--accent-gold);"></i> ${escapeHtml(item.dojoName)}</span>` : ''}
+                            ${dojoStatus.loaded ? (
+                              dojoStatus.synced
+                                ? `<span style="color: #34D399; font-weight: 700;">✓ No DojôBook</span>`
+                                : `<span style="color: #FBBF24; font-weight: 700;">⚠️ Falta no DojôBook</span>`
+                            ) : ''}
                           </div>
                         </div>
                       </div>
@@ -15738,31 +16179,20 @@ function bootTkstApp() {
                         <span><i class="far fa-clock"></i> ${timeStr}</span>
                       </div>
 
-                      <div style="display: inline-flex; align-items: center; gap: 6px;">
+                      <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                         ${hasAns ? `
-                          <button type="button" class="btn btn-sm btn-secondary" onclick="const el = document.getElementById('corrPills_${safeId}'); if(el) el.style.display = el.style.display === 'none' ? 'grid' : 'none';" style="font-size: 0.68rem; padding: 3px 8px;">
-                            <i class="fas fa-eye"></i> Respostas
+                          <button type="button" class="btn btn-sm btn-primary" onclick="window.TKST_APP.openCorrectedExamDetail('${safeId}')" style="font-size: 0.68rem; padding: 3px 9px;" title="Abrir prova e respostas do aluno">
+                            <i class="fas fa-search"></i> Ver Prova
                           </button>
                         ` : ''}
+                        <button type="button" class="btn btn-sm" onclick="window.TKST_APP.resendCorrectedExamToDojobook('${safeId}', this)" style="font-size: 0.68rem; padding: 3px 9px; background: rgba(16, 185, 129, 0.16); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.42); font-weight: 700;" title="Lançar ou atualizar nota e espelho no DojôBook">
+                          <i class="fas fa-cloud-upload-alt"></i> ${dojoStatus.loaded && dojoStatus.synced ? 'Atualizar DojôBook' : 'Enviar p/ DojôBook'}
+                        </button>
                         <button type="button" class="btn btn-sm btn-danger" onclick="window.TKST_APP.deleteCorrectedExamEntry('${safeId}', '${safeStudentEsc}', '${safeCodeEsc}')" style="font-size: 0.68rem; padding: 3px 8px;" title="Remover registro">
                           <i class="fas fa-trash"></i>
                         </button>
                       </div>
                     </div>
-
-                    ${hasAns ? `
-                      <div id="corrPills_${safeId}" style="display: none; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 4px; background: rgba(0,0,0,0.28); padding: 6px; border-radius: 6px;">
-                        ${item.answers.map((ans, qIdx) => {
-                          const exp = Array.isArray(item.expectedKey) ? item.expectedKey[qIdx] : '';
-                          const ok = exp ? (ans === exp) : true;
-                          return `
-                            <div style="text-align: center; padding: 3px 2px; border-radius: 4px; border: 1px solid ${ok ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.45)'}; background: ${ok ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)'}; font-size: 0.7rem;">
-                              <span style="color: #94A3B8;">Q${qIdx + 1}:</span> <strong style="color: ${ok ? '#34D399' : '#F87171'};">${escapeHtml(ans || 'Ø')}</strong>${!ok && exp ? ` <span style="font-size: 0.62rem; color: #CBD5E1;">(${escapeHtml(exp)})</span>` : ''}
-                            </div>
-                          `;
-                        }).join('')}
-                      </div>
-                    ` : ''}
                   </div>
                 `;
               }).join('')}
@@ -15819,9 +16249,16 @@ function bootTkstApp() {
               Conferência exclusiva Master · Apenas exames de <strong>Kyu</strong>
               ${syncing ? ` <span style="color: var(--accent-gold); margin-left: 6px;"><i class="fas fa-spinner fa-spin"></i> Sincronizando nuvem...</span>` : ''}
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.refreshCorrectedExamsFromCloud()" style="font-size: 0.74rem; padding: 4px 10px;">
-              <i class="fas fa-sync-alt"></i> Atualizar
-            </button>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${dates.length > 0 ? `
+                <button type="button" class="btn btn-sm" onclick="window.TKST_APP.syncMissingCorrectedExamsToDojobook(this)" style="font-size: 0.74rem; padding: 4px 10px; background: rgba(16, 185, 129, 0.2); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700;" title="Verifica quais notas ou espelhos ainda não estão no DojôBook e envia em lote">
+                  <i class="fas fa-cloud-upload-alt"></i> Enviar Faltantes p/ DojôBook
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-secondary" onclick="window.TKST_APP.refreshCorrectedExamsFromCloud()" style="font-size: 0.74rem; padding: 4px 10px;">
+                <i class="fas fa-sync-alt"></i> Atualizar
+              </button>
+            </div>
           </div>
 
           <div class="corrected-exams-tabs">
@@ -17929,6 +18366,25 @@ function bootTkstApp() {
 
         if (semanticMatch && Array.isArray(semanticMatch.details)) {
           resolvedDetails = semanticMatch.details;
+        }
+      }
+
+      if (resolvedDetails.length === 0 && window.TKST_AUTH && typeof window.TKST_AUTH.getCorrectedExamsLocal === 'function') {
+        const corrList = window.TKST_AUTH.getCorrectedExamsLocal();
+        const subCode = String(baseSub.examCode || '').trim().toUpperCase();
+        const subNorm = this._normCorrectedSearchText(baseSub.studentName);
+        const corrMatch = corrList.find(c => {
+          if (!c) return false;
+          const cCode = String(c.examCode || '').trim().toUpperCase();
+          if (subCode && cCode && cCode === subCode && Number(c.score) === Number(baseSub.score)) return true;
+          return Boolean((baseSub.studentId && c.studentId === baseSub.studentId) || (subNorm && this._normCorrectedSearchText(c.studentName) === subNorm)) &&
+            Number(c.score) === Number(baseSub.score);
+        });
+        if (corrMatch) {
+          const fallbackCorr = await this._resolveCorrectedExamDetails(corrMatch);
+          if (Array.isArray(fallbackCorr.details) && fallbackCorr.details.length > 0) {
+            resolvedDetails = fallbackCorr.details;
+          }
         }
       }
 
@@ -22398,32 +22854,25 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
         const targetStudentId = student ? student.id : (omrCurrentIdentifiedExam ? omrCurrentIdentifiedExam.studentId : null);
 
-        // Recupera as 10 questões da prova ou do kyu para montar os detalhes completos
-        let examQuestions = [];
-        if (omrCurrentIdentifiedExam && Array.isArray(omrCurrentIdentifiedExam.questions) && omrCurrentIdentifiedExam.questions.length >= 10) {
-          examQuestions = omrCurrentIdentifiedExam.questions;
-        } else if (window.TKST_EXAM_GENERATOR && typeof window.TKST_EXAM_GENERATOR.getExamData === 'function') {
-          const exData = window.TKST_EXAM_GENERATOR.getExamData(kyu);
-          if (exData && Array.isArray(exData.questions)) {
-            examQuestions = exData.questions;
-          }
-        }
-        if (!examQuestions || examQuestions.length === 0) {
-          const bank = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || []);
-          examQuestions = bank.filter(q => Number(q.kyuNumber !== undefined ? q.kyuNumber : (q.kyu !== undefined ? q.kyu : 6)) === Number(kyu));
-        }
+        // Recupera as 10 questões exatas da prova sorteada (quando gravadas pelo gerador)
+        const hasExactQuestions = Boolean(
+          omrCurrentIdentifiedExam &&
+          Array.isArray(omrCurrentIdentifiedExam.questions) &&
+          omrCurrentIdentifiedExam.questions.length >= 10
+        );
+        const examQuestions = hasExactQuestions ? omrCurrentIdentifiedExam.questions : [];
 
         const letterMap = { 'A': 0, 'B': 1, 'C': 2, 'D': 3 };
         const enrichedDetails = (Array.isArray(omrManualAnswers) ? omrManualAnswers : []).map((ans, idx) => {
-          const qObj = (examQuestions && examQuestions[idx]) || {};
-          const qText = qObj.question || qObj.title || `Questão ${idx + 1}`;
+          const qObj = hasExactQuestions ? (examQuestions[idx] || {}) : {};
+          const qText = hasExactQuestions ? (qObj.question || qObj.title || `Questão ${idx + 1}`) : '';
           const expLetter = (omrCurrentExpectedKey && omrCurrentExpectedKey[idx]) || 'A';
           const isCorrect = Boolean(ans && ans === expLetter);
 
           let selText = '-';
           if (ans) {
             const ansIdx = letterMap[ans];
-            if (qObj.options && Array.isArray(qObj.options) && ansIdx !== undefined && qObj.options[ansIdx]) {
+            if (hasExactQuestions && qObj.options && Array.isArray(qObj.options) && ansIdx !== undefined && qObj.options[ansIdx]) {
               selText = `(${ans}) ${qObj.options[ansIdx]}`;
             } else {
               selText = `Alternativa (${ans})`;
@@ -22434,7 +22883,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
           let corText = '-';
           const expIdx = letterMap[expLetter];
-          if (qObj.options && Array.isArray(qObj.options) && expIdx !== undefined && qObj.options[expIdx]) {
+          if (hasExactQuestions && qObj.options && Array.isArray(qObj.options) && expIdx !== undefined && qObj.options[expIdx]) {
             corText = `(${expLetter}) ${qObj.options[expIdx]}`;
           } else {
             corText = `Alternativa (${expLetter})`;
@@ -22448,8 +22897,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             selectedText: selText,
             correctText: corText,
             isCorrect: isCorrect,
-            image: qObj.image || qObj.fallbackImage || '',
-            options: qObj.options || []
+            image: hasExactQuestions ? (qObj.image || qObj.fallbackImage || '') : '',
+            options: (hasExactQuestions && Array.isArray(qObj.options)) ? qObj.options : []
           };
         });
 
@@ -22509,6 +22958,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             total: 10,
             answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
             expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : [],
+            details: enrichedDetails,
             correctedByUsername: correctorUsername,
             correctedByName: correctorName,
             correctedById: correctorId,
@@ -22532,7 +22982,10 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
               beltName: beltName,
               kyu: kyu,
               examId: submissionData.examCode,
-              examDate: resolvedExamDate
+              examDate: resolvedExamDate,
+              details: enrichedDetails,
+              answers: omrManualAnswers,
+              expectedKey: omrCurrentExpectedKey
             }).catch(err => {
               console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
               return null;

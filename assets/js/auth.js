@@ -7466,7 +7466,8 @@
         if (record.examId && record.examId !== baseCode && record.examId !== cleanId) keyMap[record.examId] = record;
         cacheGeneratedExamsMap(keyMap);
 
-        // 1. Transmissão instantânea ultra-leve via NTFY (< 300 bytes) para sincronizar com o celular/PC imediatamente
+        // 1. Transmissão instantânea ultra-leve via NTFY (< 400 bytes, sem lista de questões)
+        const { questions: _omitQ, ...ntfyRecord } = record;
         fetch(SYNC_URL, {
           method: 'POST',
           headers: {
@@ -7476,7 +7477,7 @@
           body: JSON.stringify({
             type: 'tkst_exam_generated',
             senderId: CLIENT_SENDER_ID,
-            record: record,
+            record: ntfyRecord,
             timestamp: Date.now()
           })
         }).catch(() => {});
@@ -7540,7 +7541,7 @@
               const loc = localExams[k];
               if (!loc || typeof loc !== 'object') return;
               const rem = cloudExams[k];
-              if (!rem || (!rem.studentName && loc.studentName) || Number(loc.timestamp || 0) > Number(rem.timestamp || 0)) {
+              if (!rem || (!rem.studentName && loc.studentName) || (!Array.isArray(rem.questions) && Array.isArray(loc.questions) && loc.questions.length > 0) || Number(loc.timestamp || 0) > Number(rem.timestamp || 0)) {
                 delta[k] = loc;
               }
             });
@@ -7754,6 +7755,7 @@
           passed: Number(record.score || 0) >= 7,
           answers: Array.isArray(record.answers) ? record.answers.slice(0, 10) : [],
           expectedKey: Array.isArray(record.expectedKey) ? record.expectedKey.slice(0, 10) : [],
+          details: compactQuizDetailsArray(Array.isArray(record.details) ? record.details.slice(0, 15) : []),
           correctedByUsername: String(record.correctedByUsername || 'admin').trim(),
           correctedByName: String(record.correctedByName || record.correctedByUsername || 'Administrador').trim(),
           correctedById: String(record.correctedById || ''),
@@ -7861,6 +7863,9 @@
             .replace(/[^0-9A-Za-z_]/g, '').slice(0, 24);
           const recId = `${dateKey}_${cleanCode || ('STD_' + fallbackStudentKey)}`;
           if (!deletedSet.has(recId) && !map.has(recId)) {
+            const subDetails = compactQuizDetailsArray(Array.isArray(s.details) ? s.details : []);
+            const derivedAns = subDetails.map(dt => (dt && dt.studentAnswer) ? String(dt.studentAnswer) : '').filter(Boolean);
+            const derivedExp = subDetails.map(dt => (dt && dt.correctAnswer) ? String(dt.correctAnswer) : '').filter(Boolean);
             map.set(recId, {
               id: recId,
               examCode: cleanCode,
@@ -7874,8 +7879,9 @@
               total: Number(s.total || 10),
               percentage: typeof s.percentage === 'number' ? s.percentage : Math.round((Number(s.score || 0) / Number(s.total || 10)) * 100),
               passed: typeof s.passed === 'boolean' ? s.passed : Number(s.score || 0) >= 7,
-              answers: [],
-              expectedKey: [],
+              answers: derivedAns.length > 0 ? derivedAns : [],
+              expectedKey: derivedExp.length > 0 ? derivedExp : [],
+              details: subDetails,
               correctedByUsername: s.correctedByUsername || '',
               correctedByName: s.correctedByName || '',
               correctedById: s.correctedById || '',
