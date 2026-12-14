@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.71';
-  const APP_BUILD_NUMBER = 371;
+  const APP_DISPLAY_VERSION = 'V-3.72';
+  const APP_BUILD_NUMBER = 372;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2217,6 +2217,25 @@ function bootTkstApp() {
     mainContent.innerHTML = html;
   }
 
+  function getVisibleSimuladosRealizadosList() {
+    const rawSubs = (window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function')
+      ? (window.TKST_AUTH.getAllQuizSubmissions() || [])
+      : [];
+    const clearedIso = (window.TKST_AUTH && typeof window.TKST_AUTH.getQuizListClearedAt === 'function')
+      ? window.TKST_AUTH.getQuizListClearedAt()
+      : (localStorage.getItem('tkst_quiz_list_cleared_at') || null);
+    const clearedMs = clearedIso ? new Date(clearedIso).getTime() : 0;
+    return rawSubs
+      .filter(sub => {
+        if (!sub) return false;
+        if (!clearedMs || isNaN(clearedMs)) return true;
+        const subMs = sub.date ? new Date(sub.date).getTime() : 0;
+        return Boolean(subMs && !isNaN(subMs) && subMs > clearedMs);
+      })
+      .slice()
+      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+  }
+
   // =========================================================================
   // 3. RENDER ADMIN MASTER CONTROL CENTER (irons365)
   // =========================================================================
@@ -2275,9 +2294,7 @@ function bootTkstApp() {
     const adminUsers = students.filter(s => s.role === 'admin' || s.username === 'irons365');
     const customVideos = getCustomKataVideos();
     const dojos = window.TKST_AUTH.getDojos();
-    const quizSubmissions = (window.TKST_AUTH ? window.TKST_AUTH.getAllQuizSubmissions() : [])
-      .slice()
-      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+    const quizSubmissions = getVisibleSimuladosRealizadosList();
     const quizBankList = window.TKST_AUTH ? window.TKST_AUTH.getCustomQuizBank() : (window.TKST_QUIZ_BANK || []);
     const quizBankCount = quizBankList.length;
     const allMediaList = window.TKST_AUTH ? window.TKST_AUTH.getCustomMedia() : [];
@@ -3033,6 +3050,9 @@ function bootTkstApp() {
                   </button>
                   <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptResetKyuRanking()" style="font-size: 0.78rem; padding: 6px 12px; color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? '#FCD34D' : '#EF4444'}; border-color: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.55)' : 'rgba(239, 68, 68, 0.5)'}; background: ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.12)'}; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;" title="Pausar, Retomar ou Zerar Ranking dos Kyus (Exclusivo Master)">
                     <i class="fas ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'fa-pause-circle' : 'fa-undo-alt'}"></i> ${(window.TKST_AUTH.isKyuRankingPaused && window.TKST_AUTH.isKyuRankingPaused()) ? 'Ranking Pausado' : 'Zerar Ranking dos Kyus'}
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.TKST_APP.promptClearAllSimulados()" style="font-size: 0.78rem; padding: 6px 12px; color: #FCA5A5; border-color: rgba(239, 68, 68, 0.52); background: rgba(239, 68, 68, 0.14); display: inline-flex; align-items: center; gap: 6px; font-weight: 700; ${quizSubmissions.length === 0 ? 'opacity: 0.55;' : ''}" title="Excluir todos os simulados listados aqui sem afetar o Ranking (Exclusivo Master)">
+                    <i class="fas fa-trash-alt"></i> Excluir Todos
                   </button>
                 ` : ''}
               <button type="button" class="btn btn-sm btn-gold" onclick="window.TKST_APP.openExamCameraScanner()" style="font-size: 0.78rem; padding: 6px 14px; font-weight: 800; background: #F5BE00; color: #000; border: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(245, 190, 0, 0.35);" title="Corrigir Prova">
@@ -18861,6 +18881,41 @@ function bootTkstApp() {
         } else {
           alert((res && res.error) || 'Erro ao excluir simulado.');
         }
+      }
+    },
+
+    promptClearAllSimulados: async () => {
+      const auth = window.TKST_AUTH;
+      if (!auth || typeof auth.isStrictMaster !== 'function' || !auth.isStrictMaster()) {
+        if (typeof showToast === 'function') showToast('Apenas o Login Master pode excluir todos os simulados.', 'error');
+        else alert('Apenas o Login Master pode excluir todos os simulados.');
+        return;
+      }
+
+      const visibleList = getVisibleSimuladosRealizadosList();
+      if (!visibleList.length) {
+        if (typeof showToast === 'function') showToast('A lista de Simulados Realizados já está vazia.', 'info');
+        else alert('A lista de Simulados Realizados já está vazia.');
+        return;
+      }
+
+      const ok = confirm(
+        `Excluir todos os ${visibleList.length} simulado(s) exibido(s) na aba "Simulados Realizados"?\n\n` +
+        `• Os pontos do Rank do Simulado e Top 10 NÃO serão afetados.\n` +
+        `• O Extrato do Ranking e as Provas Corrigidas também permanecem intactos.\n` +
+        `• Novos simulados feitos depois desta limpeza voltarão a aparecer normalmente aqui.`
+      );
+      if (!ok) return;
+
+      try {
+        await auth.clearAllQuizSubmissionsList();
+        if (typeof showToast === 'function') {
+          showToast('Lista de Simulados Realizados limpa! O Ranking foi 100% preservado.', 'success', 4500);
+        }
+        renderAdminMaster();
+      } catch (err) {
+        console.error('Erro ao limpar lista de simulados:', err);
+        if (typeof showToast === 'function') showToast('Não foi possível limpar os simulados agora.', 'error');
       }
     },
 

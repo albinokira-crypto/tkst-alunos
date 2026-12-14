@@ -30,6 +30,7 @@ function normalizeSubmissionObject(parsed) {
   if (Array.isArray(parsed)) {
     return {
       kyu_ranking_reset_at: null,
+      quiz_list_cleared_at: null,
       kyu_ranking_paused: false,
       kyu_ranking_paused_at: null,
       kyu_ranking_pause_updated_at: 0,
@@ -40,6 +41,7 @@ function normalizeSubmissionObject(parsed) {
   if (parsed && typeof parsed === 'object') {
     return {
       kyu_ranking_reset_at: parsed.kyu_ranking_reset_at || null,
+      quiz_list_cleared_at: parsed.quiz_list_cleared_at || null,
       kyu_ranking_paused: Boolean(parsed.kyu_ranking_paused),
       kyu_ranking_paused_at: parsed.kyu_ranking_paused ? (parsed.kyu_ranking_paused_at || null) : null,
       kyu_ranking_pause_updated_at: Number(parsed.kyu_ranking_pause_updated_at || 0),
@@ -49,6 +51,7 @@ function normalizeSubmissionObject(parsed) {
   }
   return {
     kyu_ranking_reset_at: null,
+    quiz_list_cleared_at: null,
     kyu_ranking_paused: false,
     kyu_ranking_paused_at: null,
     kyu_ranking_pause_updated_at: 0,
@@ -188,6 +191,7 @@ export async function onRequestPost(context) {
     let existingSubmissions = [];
     let existingDeleted = [];
     let kyuRankingResetAt = body.kyu_ranking_reset_at || null;
+    let quizListClearedAt = body.quiz_list_cleared_at || null;
     let kyuRankingPaused = Boolean(body.kyu_ranking_paused);
     let kyuRankingPausedAt = kyuRankingPaused ? (body.kyu_ranking_paused_at || null) : null;
     let kyuRankingPauseUpdatedAt = Number(body.kyu_ranking_pause_updated_at || 0);
@@ -214,6 +218,13 @@ export async function onRequestPost(context) {
           const inResetMs = kyuRankingResetAt ? (new Date(kyuRankingResetAt).getTime() || 0) : 0;
           if (exResetMs > inResetMs) {
             kyuRankingResetAt = norm.kyu_ranking_reset_at;
+          }
+        }
+        if (norm.quiz_list_cleared_at) {
+          const exClearedMs = new Date(norm.quiz_list_cleared_at).getTime() || 0;
+          const inClearedMs = quizListClearedAt ? (new Date(quizListClearedAt).getTime() || 0) : 0;
+          if (exClearedMs > inClearedMs) {
+            quizListClearedAt = norm.quiz_list_cleared_at;
           }
         }
         if (Number(norm.kyu_ranking_pause_updated_at || 0) > kyuRankingPauseUpdatedAt) {
@@ -267,6 +278,7 @@ export async function onRequestPost(context) {
       .map(compactSubItem);
     const finalObject = {
       kyu_ranking_reset_at: kyuRankingResetAt,
+      quiz_list_cleared_at: quizListClearedAt,
       kyu_ranking_paused: kyuRankingPaused,
       kyu_ranking_paused_at: kyuRankingPausedAt,
       kyu_ranking_pause_updated_at: kyuRankingPauseUpdatedAt,

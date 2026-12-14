@@ -105,6 +105,7 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       cloudProgressRes,
       cloudGenExamsRes,
       cloudResetAtRes,
+      cloudQuizListClearedAtRes,
       cloudPausedRes,
       cloudPausedAtRes,
       cloudPauseUpdRes,
@@ -120,6 +121,7 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       firebaseFetch(env, 'sync_state/progress.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/generated_exams.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_reset_at.json', { method: 'GET' }).catch(() => null),
+      firebaseFetch(env, 'sync_state/quiz_list_cleared_at.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_paused.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_paused_at.json', { method: 'GET' }).catch(() => null),
       firebaseFetch(env, 'sync_state/kyu_ranking_pause_updated_at.json', { method: 'GET' }).catch(() => null),
@@ -143,6 +145,7 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       cloudProgress,
       cloudGenExams,
       cloudResetAt,
+      cloudQuizListClearedAt,
       cloudPaused,
       cloudPausedAt,
       cloudPauseUpdatedAt,
@@ -158,6 +161,7 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       readJsonOr(cloudProgressRes, {}),
       readJsonOr(cloudGenExamsRes, {}),
       readJsonOr(cloudResetAtRes, null),
+      readJsonOr(cloudQuizListClearedAtRes, null),
       readJsonOr(cloudPausedRes, false),
       readJsonOr(cloudPausedAtRes, null),
       readJsonOr(cloudPauseUpdRes, 0),
@@ -208,6 +212,14 @@ async function mergeSyncStateStudentsBeforeWrite(env, bodyText, isKnownNonAdmin 
       const cMs = cloudResetAt ? new Date(cloudResetAt).getTime() : 0;
       const iMs = incoming.kyu_ranking_reset_at ? new Date(incoming.kyu_ranking_reset_at).getTime() : 0;
       incoming.kyu_ranking_reset_at = cMs > iMs ? cloudResetAt : (incoming.kyu_ranking_reset_at || cloudResetAt);
+    }
+
+    if (cloudQuizListClearedAt || incoming.quiz_list_cleared_at) {
+      const cClearMs = cloudQuizListClearedAt ? new Date(cloudQuizListClearedAt).getTime() : 0;
+      const iClearMs = (!isKnownNonAdmin && incoming.quiz_list_cleared_at) ? new Date(incoming.quiz_list_cleared_at).getTime() : 0;
+      incoming.quiz_list_cleared_at = (isKnownNonAdmin || cClearMs >= iClearMs)
+        ? (cloudQuizListClearedAt || null)
+        : incoming.quiz_list_cleared_at;
     }
 
     const cPauseUpd = Number(cloudPauseUpdatedAt || 0);
