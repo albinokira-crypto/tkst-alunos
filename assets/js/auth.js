@@ -3200,15 +3200,15 @@
       try {
         let localExams = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}');
         const incoming = cloudData.generated_exams;
-        const mergedExams = { ...localExams, ...incoming };
+        const mergedExams = { ...localExams };
         Object.keys(incoming).forEach(k => {
           const rec = incoming[k];
-          if (rec) {
+          if (rec && typeof rec === 'object') {
             const raw = String(rec.examId || rec.baseExamId || k).replace(/^#/, '').trim().toUpperCase();
             const b5 = raw.split('-')[0].replace(/[^0-9A-Z]/g, '').slice(0, 5);
-            mergedExams[k] = rec;
-            mergedExams[raw] = rec;
-            if (b5) mergedExams[b5] = rec;
+            mergedExams[k] = mergeExamRecordSafely(mergedExams[k], rec);
+            if (raw && raw !== k) mergedExams[raw] = mergeExamRecordSafely(mergedExams[raw], rec);
+            if (b5 && b5 !== k && b5 !== raw) mergedExams[b5] = mergeExamRecordSafely(mergedExams[b5], rec);
           }
         });
         const exStr = JSON.stringify(mergedExams);
@@ -3386,20 +3386,47 @@
     }
   }
 
+  function hasExamQuestionsArray(rec) {
+    return Boolean(rec && Array.isArray(rec.questions) && rec.questions.length > 0 &&
+      rec.questions.some(q => q && (q.question || q.title) && Array.isArray(q.options) && q.options.length >= 2));
+  }
+
+  function hasExamFullDetails(rec) {
+    return Boolean(rec && (rec.studentName || rec.studentAbbr) && hasExamQuestionsArray(rec));
+  }
+
+  function mergeExamRecordSafely(existing, incoming) {
+    if (!existing || typeof existing !== 'object') return incoming || null;
+    if (!incoming || typeof incoming !== 'object') return existing;
+    const merged = { ...existing, ...incoming };
+    if (!hasExamQuestionsArray(incoming) && hasExamQuestionsArray(existing)) {
+      merged.questions = existing.questions;
+    }
+    if (!incoming.studentName && existing.studentName) merged.studentName = existing.studentName;
+    if (!incoming.studentAbbr && existing.studentAbbr) merged.studentAbbr = existing.studentAbbr;
+    if (!incoming.studentId && existing.studentId) merged.studentId = existing.studentId;
+    if (!incoming.dojoName && existing.dojoName) merged.dojoName = existing.dojoName;
+    if ((!Array.isArray(incoming.answers) || incoming.answers.length === 0) && Array.isArray(existing.answers) && existing.answers.length > 0) {
+      merged.answers = existing.answers;
+    }
+    if ((!incoming.date || String(incoming.date).includes('_')) && existing.date) merged.date = existing.date;
+    return merged;
+  }
+
   function handleIncomingExamRecord(rec) {
     if (!rec) return;
     try {
       const cleanId = String(rec.examId || rec.baseExamId || '').trim().toUpperCase();
       const baseCode = cleanId.replace(/^#/, '').split('-')[0].replace(/[^0-9A-Z]/g, '').slice(0, 5);
       if (!window.TKST_GENERATED_EXAMS_CACHE) window.TKST_GENERATED_EXAMS_CACHE = {};
-      if (rec.examId) window.TKST_GENERATED_EXAMS_CACHE[rec.examId] = rec;
-      if (cleanId) window.TKST_GENERATED_EXAMS_CACHE[cleanId] = rec;
-      if (baseCode) window.TKST_GENERATED_EXAMS_CACHE[baseCode] = rec;
+      if (rec.examId) window.TKST_GENERATED_EXAMS_CACHE[rec.examId] = mergeExamRecordSafely(window.TKST_GENERATED_EXAMS_CACHE[rec.examId], rec);
+      if (cleanId) window.TKST_GENERATED_EXAMS_CACHE[cleanId] = mergeExamRecordSafely(window.TKST_GENERATED_EXAMS_CACHE[cleanId], rec);
+      if (baseCode) window.TKST_GENERATED_EXAMS_CACHE[baseCode] = mergeExamRecordSafely(window.TKST_GENERATED_EXAMS_CACHE[baseCode], rec);
       let localExams = {};
       try { localExams = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}'); } catch(e) {}
-      if (rec.examId) localExams[rec.examId] = rec;
-      if (cleanId) localExams[cleanId] = rec;
-      if (baseCode) localExams[baseCode] = rec;
+      if (rec.examId) localExams[rec.examId] = mergeExamRecordSafely(localExams[rec.examId], rec);
+      if (cleanId) localExams[cleanId] = mergeExamRecordSafely(localExams[cleanId], rec);
+      if (baseCode) localExams[baseCode] = mergeExamRecordSafely(localExams[baseCode], rec);
       safeLocalStorageSet('tkst_generated_exams', JSON.stringify(localExams));
     } catch(e) {}
   }
@@ -3926,12 +3953,12 @@
       const item = examsMap[k];
       if (!item || typeof item !== 'object') return;
       const exCache = window.TKST_GENERATED_EXAMS_CACHE[k];
-      if (!exCache || (!exCache.studentName && item.studentName) || Number(item.timestamp || 0) >= Number(exCache.timestamp || 0)) {
-        window.TKST_GENERATED_EXAMS_CACHE[k] = item;
+      if (!exCache || (!exCache.studentName && item.studentName) || (!hasExamQuestionsArray(exCache) && hasExamQuestionsArray(item)) || Number(item.timestamp || 0) >= Number(exCache.timestamp || 0)) {
+        window.TKST_GENERATED_EXAMS_CACHE[k] = mergeExamRecordSafely(exCache, item);
       }
       const exStore = store[k];
-      if (!exStore || (!exStore.studentName && item.studentName) || Number(item.timestamp || 0) >= Number(exStore.timestamp || 0)) {
-        store[k] = item;
+      if (!exStore || (!exStore.studentName && item.studentName) || (!hasExamQuestionsArray(exStore) && hasExamQuestionsArray(item)) || Number(item.timestamp || 0) >= Number(exStore.timestamp || 0)) {
+        store[k] = mergeExamRecordSafely(exStore, item);
       }
     });
 
@@ -7576,9 +7603,9 @@
       const clean = String(examId).replace(/^#/, '').replace(/^C[OÓ]DIGO:?\s*/i, '').trim().toUpperCase();
       const baseCode = normalizeExamBaseCode(clean);
 
-      // 1. Verifica cache local
-      const local = this.getGeneratedExam(baseCode) || this.getGeneratedExam(clean);
-      if (local && (local.studentName || local.studentAbbr)) return local;
+      // 1. Verifica cache local (retorna imediatamente apenas se já tiver aluno + questões completas)
+      let bestExam = this.getGeneratedExam(baseCode) || this.getGeneratedExam(clean) || null;
+      if (hasExamFullDetails(bestExam)) return bestExam;
 
       // 1.5 Busca direta no Firebase RTDB (individual leve primeiro, depois mapa completo)
       if (baseCode) {
@@ -7586,7 +7613,8 @@
         if (directRec && typeof directRec === 'object' && Array.isArray(directRec.answers)) {
           cacheGeneratedExamsMap({ [baseCode]: directRec });
           handleIncomingExamRecord(directRec);
-          if (directRec.studentName || directRec.studentAbbr) return directRec;
+          bestExam = mergeExamRecordSafely(bestExam, directRec);
+          if (hasExamFullDetails(bestExam)) return bestExam;
         }
       }
       const fbExams = await fetchFirebaseJsonWithTimeout('sync_state/generated_exams.json', 4000);
@@ -7595,74 +7623,84 @@
         const match = findExamInMap(fbExams, baseCode, clean);
         if (match) {
           handleIncomingExamRecord(match);
-          if (match.studentName || match.studentAbbr) return match;
+          bestExam = mergeExamRecordSafely(bestExam, match);
+          if (hasExamFullDetails(bestExam)) return bestExam;
         }
       }
 
       // 2. Fallback: arquivo estático de provas geradas (atualizado com todas as provas)
-      try {
-        const resFile = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
-        if (resFile.ok) {
-          const examsData = await resFile.json();
-          if (examsData && typeof examsData === 'object') {
-            cacheGeneratedExamsMap(examsData);
-            const match = findExamInMap(examsData, baseCode, clean);
-            if (match) {
-              handleIncomingExamRecord(match);
-              if (match.studentName || match.studentAbbr) return match;
+      if (!bestExam || !hasExamFullDetails(bestExam)) {
+        try {
+          const resFile = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
+          if (resFile.ok) {
+            const examsData = await resFile.json();
+            if (examsData && typeof examsData === 'object') {
+              cacheGeneratedExamsMap(examsData);
+              const match = findExamInMap(examsData, baseCode, clean);
+              if (match) {
+                handleIncomingExamRecord(match);
+                bestExam = mergeExamRecordSafely(bestExam, match);
+                if (hasExamFullDetails(bestExam)) return bestExam;
+              }
             }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
+      }
 
       // 3. Fallback: /api/sync com timeout curto
-      try {
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 3500);
-        const res = await fetch('/api/sync', { cache: 'no-store', signal: controller.signal });
-        clearTimeout(tid);
-        if (res.ok) {
-          const json = await res.json();
-          const cloudExams = (json && json.data && json.data.generated_exams) || (json && json.generated_exams);
-          if (cloudExams && typeof cloudExams === 'object') {
-            cacheGeneratedExamsMap(cloudExams);
-            const match = findExamInMap(cloudExams, baseCode, clean);
-            if (match) {
-              handleIncomingExamRecord(match);
-              if (match.studentName || match.studentAbbr) return match;
+      if (!bestExam || !hasExamFullDetails(bestExam)) {
+        try {
+          const controller = new AbortController();
+          const tid = setTimeout(() => controller.abort(), 3500);
+          const res = await fetch('/api/sync', { cache: 'no-store', signal: controller.signal });
+          clearTimeout(tid);
+          if (res.ok) {
+            const json = await res.json();
+            const cloudExams = (json && json.data && json.data.generated_exams) || (json && json.generated_exams);
+            if (cloudExams && typeof cloudExams === 'object') {
+              cacheGeneratedExamsMap(cloudExams);
+              const match = findExamInMap(cloudExams, baseCode, clean);
+              if (match) {
+                handleIncomingExamRecord(match);
+                bestExam = mergeExamRecordSafely(bestExam, match);
+                if (hasExamFullDetails(bestExam)) return bestExam;
+              }
             }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
+      }
 
-      // 4. Fallback: poll no ntfy para capturar exames gerados nos últimos minutos
-      try {
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 3500);
-        const pollRes = await fetch(SYNC_URL + '/json?poll=1', { signal: controller.signal });
-        clearTimeout(tid);
-        if (pollRes.ok) {
-          const text = await pollRes.text();
-          if (text && text.trim()) {
-            const lines = text.trim().split('\n');
-            for (let i = lines.length - 1; i >= 0; i--) {
-              try {
-                const item = JSON.parse(lines[i]);
-                const cloudData = await parseNtfyItem(item);
-                if (cloudData && cloudData.type === 'tkst_exam_generated' && cloudData.record) {
-                  handleIncomingExamRecord(cloudData.record);
-                  const r = cloudData.record;
-                  if (normalizeExamBaseCode(r.examId || r.baseExamId) === baseCode) {
-                    return r;
+      // 4. Fallback: poll no ntfy somente se ainda faltar identificação do aluno
+      if (!bestExam || !(bestExam.studentName || bestExam.studentAbbr)) {
+        try {
+          const controller = new AbortController();
+          const tid = setTimeout(() => controller.abort(), 3500);
+          const pollRes = await fetch(SYNC_URL + '/json?poll=1', { signal: controller.signal });
+          clearTimeout(tid);
+          if (pollRes.ok) {
+            const text = await pollRes.text();
+            if (text && text.trim()) {
+              const lines = text.trim().split('\n');
+              for (let i = lines.length - 1; i >= 0; i--) {
+                try {
+                  const item = JSON.parse(lines[i]);
+                  const cloudData = await parseNtfyItem(item);
+                  if (cloudData && cloudData.type === 'tkst_exam_generated' && cloudData.record) {
+                    handleIncomingExamRecord(cloudData.record);
+                    const r = cloudData.record;
+                    if (normalizeExamBaseCode(r.examId || r.baseExamId) === baseCode) {
+                      bestExam = mergeExamRecordSafely(bestExam, r);
+                      break;
+                    }
                   }
-                }
-              } catch(e) {}
+                } catch(e) {}
+              }
             }
           }
-        }
-      } catch(e) {}
+        } catch(e) {}
+      }
 
-      return this.getGeneratedExam(baseCode) || this.getGeneratedExam(clean);
+      return bestExam || this.getGeneratedExam(baseCode) || this.getGeneratedExam(clean);
     },
 
     deduplicateQuizSubmissions: deduplicateQuizSubmissions,

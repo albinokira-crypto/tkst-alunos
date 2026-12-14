@@ -3780,45 +3780,71 @@ window.TKST_EXAM_GENERATOR = {
     }
     const clean5 = cleanId.split('-')[0].replace(/[^0-9A-Z]/g, '').slice(0, 5);
 
+    const hasFullQ = (rec) => Boolean(rec && Array.isArray(rec.questions) && rec.questions.length > 0);
+    const mergeSheetRec = (base, extra) => {
+      if (!base) return extra || null;
+      if (!extra) return base;
+      const merged = { ...base, ...extra };
+      if (!hasFullQ(extra) && hasFullQ(base)) merged.questions = base.questions;
+      if (!extra.studentName && base.studentName) merged.studentName = base.studentName;
+      if (!extra.studentAbbr && base.studentAbbr) merged.studentAbbr = base.studentAbbr;
+      if (!extra.studentId && base.studentId) merged.studentId = base.studentId;
+      if (!extra.dojoName && base.dojoName) merged.dojoName = base.dojoName;
+      return merged;
+    };
+
+    let bestMatch = null;
+    const absorbMatch = (cand) => {
+      if (cand) bestMatch = mergeSheetRec(bestMatch, cand);
+    };
+
     if (this.KNOWN_EXAMS) {
-      if (this.KNOWN_EXAMS[clean5]) return this.KNOWN_EXAMS[clean5];
-      if (this.KNOWN_EXAMS[cleanId]) return this.KNOWN_EXAMS[cleanId];
-      const matchKey = Object.keys(this.KNOWN_EXAMS).find(k => {
-        const ku = k.trim().toUpperCase();
-        return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
-      });
-      if (matchKey && this.KNOWN_EXAMS[matchKey]) return this.KNOWN_EXAMS[matchKey];
+      let knownRec = this.KNOWN_EXAMS[clean5] || this.KNOWN_EXAMS[cleanId] || null;
+      if (!knownRec) {
+        const matchKey = Object.keys(this.KNOWN_EXAMS).find(k => {
+          const ku = k.trim().toUpperCase();
+          return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
+        });
+        if (matchKey) knownRec = this.KNOWN_EXAMS[matchKey];
+      }
+      absorbMatch(knownRec);
     }
 
     try {
       const store = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}');
-      if (store[clean5]) return store[clean5];
-      if (store[cleanId]) return store[cleanId];
-      const foundKey = Object.keys(store).find(k => {
-        const ku = k.trim().toUpperCase();
-        return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
-      });
-      if (foundKey && store[foundKey]) return store[foundKey];
+      let storeRec = store[clean5] || store[cleanId] || null;
+      if (!storeRec) {
+        const foundKey = Object.keys(store).find(k => {
+          const ku = k.trim().toUpperCase();
+          return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
+        });
+        if (foundKey) storeRec = store[foundKey];
+      }
+      absorbMatch(storeRec);
     } catch(e) {}
 
     try {
       if (window.TKST_GENERATED_EXAMS_CACHE) {
-        if (window.TKST_GENERATED_EXAMS_CACHE[clean5]) return window.TKST_GENERATED_EXAMS_CACHE[clean5];
-        if (window.TKST_GENERATED_EXAMS_CACHE[cleanId]) return window.TKST_GENERATED_EXAMS_CACHE[cleanId];
-        const cacheKey = Object.keys(window.TKST_GENERATED_EXAMS_CACHE).find(k => {
-          const ku = k.trim().toUpperCase();
-          return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
-        });
-        if (cacheKey && window.TKST_GENERATED_EXAMS_CACHE[cacheKey]) return window.TKST_GENERATED_EXAMS_CACHE[cacheKey];
+        let cacheRec = window.TKST_GENERATED_EXAMS_CACHE[clean5] || window.TKST_GENERATED_EXAMS_CACHE[cleanId] || null;
+        if (!cacheRec) {
+          const cacheKey = Object.keys(window.TKST_GENERATED_EXAMS_CACHE).find(k => {
+            const ku = k.trim().toUpperCase();
+            return ku === clean5 || ku === cleanId || ku.startsWith(clean5 + '-');
+          });
+          if (cacheKey) cacheRec = window.TKST_GENERATED_EXAMS_CACHE[cacheKey];
+        }
+        absorbMatch(cacheRec);
       }
     } catch(e) {}
 
     try {
       if (window.TKST_AUTH && typeof window.TKST_AUTH.getGeneratedExam === 'function') {
         const fromAuth = window.TKST_AUTH.getGeneratedExam(clean5) || window.TKST_AUTH.getGeneratedExam(cleanId);
-        if (fromAuth) return fromAuth;
+        absorbMatch(fromAuth);
       }
     } catch(e) {}
+
+    if (bestMatch) return bestMatch;
 
     // Decodificação matemática instantânea (sem internet / gerada em outro computador)
     const decoded = this.decodeCompactExamCode(clean5);

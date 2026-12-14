@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.70';
-  const APP_BUILD_NUMBER = 370;
+  const APP_DISPLAY_VERSION = 'V-3.71';
+  const APP_BUILD_NUMBER = 371;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1065,6 +1065,94 @@ function bootTkstApp() {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
+  }
+
+  function buildQuestionOptionsBreakdownHtml(det) {
+    if (!det || typeof det !== 'object') return '';
+    const opts = Array.isArray(det.options) ? det.options.filter(o => o !== null && o !== undefined && String(o).trim() !== '') : [];
+    const letterMap = { A: 0, B: 1, C: 2, D: 3 };
+    const stripOptPrefix = (txt) => String(txt || '').replace(/^\([A-D]\)\s*/i, '').trim();
+
+    let selectedIdx = Number.isInteger(det.selectedIndex) && det.selectedIndex >= 0 && det.selectedIndex < opts.length
+      ? det.selectedIndex
+      : -1;
+    if (selectedIdx < 0 && det.studentAnswer) {
+      const idxFromLetter = letterMap[String(det.studentAnswer).trim().toUpperCase()];
+      if (idxFromLetter !== undefined && idxFromLetter < opts.length) selectedIdx = idxFromLetter;
+    }
+    if (selectedIdx < 0 && det.selectedText && opts.length > 0) {
+      const cleanSel = stripOptPrefix(det.selectedText);
+      const idxFromText = opts.findIndex(o => String(o).trim() === cleanSel);
+      if (idxFromText >= 0) selectedIdx = idxFromText;
+    }
+
+    let correctIdx = Number.isInteger(det.correctIndex) && det.correctIndex >= 0 && det.correctIndex < opts.length
+      ? det.correctIndex
+      : -1;
+    if (correctIdx < 0 && det.correctAnswer) {
+      const idxFromLetter = letterMap[String(det.correctAnswer).trim().toUpperCase()];
+      if (idxFromLetter !== undefined && idxFromLetter < opts.length) correctIdx = idxFromLetter;
+    }
+    if (correctIdx < 0 && det.correctText && opts.length > 0) {
+      const cleanCor = stripOptPrefix(det.correctText);
+      const idxFromText = opts.findIndex(o => String(o).trim() === cleanCor);
+      if (idxFromText >= 0) correctIdx = idxFromText;
+    }
+
+    if (opts.length > 0) {
+      const isBlank = selectedIdx < 0 && !det.studentAnswer;
+      const blankBanner = isBlank
+        ? `<div style="margin: 4px 0 8px; padding: 5px 10px; border-radius: 6px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); color: #FDE68A; font-size: 0.75rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;"><i class="fas fa-minus-circle"></i> Em branco (não respondeu)</div>`
+        : '';
+      const rowsHtml = opts.map((optText, optIdx) => {
+        const letter = String.fromCharCode(65 + optIdx);
+        const isSel = optIdx === selectedIdx;
+        const isCor = optIdx === correctIdx;
+
+        let cardStyle = 'background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); color: #CBD5E1;';
+        let letterStyle = 'background: rgba(255, 255, 255, 0.08); color: #94A3B8; border: 1px solid rgba(255, 255, 255, 0.12);';
+        let tagHtml = '';
+
+        if (isSel && isCor) {
+          cardStyle = 'background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.55); color: #ECFDF5;';
+          letterStyle = 'background: #10B981; color: #052E16; border: 1px solid #34D399;';
+          tagHtml = `<span style="font-size: 0.68rem; font-weight: 800; color: #34D399; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.45); padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;"><i class="fas fa-check"></i> Marcada • Correta</span>`;
+        } else if (isSel && !isCor) {
+          cardStyle = 'background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.55); color: #FEF2F2;';
+          letterStyle = 'background: #EF4444; color: #FFF; border: 1px solid #F87171;';
+          tagHtml = `<span style="font-size: 0.68rem; font-weight: 800; color: #FCA5A5; background: rgba(239, 68, 68, 0.22); border: 1px solid rgba(239, 68, 68, 0.5); padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;"><i class="fas fa-times"></i> Marcou</span>`;
+        } else if (!isSel && isCor) {
+          cardStyle = 'background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.48); color: #ECFDF5;';
+          letterStyle = 'background: #059669; color: #FFF; border: 1px solid #34D399;';
+          tagHtml = `<span style="font-size: 0.68rem; font-weight: 800; color: #6EE7B7; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.4); padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;"><i class="fas fa-check"></i> Correta</span>`;
+        }
+
+        return `
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; font-size: 0.81rem; line-height: 1.35; ${cardStyle}">
+            <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;">
+              <span style="width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.74rem; flex-shrink: 0; ${letterStyle}">${letter}</span>
+              <span style="min-width: 0; word-break: break-word;">${escapeHtml(String(optText))}</span>
+            </div>
+            ${tagHtml}
+          </div>
+        `;
+      }).join('');
+
+      return `${blankBanner}<div style="display: flex; flex-direction: column; gap: 5px; margin-top: 6px;">${rowsHtml}</div>`;
+    }
+
+    const selAns = det.selectedText || (det.studentAnswer ? `Alternativa (${det.studentAnswer})` : 'Em branco (Não respondeu)');
+    const corAns = det.correctText || (det.correctAnswer ? `Alternativa (${det.correctAnswer})` : '—');
+    return `
+      <div style="font-size: 0.82rem; color: #CBD5E1; margin-bottom: 2px;">
+        Marcou: <strong style="color: ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">${escapeHtml(selAns)}</strong>
+      </div>
+      ${!det.isCorrect ? `
+        <div style="font-size: 0.82rem; color: #6EE7B7;">
+          Correta: <strong>${escapeHtml(corAns)}</strong>
+        </div>
+      ` : ''}
+    `;
   }
 
   // Video Helpers
@@ -15708,19 +15796,22 @@ function bootTkstApp() {
     },
 
     _resolveCorrectedExamDetails: async function (item) {
-      if (!item) return { details: [], hasQuestions: false };
+      if (!item) return { details: [], hasQuestions: false, hasOptions: false };
       const hasRealQ = (arr) => Array.isArray(arr) && arr.some(d => d && d.question && !/^Quest[aã]o\s+\d+$/i.test(String(d.question).trim()));
+      const hasRealOpts = (arr) => Array.isArray(arr) && arr.some(d => d && Array.isArray(d.options) && d.options.length >= 2);
+      const isComplete = (arr) => hasRealQ(arr) && hasRealOpts(arr);
 
-      if (Array.isArray(item.details) && item.details.length > 0 && hasRealQ(item.details)) {
-        return { details: item.details, hasQuestions: true };
+      if (Array.isArray(item.details) && item.details.length > 0 && isComplete(item.details)) {
+        return { details: item.details, hasQuestions: true, hasOptions: true };
       }
 
-      // Tenta recuperar detalhes completos das submissões salvas (local ou nuvem)
+      // 1. Tenta recuperar detalhes completos das submissões salvas (local ou nuvem)
       const norm = this._normCorrectedSearchText;
       const itemCode = String(item.examCode || '').trim().toUpperCase();
       const itemName = norm(item.studentName);
-      const findMatchingSub = (subs) => (Array.isArray(subs) ? subs : []).find(s => {
+      const findMatchingSub = (subs, requireComplete = false) => (Array.isArray(subs) ? subs : []).find(s => {
         if (!s || !Array.isArray(s.details) || s.details.length === 0) return false;
+        if (requireComplete && !isComplete(s.details)) return false;
         const sCode = String(s.examCode || '').trim().toUpperCase();
         if (itemCode && sCode && sCode === itemCode && Number(s.score) === Number(item.score)) return true;
         const sameStd = (item.studentId && s.studentId === item.studentId) || (itemName && norm(s.studentName) === itemName);
@@ -15730,23 +15821,99 @@ function bootTkstApp() {
       const localSubs = (window.TKST_AUTH && typeof window.TKST_AUTH.getAllQuizSubmissions === 'function')
         ? window.TKST_AUTH.getAllQuizSubmissions()
         : [];
-      let matched = findMatchingSub(localSubs);
-      if ((!matched || !hasRealQ(matched.details)) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function') {
+      let matched = findMatchingSub(localSubs, true) || findMatchingSub(localSubs, false);
+      if ((!matched || !isComplete(matched.details)) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchCloudSubmissionsWithDetails === 'function') {
         try {
           const cloudSubs = await window.TKST_AUTH.fetchCloudSubmissionsWithDetails(false);
-          const cloudMatched = findMatchingSub(cloudSubs);
-          if (cloudMatched && (!matched || hasRealQ(cloudMatched.details))) {
+          const cloudMatched = findMatchingSub(cloudSubs, true) || findMatchingSub(cloudSubs, false);
+          if (cloudMatched && (!matched || isComplete(cloudMatched.details) || (!hasRealQ(matched.details) && hasRealQ(cloudMatched.details)))) {
             matched = cloudMatched;
           }
         } catch (e) { }
       }
 
-      if (matched && hasRealQ(matched.details)) {
-        return { details: matched.details, hasQuestions: true };
+      if (matched && isComplete(matched.details)) {
+        return { details: matched.details, hasQuestions: true, hasOptions: true };
       }
 
-      if (Array.isArray(item.details) && item.details.length > 0) {
-        return { details: item.details, hasQuestions: false };
+      // 2. Recupera questões + alternativas (A-D) diretamente da folha gerada (local ou Firebase sync_state/generated_exams)
+      const existingDetails = (matched && Array.isArray(matched.details) && matched.details.length > 0)
+        ? matched.details
+        : (Array.isArray(item.details) ? item.details : []);
+
+      if (itemCode) {
+        let examSheet = null;
+        if (window.TKST_EXAM_GENERATOR && typeof window.TKST_EXAM_GENERATOR.getSavedExamById === 'function') {
+          examSheet = window.TKST_EXAM_GENERATOR.getSavedExamById(itemCode);
+        }
+        const sheetHasQuestions = Boolean(
+          examSheet &&
+          Array.isArray(examSheet.questions) &&
+          examSheet.questions.length > 0 &&
+          examSheet.questions.some(q => q && (q.question || q.title) && Array.isArray(q.options) && q.options.length >= 2)
+        );
+        if (!sheetHasQuestions && window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
+          try {
+            const cloudSheet = await window.TKST_AUTH.fetchExamFromCloud(itemCode);
+            if (cloudSheet && Array.isArray(cloudSheet.questions) && cloudSheet.questions.length > 0) {
+              examSheet = cloudSheet;
+            }
+          } catch (e) { }
+        }
+
+        if (examSheet && Array.isArray(examSheet.questions) && examSheet.questions.length > 0 &&
+            examSheet.questions.some(q => q && (q.question || q.title) && Array.isArray(q.options) && q.options.length >= 2)) {
+          const letterMap = { A: 0, B: 1, C: 2, D: 3 };
+          const ansArr = Array.isArray(item.answers) ? item.answers : [];
+          const expArr = Array.isArray(item.expectedKey) && item.expectedKey.length > 0
+            ? item.expectedKey
+            : (Array.isArray(examSheet.answers) ? examSheet.answers : []);
+
+          const enriched = examSheet.questions.map((qObj, idx) => {
+            const prevDet = existingDetails[idx] || {};
+            const qOpts = Array.isArray(qObj.options) ? qObj.options.slice(0, 4) : (Array.isArray(prevDet.options) ? prevDet.options : []);
+            const ansLetter = String(ansArr[idx] || prevDet.studentAnswer || '').trim().toUpperCase();
+            const qCorLetterFromIdx = Number.isInteger(qObj.correctIndex) ? String.fromCharCode(65 + qObj.correctIndex) : '';
+            const expLetter = String(expArr[idx] || prevDet.correctAnswer || qCorLetterFromIdx || '').trim().toUpperCase();
+
+            const selIdx = ansLetter && letterMap[ansLetter] !== undefined ? letterMap[ansLetter] : (Number.isInteger(prevDet.selectedIndex) ? prevDet.selectedIndex : -1);
+            const corIdx = expLetter && letterMap[expLetter] !== undefined ? letterMap[expLetter] : (Number.isInteger(qObj.correctIndex) ? qObj.correctIndex : 0);
+
+            const selText = (selIdx >= 0 && qOpts[selIdx])
+              ? `(${ansLetter || String.fromCharCode(65 + selIdx)}) ${qOpts[selIdx]}`
+              : (ansLetter ? `Alternativa (${ansLetter})` : 'Em branco (Não respondeu)');
+            const corText = (corIdx >= 0 && qOpts[corIdx])
+              ? `(${expLetter || String.fromCharCode(65 + corIdx)}) ${qOpts[corIdx]}`
+              : (expLetter ? `Alternativa (${expLetter})` : '—');
+            const ok = (ansLetter && expLetter)
+              ? (ansLetter === expLetter)
+              : (selIdx >= 0 && corIdx >= 0 ? selIdx === corIdx : Boolean(prevDet.isCorrect));
+
+            return {
+              num: idx + 1,
+              question: qObj.question || qObj.title || prevDet.question || `Questão ${idx + 1}`,
+              studentAnswer: ansLetter,
+              correctAnswer: expLetter,
+              selectedIndex: selIdx,
+              correctIndex: corIdx,
+              selectedText: selText,
+              correctText: corText,
+              isCorrect: ok,
+              image: qObj.image || qObj.fallbackImage || prevDet.image || '',
+              options: qOpts
+            };
+          });
+
+          return { details: enriched, hasQuestions: hasRealQ(enriched), hasOptions: hasRealOpts(enriched) };
+        }
+      }
+
+      if (existingDetails.length > 0) {
+        return {
+          details: existingDetails,
+          hasQuestions: hasRealQ(existingDetails),
+          hasOptions: hasRealOpts(existingDetails)
+        };
       }
 
       // Espelho exato usando respostas marcadas x gabarito oficial
@@ -15766,10 +15933,10 @@ function bootTkstApp() {
             isCorrect: Boolean(ans && ok)
           };
         });
-        return { details: mirror, hasQuestions: false };
+        return { details: mirror, hasQuestions: false, hasOptions: false };
       }
 
-      return { details: [], hasQuestions: false };
+      return { details: [], hasQuestions: false, hasOptions: false };
     },
 
     openCorrectedExamDetail: async function (recordId, filterMode = null) {
@@ -15841,9 +16008,9 @@ function bootTkstApp() {
           </div>
         </div>
 
-        ${!resolved.hasQuestions && details.length > 0 ? `
+        ${!(resolved.hasQuestions && resolved.hasOptions) && details.length > 0 ? `
           <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.78rem; color: #FDE68A;">
-            <i class="fas fa-info-circle"></i> Esta prova foi gerada antes do salvamento automático dos enunciados sorteados. Exibindo as alternativas marcadas versus o gabarito oficial desta folha.
+            <i class="fas fa-info-circle"></i> Esta prova foi gerada sem o registro completo das questões/alternativas salvo na nuvem. Exibindo as letras marcadas versus o gabarito oficial desta folha.
           </div>
         ` : ''}
 
@@ -15877,8 +16044,6 @@ function bootTkstApp() {
             const origNum = det.num || (idx + 1);
             const detImg = det.image || (typeof resolveQuestionImage === 'function' ? resolveQuestionImage(det) : '');
             const qTitle = det.question || `Questão ${origNum}`;
-            const selAns = det.selectedText || (det.studentAnswer ? `Alternativa (${det.studentAnswer})` : 'Em branco');
-            const corAns = det.correctText || (det.correctAnswer ? `Alternativa (${det.correctAnswer})` : '—');
             return `
               <div style="background: rgba(10, 13, 20, 0.65); border: 1px solid var(--border-color); border-left: 4px solid ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'}; border-radius: var(--radius-sm); padding: 12px 14px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
@@ -15893,14 +16058,7 @@ function bootTkstApp() {
                     <span style="font-size: 0.72rem; color: #94A3B8;">Clique p/ ampliar</span>
                   </div>
                 ` : ''}
-                <div style="font-size: 0.82rem; color: #CBD5E1; margin-bottom: 2px;">
-                  Marcou: <strong style="color: ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">${escapeHtml(selAns)}</strong>
-                </div>
-                ${!det.isCorrect ? `
-                  <div style="font-size: 0.82rem; color: #6EE7B7;">
-                    Correta: <strong>${escapeHtml(corAns)}</strong>
-                  </div>
-                ` : ''}
+                ${buildQuestionOptionsBreakdownHtml(det)}
               </div>
             `;
           }).join(''))}
@@ -18651,12 +18809,10 @@ function bootTkstApp() {
           ` : itemsToRender.map(({ det, origNum }) => {
             const detImg = det.image || resolveQuestionImage(det);
             const qTitle = det.question || `Questão ${origNum}`;
-            const selAns = det.selectedText || (det.studentAnswer ? `Opção (${det.studentAnswer})` : (det.options && det.options[det.selectedIndex]) || '-');
-            const corAns = det.correctText || (det.correctAnswer ? `Opção (${det.correctAnswer})` : (det.options && det.options[det.correctIndex]) || '-');
             return `
             <div style="background: rgba(10, 13, 20, 0.6); border: 1px solid var(--border-color); border-left: 4px solid ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'}; border-radius: var(--radius-sm); padding: 14px;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
-                <strong style="color: #FFF; font-size: 0.9rem;">${origNum}. ${qTitle}</strong>
+                <strong style="color: #FFF; font-size: 0.9rem;">${origNum}. ${escapeHtml(qTitle)}</strong>
                 <span class="badge ${det.isCorrect ? 'badge-verde' : 'badge-vermelha'}" style="font-size: 0.7rem; flex-shrink: 0;">
                   ${det.isCorrect ? '✓ Acerto' : '✗ Erro'}
                 </span>
@@ -18667,14 +18823,7 @@ function bootTkstApp() {
                   <span style="font-size: 0.72rem; color: #94A3B8;">Clique p/ ampliar</span>
                 </div>
               ` : ''}
-              <div style="font-size: 0.84rem; color: #CBD5E1; margin-bottom: 4px;">
-                Marcou: <strong style="color: ${det.isCorrect ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">${selAns}</strong>
-              </div>
-              ${!det.isCorrect ? `
-                <div style="font-size: 0.84rem; color: #6EE7B7;">
-                  Correta: <strong>${corAns}</strong>
-                </div>
-              ` : ''}
+              ${buildQuestionOptionsBreakdownHtml(det)}
             </div>
           `; }).join(''))}
         </div>
@@ -22676,12 +22825,32 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         } catch (e) { }
       }
 
-      // 4. Busca instantânea no backend / arquivo estático de provas geradas se não tiver aluno local
-      if ((!exam || !(exam.studentName || exam.studentAbbr)) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
+      // 4. Busca complementar no Firebase / nuvem sempre que faltar nome do aluno OU lista das 10 questões sorteadas
+      const examHasQuestions = Boolean(
+        exam &&
+        Array.isArray(exam.questions) &&
+        exam.questions.length >= 10 &&
+        exam.questions.some(q => q && (q.question || q.title) && Array.isArray(q.options) && q.options.length >= 2)
+      );
+      if ((!exam || !(exam.studentName || exam.studentAbbr) || !examHasQuestions) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
         try {
           const qCode = (exam && exam.examId) || (baseCode.length === 5 ? baseCode : clean);
           const cloudExam = await window.TKST_AUTH.fetchExamFromCloud(qCode);
-          if (cloudExam) exam = cloudExam;
+          if (cloudExam) {
+            if (!exam) {
+              exam = cloudExam;
+            } else {
+              const merged = { ...exam, ...cloudExam };
+              if ((!Array.isArray(cloudExam.questions) || cloudExam.questions.length === 0) && Array.isArray(exam.questions) && exam.questions.length > 0) {
+                merged.questions = exam.questions;
+              }
+              if (!cloudExam.studentName && exam.studentName) merged.studentName = exam.studentName;
+              if (!cloudExam.studentAbbr && exam.studentAbbr) merged.studentAbbr = exam.studentAbbr;
+              if (!cloudExam.studentId && exam.studentId) merged.studentId = exam.studentId;
+              if (!cloudExam.dojoName && exam.dojoName) merged.dojoName = exam.dojoName;
+              exam = merged;
+            }
+          }
         } catch (e) { }
       }
 
@@ -23119,6 +23288,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             question: qText,
             studentAnswer: ans,
             correctAnswer: expLetter,
+            selectedIndex: (ans && letterMap[ans] !== undefined) ? letterMap[ans] : -1,
+            correctIndex: (letterMap[expLetter] !== undefined) ? letterMap[expLetter] : 0,
             selectedText: selText,
             correctText: corText,
             isCorrect: isCorrect,
