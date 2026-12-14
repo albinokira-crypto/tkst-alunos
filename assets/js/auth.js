@@ -7807,6 +7807,74 @@
       }
     },
 
+    updateCorrectedExamStudent: async function(recordId, studentInfo) {
+      if (!this.isStrictMaster()) return { success: false, message: 'Apenas o login Master pode alterar vínculo.' };
+      if (!recordId || !studentInfo || !studentInfo.studentName) return { success: false, message: 'Dados inválidos.' };
+      try {
+        const cleanRecId = String(recordId).trim();
+        let store = {};
+        try {
+          const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
+        } catch(e) {}
+
+        const baseRec = store[cleanRecId] || this.getCorrectedExamsLocal().find(r => r && String(r.id) === cleanRecId);
+        if (!baseRec) return { success: false, message: 'Registro não encontrado.' };
+
+        const updated = {
+          ...baseRec,
+          id: cleanRecId,
+          studentId: String(studentInfo.studentId || ''),
+          studentName: String(studentInfo.studentName).trim(),
+          dojoName: String(studentInfo.dojoName || baseRec.dojoName || 'TKST').trim()
+        };
+        store[cleanRecId] = updated;
+        safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(store));
+
+        // Atualiza eventual submissão correspondente em Simulados Realizados
+        try {
+          const subs = JSON.parse(localStorage.getItem(STORAGE_KEY_QUIZ_SUBMISSIONS) || '[]');
+          if (Array.isArray(subs) && subs.length > 0) {
+            let changedSub = false;
+            const updSubs = subs.map(s => {
+              if (!s) return s;
+              const sCode = String(s.examCode || '').replace(/^#/, '').trim().toUpperCase();
+              const matchCode = updated.examCode && sCode === String(updated.examCode).toUpperCase();
+              const matchDate = !updated.examDate || !s.examDate || s.examDate === updated.examDate;
+              if (matchCode && matchDate && (!s.studentId || s.studentName === 'Aluno TKST' || s.studentName === baseRec.studentName)) {
+                changedSub = true;
+                return {
+                  ...s,
+                  studentId: updated.studentId || s.studentId,
+                  studentName: updated.studentName,
+                  studentUsername: studentInfo.studentCod || s.studentUsername || 'aluno'
+                };
+              }
+              return s;
+            });
+            if (changedSub) {
+              safeLocalStorageSet(STORAGE_KEY_QUIZ_SUBMISSIONS, JSON.stringify(updSubs));
+              this._cachedSubs = null;
+            }
+          }
+        } catch(e) {}
+
+        const fbUrl = getEffectiveFirebaseUrl();
+        let cloudOk = true;
+        if (fbUrl) {
+          const res = await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(cleanRecId)}.json`, {
+            method: 'PUT',
+            headers: getClientAuthHeaders(),
+            body: JSON.stringify(updated)
+          }).catch(() => ({ ok: false }));
+          cloudOk = Boolean(res && res.ok);
+        }
+        return { success: true, record: updated, cloudOk };
+      } catch(err) {
+        return { success: false, message: err && err.message ? err.message : 'Erro ao vincular aluno.' };
+      }
+    },
+
     getCorrectedExamsLocal: function() {
       const map = new Map();
       let deletedIds = [];

@@ -1,9 +1,9 @@
-const CACHE_NAME = 'tkst-alunos-v369';
+const CACHE_NAME = 'tkst-alunos-v370';
 const CORE_SHELL_ASSETS = [
   './',
   './index.html',
-  './assets/css/main.css?v=369',
-  './assets/css/components.css?v=369'
+  './assets/css/main.css?v=370',
+  './assets/css/components.css?v=370'
 ];
 
 self.addEventListener('install', (event) => {
