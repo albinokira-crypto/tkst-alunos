@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.72';
-  const APP_BUILD_NUMBER = 372;
+  const APP_DISPLAY_VERSION = 'V-3.73';
+  const APP_BUILD_NUMBER = 373;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -18901,7 +18901,7 @@ function bootTkstApp() {
 
       const ok = confirm(
         `Excluir todos os ${visibleList.length} simulado(s) exibido(s) na aba "Simulados Realizados"?\n\n` +
-        `• Os pontos do Rank do Simulado e Top 10 NÃO serão afetados.\n` +
+        `• Os pontos de TODOS os alunos pontuados no Ranking (dentro e fora do Top 10) NÃO serão afetados.\n` +
         `• O Extrato do Ranking e as Provas Corrigidas também permanecem intactos.\n` +
         `• Novos simulados feitos depois desta limpeza voltarão a aparecer normalmente aqui.`
       );
