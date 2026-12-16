@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.73';
-  const APP_BUILD_NUMBER = 373;
+  const APP_DISPLAY_VERSION = 'V-3.74';
+  const APP_BUILD_NUMBER = 374;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -3720,11 +3720,68 @@ function bootTkstApp() {
     }
   }
 
+  function roundRankingPoints(val) {
+    const num = Number(val || 0);
+    if (!isFinite(num)) return 0;
+    return Math.round(num * 100) / 100;
+  }
+
+  function formatRankingNumber(val) {
+    const rounded = roundRankingPoints(val);
+    return String(rounded).replace('.', ',');
+  }
+
+  function formatRankingPointsLabel(val, showPlus = true, withUnit = true) {
+    const rounded = roundRankingPoints(val);
+    const sign = (showPlus && rounded > 0) ? '+' : '';
+    const numStr = formatRankingNumber(rounded);
+    return withUnit ? `${sign}${numStr} pts` : `${sign}${numStr}`;
+  }
+
+  function resolveKyuRankOrder(belt, kyu) {
+    if (kyu !== undefined && kyu !== null && kyu !== '') {
+      const kStr = String(kyu).toLowerCase().trim();
+      if (kStr === 'all' || kStr === 'geral') return null;
+      const n = parseInt(kStr, 10);
+      if (!isNaN(n)) return n;
+    }
+    const s = String(belt || '').toLowerCase();
+    if (!s || s === 'all' || s === 'geral' || s.includes('simulado geral')) return null;
+    const kyuMatch = s.match(/([1-7])\s*[ºo°]?\s*kyu/i);
+    if (kyuMatch) return parseInt(kyuMatch[1], 10);
+    const paraMatch = s.match(/para\s+(branca|amarela|vermelha|laranja|verde|roxa|marrom|preta)/i);
+    const target = paraMatch ? paraMatch[1] : s;
+    if (target.includes('branca')) return 7;
+    if (target.includes('amarela')) return 6;
+    if (target.includes('vermelha')) return 5;
+    if (target.includes('laranja')) return 4;
+    if (target.includes('verde')) return 3;
+    if (target.includes('roxa')) return 2;
+    if (target.includes('marrom')) return 1;
+    if (s.includes('sandan') || s.includes('3º dan') || s.includes('3 dan')) return -2;
+    if (s.includes('nidan') || s.includes('2º dan') || s.includes('2 dan')) return -1;
+    if (s.includes('preta') || s.includes('shodan') || s.includes('dan')) return 0;
+    return null;
+  }
+
+  function getRankingAttemptWeightInfo(studentBelt, studentKyu, attemptBelt, attemptKyu) {
+    const studentOrder = resolveKyuRankOrder(studentBelt, studentKyu);
+    const attemptOrder = resolveKyuRankOrder(attemptBelt, attemptKyu);
+    if (studentOrder === null || attemptOrder === null) {
+      return { weight: 1, levelsBelow: 0, label: '1x' };
+    }
+    const diff = attemptOrder - studentOrder;
+    if (diff <= 0) return { weight: 1, levelsBelow: 0, label: '1x' };
+    if (diff === 1) return { weight: 0.5, levelsBelow: 1, label: '0,5x' };
+    return { weight: 0.25, levelsBelow: diff, label: '0,25x' };
+  }
+
   // ==========================================
   // CÁLCULO UNIFICADO DO RANKING & EXTRATO DE PONTOS
   // Regra Oficial: Todos os participantes de graduação Kyu (Faixa Branca 7º Kyu até Faixa Marrom 1º Kyu),
   // inclusive administradores que ainda forem Kyu. Somente Faixas Pretas (Dans) e Sensei Master ficam fora.
-  // Acerto = +1 pt, Erro = -1 pt.
+  // Acerto = +1 pt (mesma faixa, acima ou Geral), +0,5 pt (1 graduação abaixo), +0,25 pt (2+ abaixo).
+  // Erro ou questão não respondida = -1 pt sempre.
   // ==========================================
   function computeRankingData() {
     const auth = window.TKST_AUTH;
@@ -4033,12 +4090,15 @@ function bootTkstApp() {
         const score = typeof item.score === 'number' ? item.score : 0;
         const total = typeof item.total === 'number' ? item.total : 10;
         const wrong = Math.max(0, total - score);
+        const weightInfo = getRankingAttemptWeightInfo(student.currentBelt, student.currentKyu, item.beltLevel || item.beltKyu, item.beltKyu);
+        const weightedCorrect = roundRankingPoints(score * weightInfo.weight);
+        const netItemPoints = roundRankingPoints(weightedCorrect - wrong);
         const isFrozenDuringPause = Boolean(rankingPaused && rankingPausedTime > 0 && itemTime > rankingPausedTime);
         if (isFrozenDuringPause) {
           frozenTestsCount++;
           totalFrozenTestsCount++;
         } else {
-          totalCorrect += score;
+          totalCorrect = roundRankingPoints(totalCorrect + weightedCorrect);
           totalWrong += wrong;
           testsTaken++;
         }
@@ -4058,7 +4118,11 @@ function bootTkstApp() {
           score,
           total,
           wrong,
-          netPoints: score - wrong,
+          correctWeight: weightInfo.weight,
+          weightLabel: weightInfo.label,
+          levelsBelow: weightInfo.levelsBelow,
+          weightedCorrect,
+          netPoints: netItemPoints,
           isQuitPenalty,
           isFrozenDuringPause,
           details: Array.isArray(item.details) ? item.details : []
@@ -4066,7 +4130,7 @@ function bootTkstApp() {
       });
 
       statementItems.sort((a, b) => (b._t || 0) - (a._t || 0));
-      const netPoints = totalCorrect - totalWrong;
+      const netPoints = roundRankingPoints(totalCorrect - totalWrong);
 
       return {
         id: student.id,
@@ -4108,7 +4172,119 @@ function bootTkstApp() {
     };
   }
 
-  function openRankingStatementModal(targetStudentId = null, viewMode = null) {
+  function openRankingRulesModal() {
+    const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
+    if (!user || !detailModal) return;
+
+    const modalTitle = document.getElementById('detailModalTitle');
+    const modalBody = document.getElementById('detailModalBody');
+    if (!modalTitle || !modalBody) return;
+
+    const canViewGeneral = Boolean(
+      window.TKST_AUTH &&
+      ((typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ||
+       (typeof window.TKST_AUTH.isAdmin === 'function' && window.TKST_AUTH.isAdmin()))
+    );
+
+    const { leaderboard, isKyuCandidate } = computeRankingData();
+    const uLow = String(user.username || '').toLowerCase().trim();
+    const isKyuUser = typeof isKyuCandidate === 'function'
+      ? isKyuCandidate(user.currentBelt, user.currentKyu, user.role, user.username)
+      : false;
+    const ownEntry = leaderboard.find(e =>
+      e.id === user.id ||
+      (uLow && e.username && e.username.toLowerCase().trim() === uLow)
+    ) || null;
+
+    modalTitle.innerHTML = `
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <i class="fas fa-scale-balanced" style="color: var(--accent-gold);"></i>
+        <span>Regras de Pontuação do Ranking</span>
+      </div>
+    `;
+
+    const userStatusBox = isKyuUser ? `
+      <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <div>
+          <div style="font-size: 0.72rem; color: #94A3B8;">Sua graduação atual: <strong style="color: #F8FAFC;">${escapeHtml(user.currentBelt || 'Kyu')}</strong></div>
+          <div style="font-size: 0.84rem; color: #ECFDF5; font-weight: 700; margin-top: 2px;">
+            ${ownEntry ? `Saldo atual: <strong style="color: ${ownEntry.points > 0 ? '#34D399' : '#F87171'};">${formatRankingPointsLabel(ownEntry.points)}</strong> ${ownEntry.rank ? `(${ownEntry.rank}º lugar)` : '(fora do Top 10)'}` : 'Você ainda não possui simulados computados neste ciclo.'}
+          </div>
+        </div>
+        <span class="badge badge-verde" style="font-size: 0.66rem;">Participante Kyu</span>
+      </div>
+    ` : `
+      <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.78rem; color: #FDE68A;">
+        <i class="fas fa-crown" style="color: #FBBF24; margin-right: 5px;"></i>
+        <strong>Faixa Preta / Master:</strong> Você não disputa o placar oficial de Kyus, mas pode conferir suas tentativas e auditar a pontuação de todos os alunos.
+      </div>
+    `;
+
+    modalBody.innerHTML = `
+      ${userStatusBox}
+
+      <div style="font-size: 0.82rem; color: #CBD5E1; line-height: 1.45; margin-bottom: 12px;">
+        Para tornar o Ranking mais justo e incentivar o estudo na sua graduação atual e nas próximas faixas, a pontuação por questão segue o peso do nível escolhido em relação à sua faixa cadastrada:
+      </div>
+
+      <div style="display: grid; gap: 8px; margin-bottom: 14px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 10px; padding: 10px 12px;">
+          <div style="min-width: 0;">
+            <div style="font-weight: 800; color: #ECFDF5; font-size: 0.84rem;">Sua faixa, faixas acima ou Simulado Geral</div>
+            <div style="font-size: 0.72rem; color: #94A3B8;">Simulado do seu Kyu atual, faixas superiores ou Simulado Geral (30 questões)</div>
+          </div>
+          <span style="font-weight: 900; font-size: 0.84rem; color: #34D399; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.45); padding: 4px 10px; border-radius: 999px; white-space: nowrap;">+1 pt / acerto</span>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 10px; padding: 10px 12px;">
+          <div style="min-width: 0;">
+            <div style="font-weight: 800; color: #FEF3C7; font-size: 0.84rem;">1 graduação abaixo da sua</div>
+            <div style="font-size: 0.72rem; color: #94A3B8;">Ex.: aluno Faixa Amarela (6º Kyu) fazendo simulado de Faixa Branca (7º Kyu)</div>
+          </div>
+          <span style="font-weight: 900; font-size: 0.84rem; color: #FCD34D; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); padding: 4px 10px; border-radius: 999px; white-space: nowrap;">+0,5 pt / acerto</span>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(249, 115, 22, 0.1); border: 1px solid rgba(249, 115, 22, 0.35); border-radius: 10px; padding: 10px 12px;">
+          <div style="min-width: 0;">
+            <div style="font-weight: 800; color: #FFEDD5; font-size: 0.84rem;">2 ou mais graduações abaixo</div>
+            <div style="font-size: 0.72rem; color: #94A3B8;">Ex.: Faixa Vermelha (5º Kyu) ou superior fazendo Faixa Branca (7º Kyu)</div>
+          </div>
+          <span style="font-weight: 900; font-size: 0.84rem; color: #FDBA74; background: rgba(249, 115, 22, 0.18); border: 1px solid rgba(249, 115, 22, 0.45); padding: 4px 10px; border-radius: 999px; white-space: nowrap;">+0,25 pt / acerto</span>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 10px 12px;">
+          <div style="min-width: 0;">
+            <div style="font-weight: 800; color: #FEE2E2; font-size: 0.84rem;">Erros, em branco ou desistência</div>
+            <div style="font-size: 0.72rem; color: #94A3B8;">Em qualquer faixa escolhida, cada questão errada ou não respondida desconta</div>
+          </div>
+          <span style="font-weight: 900; font-size: 0.84rem; color: #FCA5A5; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.45); padding: 4px 10px; border-radius: 999px; white-space: nowrap;">-1 pt / erro</span>
+        </div>
+      </div>
+
+      <div style="background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 11px 12px; margin-bottom: 14px; font-size: 0.75rem; color: #CBD5E1; line-height: 1.5;">
+        <div style="font-weight: 800; color: var(--accent-gold); margin-bottom: 4px;"><i class="fas fa-lightbulb"></i> Exemplos e Informações Importantes</div>
+        • <strong>Exemplo prático:</strong> Um aluno Faixa Amarela que acerta 10/10 no simulado de Faixa Branca (1 abaixo) soma <strong>+5 pts</strong> (10 &times; 0,5). Se fizer 8/10, soma +4 pelos acertos e desconta -2 pelos erros = <strong>+2 pts</strong>.<br>
+        • <strong>Participantes:</strong> Somente graduações Kyu (7º Kyu Branca ao 1º Kyu Marrom) entram no Top 10 (desempate: maior saldo &rarr; mais acertos &rarr; mais provas).<br>
+        • <strong>Modos sem ponto:</strong> O <em>Treino Livre</em> e o <em>Caderno de Erros</em> servem para estudar sem cronômetro e <strong>não alteram o Ranking</strong>.<br>
+        • <strong>Tempo de prova:</strong> 20s até 2º Kyu (30s com imagem) e 60s em 1º Kyu e Faixas Pretas.
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button type="button" class="btn btn-gold" onclick="window.TKST_APP.openRankingStatementModal(null, 'self', true)" style="width: 100%; padding: 11px 14px; font-weight: 800; font-size: 0.86rem; background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000; border: none; display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <i class="fas fa-calculator"></i> Consultar Minha Contagem de Pontos
+        </button>
+        ${canViewGeneral ? `
+          <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.openRankingStatementModal(null, 'general', true)" style="width: 100%; padding: 9px 14px; font-weight: 700; font-size: 0.80rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); color: #F8FAFC; display: flex; align-items: center; justify-content: center; gap: 8px;">
+            <i class="fas fa-users"></i> Ver Extrato Geral de Todos os Alunos
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    detailModal.classList.add('active');
+  }
+
+  function openRankingStatementModal(targetStudentId = null, viewMode = null, fromRules = false) {
     const user = window.TKST_AUTH ? window.TKST_AUTH.getCurrentUser() : null;
     if (!user || !detailModal) return;
 
@@ -4139,7 +4315,7 @@ function bootTkstApp() {
 
       const totalParticipants = leaderboard.length;
       const totalTestsAll = leaderboard.reduce((acc, item) => acc + (item.testsTaken || 0), 0);
-      const totalCorrectAll = leaderboard.reduce((acc, item) => acc + (item.totalCorrect || 0), 0);
+      const totalCorrectAll = roundRankingPoints(leaderboard.reduce((acc, item) => acc + (item.totalCorrect || 0), 0));
       const totalWrongAll = leaderboard.reduce((acc, item) => acc + (item.totalWrong || 0), 0);
 
       modalBody.innerHTML = `
@@ -4148,11 +4324,18 @@ function bootTkstApp() {
             <button type="button" class="btn btn-sm" style="padding: 4px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: none; background: linear-gradient(135deg, #FFB703 0%, #D97706 100%); color: #000;">
               <i class="fas fa-users"></i> Extrato Geral (${totalParticipants})
             </button>
-            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal('${leaderboard[0] ? leaderboard[0].id : user.id}', 'detail')" style="padding: 4px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: none; background: transparent; color: #94A3B8;">
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal('${leaderboard[0] ? leaderboard[0].id : user.id}', 'detail', ${fromRules ? 'true' : 'false'})" style="padding: 4px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: none; background: transparent; color: #94A3B8;">
               <i class="fas fa-user-check"></i> Detalhe por Aluno
             </button>
           </div>
-          <span class="badge badge-amarela" style="font-size: 0.66rem;">Exclusivo Master & Admin</span>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            ${fromRules ? `
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingRulesModal()" style="font-size: 0.68rem; padding: 3px 8px; background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700;">
+                <i class="fas fa-arrow-left"></i> Regras
+              </button>
+            ` : ''}
+            <span class="badge badge-amarela" style="font-size: 0.66rem;">Exclusivo Master & Admin</span>
+          </div>
         </div>
 
         <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 12px;">
@@ -4165,8 +4348,8 @@ function bootTkstApp() {
             <div style="font-size: 0.96rem; font-weight: 800; color: #FBBF24;">${totalTestsAll}</div>
           </div>
           <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
-            <div style="font-size: 0.64rem; color: #94A3B8;">Acertos</div>
-            <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${totalCorrectAll}</div>
+            <div style="font-size: 0.64rem; color: #94A3B8;">Pts Acertos</div>
+            <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${formatRankingNumber(totalCorrectAll)}</div>
           </div>
           <div style="background: rgba(255,255,255,0.04); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07);">
             <div style="font-size: 0.64rem; color: #94A3B8;">Erros</div>
@@ -4196,11 +4379,11 @@ function bootTkstApp() {
                     <strong style="color: #F8FAFC; font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.fullName}</strong>
                   </div>
                   <div style="font-size: 0.70rem; color: #94A3B8; margin-top: 3px;">
-                    ${item.currentBelt || ''} • ${item.testsTaken} prova(s) • <span style="color: #6EE7B7;">+${item.totalCorrect}</span> / <span style="color: #FCA5A5;">-${item.totalWrong}</span>
+                    ${item.currentBelt || ''} • ${item.testsTaken} prova(s) • <span style="color: #6EE7B7;">+${formatRankingNumber(item.totalCorrect)}</span> / <span style="color: #FCA5A5;">-${item.totalWrong}</span>
                   </div>
                 </div>
                 <div style="text-align: right; flex-shrink: 0;">
-                  <div style="font-weight: 800; font-size: 0.90rem; color: ${pColor};">${item.points > 0 ? '+' : ''}${item.points} pts</div>
+                  <div style="font-weight: 800; font-size: 0.90rem; color: ${pColor};">${formatRankingPointsLabel(item.points)}</div>
                   <div style="font-size: 0.64rem; color: #93C5FD;">Ver extrato <i class="fas fa-chevron-right" style="font-size: 0.56rem;"></i></div>
                 </div>
               </div>
@@ -4244,18 +4427,33 @@ function bootTkstApp() {
       selectorHtml = `
         <div style="margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'general')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); font-weight: 700;">
-              <i class="fas fa-arrow-left"></i> Voltar ao Extrato Geral
-            </button>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${fromRules ? `
+                <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingRulesModal()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700;">
+                  <i class="fas fa-arrow-left"></i> Voltar às Regras
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'general')" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); font-weight: 700;">
+                <i class="fas fa-arrow-left"></i> Voltar ao Extrato Geral
+              </button>
+            </div>
             <span style="font-size: 0.68rem; color: #94A3B8;">Visão Admin / Master</span>
           </div>
           <select class="form-input" style="font-size: 0.84rem; padding: 8px 10px;" onchange="window.TKST_APP.openRankingStatementModal(this.value, 'detail')">
             ${leaderboard.map(e => `
               <option value="${e.id}" ${entry && entry.id === e.id ? 'selected' : ''}>
-                ${e.rank ? `#${e.rank} • ` : ''}${e.fullName} (${e.points > 0 ? '+' : ''}${e.points} pts • ${e.testsTaken} provas)
+                ${e.rank ? `#${e.rank} • ` : ''}${e.fullName} (${formatRankingPointsLabel(e.points)} • ${e.testsTaken} provas)
               </option>
             `).join('')}
           </select>
+        </div>
+      `;
+    } else if (fromRules) {
+      selectorHtml = `
+        <div style="margin-bottom: 12px; display: flex; justify-content: flex-start;">
+          <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingRulesModal()" style="font-size: 0.72rem; padding: 4px 10px; background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700;">
+            <i class="fas fa-arrow-left"></i> Voltar às Regras de Pontuação
+          </button>
         </div>
       `;
     }
@@ -4300,12 +4498,12 @@ function bootTkstApp() {
           <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
             <div style="font-size: 0.66rem; color: #94A3B8;">Saldo Total</div>
             <div style="font-size: 1rem; font-weight: 800; color: ${entry.points > 0 ? '#34D399' : (entry.points < 0 ? '#F87171' : '#E2E8F0')};">
-              ${entry.points > 0 ? '+' : ''}${entry.points} pts
+              ${formatRankingPointsLabel(entry.points)}
             </div>
           </div>
           <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
-            <div style="font-size: 0.66rem; color: #94A3B8;">Acertos</div>
-            <div style="font-size: 1rem; font-weight: 800; color: #34D399;">+${entry.totalCorrect}</div>
+            <div style="font-size: 0.66rem; color: #94A3B8;">Pts Acertos</div>
+            <div style="font-size: 1rem; font-weight: 800; color: #34D399;">+${formatRankingNumber(entry.totalCorrect)}</div>
           </div>
           <div style="background: rgba(0,0,0,0.28); padding: 8px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
             <div style="font-size: 0.66rem; color: #94A3B8;">Erros</div>
@@ -4316,9 +4514,14 @@ function bootTkstApp() {
             <div style="font-size: 1rem; font-weight: 800; color: #FBBF24;">${entry.testsTaken}</div>
           </div>
         </div>
-        <div style="margin-top: 10px; font-size: 0.72rem; color: #94A3B8;">
-          <i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 4px;"></i>
-          Regra de cálculo: <strong>+1 ponto</strong> por acerto e <strong>-1 ponto</strong> por erro ou questão não respondida.
+        <div style="margin-top: 10px; font-size: 0.72rem; color: #94A3B8; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span>
+            <i class="fas fa-info-circle" style="color: var(--accent-gold); margin-right: 4px;"></i>
+            Regra: <strong>+1 pt</strong> (sua faixa/acima/Geral) • <strong>+0,5 pt</strong> (1 abaixo) • <strong>+0,25 pt</strong> (2+ abaixo) • <strong>-1 pt</strong> por erro.
+          </span>
+          <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingRulesModal()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 5px; font-weight: 700;">
+            Ver Regras
+          </button>
         </div>
       </div>
 
@@ -4366,17 +4569,18 @@ function bootTkstApp() {
                   <div style="min-width: 0; flex: 1;">
                     <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                       <span style="font-weight: 700; color: #F8FAFC; font-size: 0.84rem;">${it.beltLevel}</span>
+                      ${it.correctWeight < 1 ? `<span class="badge" style="font-size: 0.60rem; padding: 1px 6px; background: rgba(245, 158, 11, 0.16); color: #FCD34D; border: 1px solid rgba(245, 158, 11, 0.42);">Peso ${it.weightLabel}</span>` : ''}
                       ${it.isFrozenDuringPause ? `<span class="badge badge-amarela" style="font-size: 0.60rem; padding: 1px 6px;">⏸️ Na pausa</span>` : ''}
                       ${it.isQuitPenalty ? `<span class="badge badge-vermelha" style="font-size: 0.62rem; padding: 1px 6px;">Desistência</span>` : ''}
                       ${it.score === it.total && it.total > 0 ? `<span class="badge badge-gold" style="font-size: 0.62rem; padding: 1px 6px;">100%</span>` : ''}
                     </div>
                     <div style="font-size: 0.72rem; color: #94A3B8; margin-top: 2px;">
-                      ${dtStr} • Nota: <strong style="color: #E2E8F0;">${it.score}/${it.total}</strong> (${it.score} acertos, ${it.wrong} erros)
+                      ${dtStr} • Nota: <strong style="color: #E2E8F0;">${it.score}/${it.total}</strong> (${it.correctWeight < 1 ? `+${formatRankingNumber(it.weightedCorrect)} pts acertos` : `${it.score} acertos`}, -${it.wrong} erros)
                     </div>
                   </div>
                   <div style="text-align: right; flex-shrink: 0;">
                     <div style="font-weight: 800; font-size: 0.92rem; color: ${it.isFrozenDuringPause ? '#FCD34D' : deltaColor};">
-                      ${it.netPoints > 0 ? '+' : ''}${it.netPoints} pts
+                      ${formatRankingPointsLabel(it.netPoints)}
                     </div>
                     <div style="font-size: 0.64rem; color: #93C5FD;">Ver prova <i class="fas fa-chevron-right" style="font-size: 0.54rem;"></i></div>
                   </div>
@@ -4650,6 +4854,9 @@ function bootTkstApp() {
                       <i class="fas fa-share-alt"></i> Top 10
                     </button>
                   ` : ''}
+                  <button type="button" class="btn btn-sm ranking-action-btn" onclick="window.TKST_APP.openRankingRulesModal()" style="background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 6px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="Ver regras de pontuação e consultar sua contagem de pontos">
+                    <i class="fas fa-circle-question"></i> Regras
+                  </button>
                 `;
               })()}
             </div>
@@ -4693,7 +4900,7 @@ function bootTkstApp() {
                     ` : ''}
                   </div>
                   <span class="ranking-row-points ${item.points > 0 ? 'positive' : (item.points < 0 ? 'negative' : 'zero')}">
-                    ${item.points > 0 ? '+' : ''}${item.points} pts
+                    ${formatRankingPointsLabel(item.points)}
                   </span>
                 </div>
               </div>
@@ -9144,9 +9351,10 @@ function bootTkstApp() {
       const isPerfect = quizScore === currentQuizQuestions.length;
       const isStudyMode = quizPracticeMode !== 'official';
 
-      const correctPts = quizScore;
+      const attemptWeightInfo = getRankingAttemptWeightInfo(user ? user.currentBelt : '', user ? user.currentKyu : null, currentQuizBelt, currentQuizKyu);
+      const correctPts = roundRankingPoints(quizScore * attemptWeightInfo.weight);
       const wrongPts = Math.max(0, currentQuizQuestions.length - quizScore);
-      const netAttemptDelta = correctPts - wrongPts;
+      const netAttemptDelta = roundRankingPoints(correctPts - wrongPts);
       let rankingSnapshotHtml = '';
       if (!isStudyMode) {
         let rankingEntry = null;
@@ -9165,7 +9373,7 @@ function bootTkstApp() {
           : 0;
         const isPausedNow = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isKyuRankingPaused === 'function' && window.TKST_AUTH.isKyuRankingPaused());
         const deltaColor = netAttemptDelta > 0 ? '#34D399' : (netAttemptDelta < 0 ? '#F87171' : '#E2E8F0');
-        const deltaLabel = `${netAttemptDelta > 0 ? '+' : ''}${netAttemptDelta} pts`;
+        const deltaLabel = formatRankingPointsLabel(netAttemptDelta);
 
         rankingSnapshotHtml = `
           <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${(pendingSyncCount > 0 || isPausedNow) ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'}; border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 18px; text-align: left;">
@@ -9188,11 +9396,11 @@ function bootTkstApp() {
             ${isKyuParticipant ? `
               <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 10px;">
                 <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px;">
-                  <div style="font-size: 0.65rem; color: #94A3B8;">Acertos</div>
-                  <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${correctPts}</div>
+                  <div style="font-size: 0.65rem; color: #94A3B8;">Acertos (${attemptWeightInfo.label})</div>
+                  <div style="font-size: 0.96rem; font-weight: 800; color: #34D399;">+${formatRankingNumber(correctPts)}</div>
                 </div>
                 <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px;">
-                  <div style="font-size: 0.65rem; color: #94A3B8;">Erros</div>
+                  <div style="font-size: 0.65rem; color: #94A3B8;">Erros (-1/un)</div>
                   <div style="font-size: 0.96rem; font-weight: 800; color: #F87171;">-${wrongPts}</div>
                 </div>
                 <div style="background: rgba(255,255,255,0.04); padding: 7px 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.08);">
@@ -9204,7 +9412,7 @@ function bootTkstApp() {
                 <span>
                   Saldo total acumulado:
                   <strong style="color: ${rankingEntry && rankingEntry.points > 0 ? '#34D399' : '#F87171'};">
-                    ${rankingEntry ? `${rankingEntry.points > 0 ? '+' : ''}${rankingEntry.points} pts` : deltaLabel}
+                    ${rankingEntry ? formatRankingPointsLabel(rankingEntry.points) : deltaLabel}
                   </strong>
                 </span>
                 <span>
@@ -9439,6 +9647,9 @@ function bootTkstApp() {
               <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingStatementModal(null, 'self')" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(255, 183, 3, 0.14); color: var(--accent-gold); border: 1px solid rgba(255, 183, 3, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;">
                 <i class="fas fa-receipt"></i> Meu Extrato
               </button>
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.openRankingRulesModal()" style="font-size: 0.66rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.14); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 5px; font-weight: 700; cursor: pointer;" title="Regras de Pontuação e Consulta de Pontos">
+                <i class="fas fa-circle-question"></i> Regras
+              </button>
             </div>
           </div>
           <div style="color: #94A3B8; font-size: 0.68rem; line-height: 1.25; margin-top: 2px;">
@@ -9459,6 +9670,10 @@ function bootTkstApp() {
         const bestBadgeHtml = bestInfo
           ? `<span class="quiz-level-best-badge ${bestInfo.bestPct === 100 ? 'perfect' : (bestInfo.bestPct >= 70 ? 'passed' : 'tried')}">${bestInfo.bestPct === 100 ? '★ 100%' : `Melhor: ${bestInfo.bestScore}/${bestInfo.bestTotal}`}</span>`
           : (isUnlocked ? `<span class="quiz-level-best-badge empty">Sem nota</span>` : '');
+        const lvlWeight = getRankingAttemptWeightInfo(user ? user.currentBelt : '', userKyu, lvl.name, lvl.kyu);
+        const weightHintHtml = (isUnlocked && lvlWeight.weight < 1)
+          ? `<span style="font-size: 0.58rem; font-weight: 800; color: ${lvlWeight.weight === 0.5 ? '#FCD34D' : '#FDBA74'}; background: ${lvlWeight.weight === 0.5 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(249, 115, 22, 0.14)'}; border: 1px solid ${lvlWeight.weight === 0.5 ? 'rgba(245, 158, 11, 0.38)' : 'rgba(249, 115, 22, 0.38)'}; padding: 1px 6px; border-radius: 999px; margin-bottom: 4px; display: inline-block;">${lvlWeight.weight === 0.5 ? '0,5 pt/acerto' : '0,25 pt/acerto'}</span>`
+          : '';
 
         return `
               <div class="quiz-level-card ${isUnlocked ? 'unlocked' : 'locked'}" style="border-top: 3.5px solid ${lvl.color};">
@@ -9468,6 +9683,7 @@ function bootTkstApp() {
                   <span class="quiz-level-kyu">${lvl.kyuLabel}</span>
                 </div>
                 ${bestBadgeHtml}
+                ${weightHintHtml}
 
                 ${isUnlocked ? `
                   <button type="button" class="btn btn-primary quiz-level-btn" onclick="window.TKST_APP.startQuizLevel(${lvl.kyu}, '${fullName}', '${quizSelectedModeUI}')">
@@ -12393,7 +12609,7 @@ function bootTkstApp() {
     top10.slice(0, 10).forEach((entry, idx) => {
       const pos = entry.rank || (idx + 1);
       const medal = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `▪️ ${pos}º`;
-      const pts = entry.points >= 0 ? `+${entry.points} pts` : `${entry.points} pts`;
+      const pts = formatRankingPointsLabel(entry.points);
       const belt = entry.currentBelt || 'Kyu';
       const dojo = entry.dojo || 'TKST';
       lines.push(`${medal} *${entry.fullName}* — *${pts}*`);
@@ -12687,7 +12903,7 @@ function bootTkstApp() {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (entry) {
-        const ptsText = entry.points >= 0 ? `+${entry.points} PTS` : `${entry.points} PTS`;
+        const ptsText = formatRankingPointsLabel(entry.points, true, true).toUpperCase();
         const isPos = entry.points >= 0;
         const scoreFontPx = spec.idx === 0 ? 22 : 18.5;
         ctx.font = `900 ${scoreFontPx}px "Segoe UI", system-ui, -apple-system, sans-serif`;
@@ -12778,7 +12994,7 @@ function bootTkstApp() {
       ctx.fillText(`${displayRank}º`, posBadgeX + posBadgeW / 2, ry + rowH / 2 + 0.5);
 
       if (entry) {
-        const ptsLabel = entry.points >= 0 ? `+${entry.points} pts` : `${entry.points} pts`;
+        const ptsLabel = formatRankingPointsLabel(entry.points);
         const isPos = entry.points >= 0;
         ctx.font = '800 16px "Segoe UI", system-ui, -apple-system, sans-serif';
         const scoreW = Math.max(114, ctx.measureText(ptsLabel).width + 26);
@@ -14479,6 +14695,7 @@ function bootTkstApp() {
         showToast('📡 Ainda sem conexão estável para enviar. As provas continuam seguras no aparelho.', 'warning');
       }
     },
+    openRankingRulesModal,
     openRankingStatementModal,
     filterGeneralStatementList: (query) => {
       const q = String(query || '').toLowerCase().trim();
