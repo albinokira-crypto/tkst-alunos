@@ -168,8 +168,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.74';
-  const APP_BUILD_NUMBER = 374;
+  const APP_DISPLAY_VERSION = 'V-3.75';
+  const APP_BUILD_NUMBER = 375;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -4274,6 +4274,9 @@ function bootTkstApp() {
           <i class="fas fa-calculator"></i> Consultar Minha Contagem de Pontos
         </button>
         ${canViewGeneral ? `
+          <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.openShareRankingRulesModal()" style="width: 100%; padding: 10px 14px; font-weight: 800; font-size: 0.84rem; background: linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(245, 158, 11, 0.22) 100%); border: 1px solid rgba(52, 211, 153, 0.52); color: #ECFDF5; display: flex; align-items: center; justify-content: center; gap: 8px;">
+            <i class="fas fa-image" style="color: #FBBF24;"></i> Compartilhar Regras em Imagem
+          </button>
           <button type="button" class="btn btn-secondary" onclick="window.TKST_APP.openRankingStatementModal(null, 'general', true)" style="width: 100%; padding: 9px 14px; font-weight: 700; font-size: 0.80rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); color: #F8FAFC; display: flex; align-items: center; justify-content: center; gap: 8px;">
             <i class="fas fa-users"></i> Ver Extrato Geral de Todos os Alunos
           </button>
@@ -13052,6 +13055,594 @@ function bootTkstApp() {
     return { canvas, blob, objectUrl };
   }
 
+  function wrapCanvasRuleLines(ctx, text, maxWidth) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  function buildRankingRulesShareText() {
+    const nowStr = formatRankingBannerTimestamp(new Date());
+    return [
+      '⚖️ *REGRAS OFICIAIS DE PONTUAÇÃO — RANKING TKST*',
+      '🥋 Associação de Karatê-Dô Shotokan TKST',
+      `📅 Atualizado em ${nowStr}`,
+      '',
+      '📌 *Peso por Questão conforme sua Faixa Atual:*',
+      '✅ *+1 pt / acerto:* Sua faixa, faixas acima ou Simulado Geral (30 questões)',
+      '🟨 *+0,5 pt / acerto:* Simulado 1 graduação abaixo da sua',
+      '🟧 *+0,25 pt / acerto:* Simulado 2 ou mais graduações abaixo',
+      '❌ *-1 pt / erro:* Questões erradas, em branco ou desistência (em qualquer faixa)',
+      '',
+      '💡 *Exemplo prático:* Aluno Faixa Amarela (6º Kyu) no simulado de Faixa Branca (7º Kyu):',
+      '• 10/10 acertos = +5 pts (10 × 0,5)',
+      '• 8/10 acertos = +4 pts − 2 erros = +2 pts',
+      '',
+      'ℹ️ *Regras Gerais:*',
+      '• Top 10 válido para graduações Kyu (7º ao 1º Kyu); desempate: maior saldo → mais acertos → mais provas.',
+      '• Treino Livre e Caderno de Erros não alteram o Ranking.',
+      '• Tempo: 20s até 2º Kyu (30s com imagem) e 60s em 1º Kyu e Faixas Pretas.',
+      '',
+      '🔥 Oss! Acompanhe sua pontuação no Portal TKST Alunos: https://tkst-alunos.pages.dev'
+    ].join('\n');
+  }
+
+  async function renderRankingRulesBanner() {
+    const W = 1080;
+    const H = 1620;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    const [emblemImg, kanjiImg] = await Promise.all([
+      loadBannerImageAsset('assets/images/logo-tkst-emblem-transp.png'),
+      loadBannerImageAsset('assets/images/logo-tkst-kanji-vertical.png')
+    ]);
+
+    const fontFamily = '"Segoe UI", system-ui, -apple-system, sans-serif';
+
+    // Fundo obsidian Shotokan + brilhos sutis dourado e esmeralda
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#060913');
+    bgGrad.addColorStop(0.45, '#0C1426');
+    bgGrad.addColorStop(1, '#070B14');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const topGlow = ctx.createRadialGradient(W * 0.5, 160, 20, W * 0.5, 160, 560);
+    topGlow.addColorStop(0, 'rgba(245, 158, 11, 0.20)');
+    topGlow.addColorStop(0.6, 'rgba(245, 158, 11, 0.05)');
+    topGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    const bottomGlow = ctx.createRadialGradient(W * 0.2, H * 0.85, 20, W * 0.2, H * 0.85, 520);
+    bottomGlow.addColorStop(0, 'rgba(16, 185, 129, 0.12)');
+    bottomGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = bottomGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Marca d'água sutil com kanji Shotokan
+    if (kanjiImg && kanjiImg.naturalWidth && kanjiImg.naturalHeight) {
+      ctx.save();
+      ctx.globalAlpha = 0.055;
+      const kh = 1040;
+      const kw = (kanjiImg.naturalWidth / kanjiImg.naturalHeight) * kh;
+      ctx.drawImage(kanjiImg, (W - kw) / 2, (H - kh) / 2 + 45, kw, kh);
+      ctx.restore();
+    }
+
+    // Moldura dupla dourada externa
+    ctx.save();
+    drawRoundedRectPath(ctx, 24, 24, W - 48, H - 48, 28);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.52)';
+    ctx.stroke();
+
+    drawRoundedRectPath(ctx, 36, 36, W - 72, H - 72, 20);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
+    ctx.stroke();
+    ctx.restore();
+
+    // Brasão TKST no topo
+    const eSize = 112;
+    const eCx = W / 2;
+    const eCy = 112;
+    ctx.save();
+    ctx.shadowColor = 'rgba(251, 191, 36, 0.45)';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.beginPath();
+    ctx.arc(eCx, eCy, eSize / 2 + 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx.stroke();
+
+    if (emblemImg && emblemImg.naturalWidth && emblemImg.naturalHeight) {
+      const scale = Math.min(eSize / emblemImg.naturalWidth, eSize / emblemImg.naturalHeight);
+      const dw = emblemImg.naturalWidth * scale;
+      const dh = emblemImg.naturalHeight * scale;
+      ctx.drawImage(emblemImg, eCx - dw / 2, eCy - dh / 2, dw, dh);
+    } else {
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = `900 28px ${fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TKST', eCx, eCy);
+    }
+    ctx.restore();
+
+    // Selo superior + Título + Subtítulo
+    ctx.save();
+    const pillW = 420;
+    const pillH = 36;
+    const pillX = (W - pillW) / 2;
+    const pillY = 186;
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 18);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.52)';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = `800 17px ${fontFamily}`;
+    ctx.fillText('REGULAMENTO OFICIAL  •  RANKING', W / 2, pillY + pillH / 2 + 1);
+
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = `900 42px ${fontFamily}`;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = 12;
+    ctx.fillText('PONTUAÇÃO DO SIMULADO', W / 2, 260);
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = `600 20px ${fontFamily}`;
+    ctx.fillText('Associação de Karatê-Dô Shotokan TKST  •  Graduações Kyu (7º ao 1º Kyu)', W / 2, 298);
+
+    const divGrad = ctx.createLinearGradient(100, 0, W - 100, 0);
+    divGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+    divGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.72)');
+    divGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = divGrad;
+    ctx.fillRect(100, 322, W - 200, 2);
+
+    // Introdução
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = `500 21px ${fontFamily}`;
+    const introText = 'Para tornar a disputa mais justa e incentivar a evolução na sua graduação atual e nas próximas faixas, a pontuação por questão segue o nível do simulado escolhido:';
+    const introLines = wrapCanvasRuleLines(ctx, introText, 920);
+    introLines.slice(0, 3).forEach((line, idx) => {
+      ctx.fillText(line, W / 2, 356 + idx * 28);
+    });
+    ctx.restore();
+
+    // 4 Cartões de Peso da Pontuação
+    const ruleCards = [
+      {
+        title: 'Sua Faixa, Faixas Acima ou Simulado Geral',
+        desc: 'Simulado do seu Kyu atual, graduações superiores ou Simulado Geral (30 questões).',
+        badge: '+1 pt / acerto',
+        accent: '#10B981',
+        bg: 'rgba(16, 185, 129, 0.12)',
+        border: 'rgba(16, 185, 129, 0.45)',
+        titleColor: '#ECFDF5',
+        badgeBg: 'rgba(16, 185, 129, 0.22)',
+        badgeColor: '#34D399'
+      },
+      {
+        title: '1 Graduação Abaixo da Sua',
+        desc: 'Ex.: aluno Faixa Amarela (6º Kyu) realizando o simulado de Faixa Branca (7º Kyu).',
+        badge: '+0,5 pt / acerto',
+        accent: '#F59E0B',
+        bg: 'rgba(245, 158, 11, 0.12)',
+        border: 'rgba(245, 158, 11, 0.45)',
+        titleColor: '#FEF3C7',
+        badgeBg: 'rgba(245, 158, 11, 0.22)',
+        badgeColor: '#FCD34D'
+      },
+      {
+        title: '2 ou Mais Graduações Abaixo',
+        desc: 'Ex.: Faixa Vermelha (5º Kyu) ou superior fazendo simulado de Faixa Branca (7º Kyu).',
+        badge: '+0,25 pt / acerto',
+        accent: '#F97316',
+        bg: 'rgba(249, 115, 22, 0.12)',
+        border: 'rgba(249, 115, 22, 0.45)',
+        titleColor: '#FFEDD5',
+        badgeBg: 'rgba(249, 115, 22, 0.22)',
+        badgeColor: '#FDBA74'
+      },
+      {
+        title: 'Erros, Em Branco ou Desistência',
+        desc: 'Em qualquer faixa escolhida, cada questão errada ou não respondida desconta.',
+        badge: '-1 pt / erro',
+        accent: '#EF4444',
+        bg: 'rgba(239, 68, 68, 0.12)',
+        border: 'rgba(239, 68, 68, 0.45)',
+        titleColor: '#FEE2E2',
+        badgeBg: 'rgba(239, 68, 68, 0.22)',
+        badgeColor: '#FCA5A5'
+      }
+    ];
+
+    const cardX = 58;
+    const cardW = W - 116;
+    const cardH = 132;
+    const cardGap = 14;
+    const cardsStartY = 444;
+
+    ruleCards.forEach((card, idx) => {
+      const cy = cardsStartY + idx * (cardH + cardGap);
+      ctx.save();
+      drawRoundedRectPath(ctx, cardX, cy, cardW, cardH, 16);
+      ctx.fillStyle = card.bg;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = card.border;
+      ctx.stroke();
+
+      // Barra lateral colorida recortada no raio do card
+      ctx.save();
+      drawRoundedRectPath(ctx, cardX, cy, cardW, cardH, 16);
+      ctx.clip();
+      ctx.fillStyle = card.accent;
+      ctx.fillRect(cardX, cy, 10, cardH);
+      ctx.restore();
+
+      // Badge à direita
+      const bW = 230;
+      const bH = 48;
+      const bX = cardX + cardW - bW - 20;
+      const bY = cy + (cardH - bH) / 2;
+      drawRoundedRectPath(ctx, bX, bY, bW, bH, 24);
+      ctx.fillStyle = card.badgeBg;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = card.border;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = card.badgeColor;
+      ctx.font = `900 22px ${fontFamily}`;
+      ctx.fillText(card.badge, bX + bW / 2, bY + bH / 2 + 1);
+
+      // Texto à esquerda
+      const tx = cardX + 28;
+      const maxTextW = bX - tx - 18;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = card.titleColor;
+      ctx.font = `800 24px ${fontFamily}`;
+      ctx.fillText(truncateCanvasText(ctx, card.title, maxTextW), tx, cy + 38);
+
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = `500 19px ${fontFamily}`;
+      const dLines = wrapCanvasRuleLines(ctx, card.desc, maxTextW);
+      dLines.slice(0, 2).forEach((line, lIdx) => {
+        ctx.fillText(line, tx, cy + 74 + lIdx * 26);
+      });
+      ctx.restore();
+    });
+
+    // Quadro de Exemplo Prático
+    const exY = cardsStartY + ruleCards.length * (cardH + cardGap) + 12;
+    const exH = 166;
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, exY, cardW, exH, 16);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.42)';
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FBBF24';
+    ctx.font = `800 20px ${fontFamily}`;
+    ctx.fillText('EXEMPLO PRÁTICO DE CONTAGEM', cardX + 24, exY + 32);
+
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = `500 19.5px ${fontFamily}`;
+    const exText1 = '• Faixa Amarela que acerta 10/10 na Faixa Branca (1 abaixo): 10 × 0,5 = +5 pts.';
+    const exText2 = '• Se acertar 8/10 e errar 2 na Faixa Branca: +4 pts pelos acertos e -2 pts pelos erros = +2 pts finais.';
+    let curExY = exY + 66;
+    wrapCanvasRuleLines(ctx, exText1, cardW - 48).forEach((l) => {
+      ctx.fillText(l, cardX + 24, curExY);
+      curExY += 26;
+    });
+    curExY += 4;
+    wrapCanvasRuleLines(ctx, exText2, cardW - 48).forEach((l) => {
+      ctx.fillText(l, cardX + 24, curExY);
+      curExY += 26;
+    });
+    ctx.restore();
+
+    // Quadro de Informações Importantes
+    const infoY = exY + exH + 16;
+    const infoH = 290;
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, infoY, cardW, infoH, 16);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7DD3FC';
+    ctx.font = `800 20px ${fontFamily}`;
+    ctx.fillText('INFORMAÇÕES IMPORTANTES DO REGULAMENTO', cardX + 24, infoY + 32);
+
+    const bullets = [
+      {
+        label: 'Participantes e Desempate:',
+        text: 'Somente graduações Kyu (7º Kyu Branca ao 1º Kyu Marrom) entram no Top 10. Desempate: maior saldo → mais acertos → mais provas.',
+        dot: '#FBBF24'
+      },
+      {
+        label: 'Modos de Estudo (Sem Ponto):',
+        text: 'O Treino Livre e o Caderno de Erros servem para estudar sem cronômetro e não alteram sua pontuação no Ranking.',
+        dot: '#34D399'
+      },
+      {
+        label: 'Tempo por Questão:',
+        text: '20 segundos até 2º Kyu (30s em questões com imagem) e 60 segundos nos simulados de 1º Kyu e Faixas Pretas.',
+        dot: '#7DD3FC'
+      }
+    ];
+
+    let bY = infoY + 70;
+    bullets.forEach((b) => {
+      ctx.fillStyle = b.dot;
+      ctx.beginPath();
+      ctx.arc(cardX + 30, bY, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = `700 19px ${fontFamily}`;
+      const labelTxt = `${b.label} `;
+      const labelW = ctx.measureText(labelTxt).width;
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(labelTxt, cardX + 46, bY);
+
+      ctx.font = `500 19px ${fontFamily}`;
+      ctx.fillStyle = '#CBD5E1';
+      const firstAvailW = cardW - 68 - labelW;
+      const words = b.text.split(/\s+/);
+      let firstLine = '';
+      let splitIdx = 0;
+      for (let i = 0; i < words.length; i++) {
+        const cand = firstLine ? `${firstLine} ${words[i]}` : words[i];
+        if (ctx.measureText(cand).width <= firstAvailW) {
+          firstLine = cand;
+          splitIdx = i + 1;
+        } else {
+          break;
+        }
+      }
+      ctx.fillText(firstLine, cardX + 46 + labelW, bY);
+
+      const remText = words.slice(splitIdx).join(' ');
+      if (remText) {
+        const remLines = wrapCanvasRuleLines(ctx, remText, cardW - 68);
+        remLines.forEach((rl, rlIdx) => {
+          bY += 26;
+          ctx.fillText(rl, cardX + 46, bY);
+        });
+      }
+      bY += 40;
+    });
+    ctx.restore();
+
+    // Rodapé Oficial
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(cardX, H - 96, cardW, 1.5);
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = `700 20px ${fontFamily}`;
+    ctx.fillText('PORTAL TKST ALUNOS  •  tkst-alunos.pages.dev', cardX, H - 64);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = `600 17.5px ${fontFamily}`;
+    ctx.fillText(`Atualizado em ${formatRankingBannerTimestamp(new Date())}  •  OSS!`, W - cardX, H - 64);
+    ctx.restore();
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.96));
+    const objectUrl = blob ? URL.createObjectURL(blob) : canvas.toDataURL('image/png');
+    return { canvas, blob, objectUrl };
+  }
+
+  async function openGeneratedBannerShareModal(config) {
+    const existing = document.getElementById('tkstBannerShareModal');
+    if (existing) {
+      if (existing._bannerObjectUrl && existing._bannerObjectUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(existing._bannerObjectUrl); } catch (e) { }
+      }
+      existing.remove();
+    }
+
+    const modal = document.createElement('div');
+    modal.id = 'tkstBannerShareModal';
+    modal.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(4,7,14,0.88);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:14px;overflow-y:auto;';
+    modal.innerHTML = `
+      <div style="background:linear-gradient(160deg,#0F172A,#182235);border:1px solid rgba(251,191,36,0.42);border-radius:18px;width:100%;max-width:520px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.72);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(15,23,42,0.85);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:34px;height:34px;border-radius:9px;background:rgba(251,191,36,0.16);border:1px solid rgba(251,191,36,0.4);display:flex;align-items:center;justify-content:center;color:#FBBF24;">
+              <i class="fas ${escapeHtml(config.iconClass || 'fa-image')}"></i>
+            </div>
+            <div>
+              <h3 style="margin:0;color:#F8FAFC;font-size:0.98rem;font-weight:800;">${escapeHtml(config.title)}</h3>
+              <p style="margin:2px 0 0;color:#94A3B8;font-size:0.74rem;">${escapeHtml(config.subtitle)}</p>
+            </div>
+          </div>
+          <button type="button" id="tkstBannerShareCloseBtn" title="Fechar" style="width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#CBD5E1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:1rem;">&times;</button>
+        </div>
+
+        <div style="padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;align-items:center;">
+          <div id="tkstBannerSharePreviewWrap" style="width:min(100%,320px);max-height:52vh;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:#070B14;border:1px solid rgba(251,191,36,0.28);display:flex;align-items:center;justify-content:center;position:relative;box-shadow:0 10px 28px rgba(0,0,0,0.5);">
+            <div style="text-align:center;color:#CBD5E1;padding:20px;">
+              <i class="fas fa-spinner fa-spin" style="font-size:1.6rem;color:#FBBF24;margin-bottom:8px;"></i>
+              <div style="font-size:0.82rem;font-weight:600;">${escapeHtml(config.loadingText || 'Gerando imagem...')}</div>
+            </div>
+          </div>
+
+          <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button type="button" id="tkstBannerShareNativeBtn" disabled style="grid-column:1 / -1;padding:11px 14px;border-radius:10px;border:1px solid rgba(52,211,153,0.55);background:linear-gradient(135deg,rgba(16,185,129,0.28),rgba(245,158,11,0.22));color:#ECFDF5;font-weight:800;font-size:0.86rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+              <i class="fab fa-whatsapp" style="font-size:1.05rem;color:#34D399;"></i> Compartilhar Imagem (WhatsApp / Redes)
+            </button>
+            <button type="button" id="tkstBannerShareDownloadBtn" disabled style="padding:9px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.14);color:#FDE68A;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+              <i class="fas fa-download"></i> Baixar Banner PNG
+            </button>
+            <button type="button" id="tkstBannerShareCopyTextBtn" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);background:rgba(148,163,184,0.12);color:#E2E8F0;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+              <i class="fas fa-copy"></i> ${escapeHtml(config.copyBtnLabel || 'Copiar Texto')}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    let generatedBanner = null;
+    const closeModal = () => {
+      if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
+      }
+      if (modal._bannerObjectUrl && modal._bannerObjectUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(modal._bannerObjectUrl); } catch (e) { }
+      }
+      modal.remove();
+    };
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+    const closeBtn = document.getElementById('tkstBannerShareCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+
+    const copyTextBtn = document.getElementById('tkstBannerShareCopyTextBtn');
+    const shareText = config.shareText || '';
+    if (copyTextBtn) {
+      copyTextBtn.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareText);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = shareText;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          if (typeof showToast === 'function') showToast(config.copyToastText || 'Texto copiado!', 'success');
+        } catch (err) {
+          if (typeof showToast === 'function') showToast('Não foi possível copiar o texto automaticamente.', 'warning');
+        }
+      });
+    }
+
+    try {
+      generatedBanner = await config.renderBanner();
+      if (!document.body.contains(modal)) {
+        if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
+        }
+        return;
+      }
+      modal._bannerObjectUrl = generatedBanner.objectUrl;
+      const previewWrap = document.getElementById('tkstBannerSharePreviewWrap');
+      if (previewWrap) {
+        previewWrap.innerHTML = `<img src="${generatedBanner.objectUrl}" alt="${escapeHtml(config.previewAlt || config.title)}" style="width:100%;height:100%;object-fit:contain;display:block;">`;
+      }
+
+      const stampFile = new Date().toISOString().slice(0, 10);
+      const fileName = `${config.filePrefix || 'banner-tkst'}-${stampFile}.png`;
+
+      const downloadBanner = () => {
+        const a = document.createElement('a');
+        a.href = generatedBanner.objectUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      };
+
+      const downloadBtn = document.getElementById('tkstBannerShareDownloadBtn');
+      const nativeShareBtn = document.getElementById('tkstBannerShareNativeBtn');
+      if (downloadBtn) {
+        downloadBtn.disabled = false;
+        downloadBtn.addEventListener('click', () => {
+          downloadBanner();
+          if (typeof showToast === 'function') showToast(config.downloadSuccessToast || 'Banner baixado com sucesso!', 'success');
+        });
+      }
+
+      if (nativeShareBtn) {
+        nativeShareBtn.disabled = false;
+        nativeShareBtn.addEventListener('click', async () => {
+          try {
+            if (generatedBanner.blob && typeof File === 'function' && navigator.share) {
+              const pngFile = new File([generatedBanner.blob], fileName, { type: 'image/png' });
+              if (!navigator.canShare || navigator.canShare({ files: [pngFile] })) {
+                await navigator.share({
+                  files: [pngFile],
+                  title: config.shareTitle || config.title,
+                  text: shareText
+                });
+                if (typeof showToast === 'function') showToast(config.nativeSuccessToast || 'Imagem compartilhada!', 'success');
+                return;
+              }
+            }
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+
+          downloadBanner();
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(shareText);
+            }
+          } catch (e) { }
+          if (typeof showToast === 'function') {
+            showToast('Imagem baixada e texto copiado! Agora basta anexar a imagem no WhatsApp.', 'info', 5500);
+          }
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao gerar banner compartilhável:', err);
+      const previewWrap = document.getElementById('tkstBannerSharePreviewWrap');
+      if (previewWrap) {
+        previewWrap.innerHTML = `<div style="padding:20px;text-align:center;color:#FCA5A5;font-size:0.84rem;">Erro ao gerar a imagem: ${escapeHtml(err && err.message ? err.message : 'Tente novamente')}</div>`;
+      }
+    }
+  }
+
   window.TKST_APP = {
     forceAppUpdate: (targetVersion = '') => forceAppUpdate(targetVersion),
     openShareTop10RankingModal: async function () {
@@ -13068,176 +13659,49 @@ function bootTkstApp() {
         return;
       }
 
-      const existing = document.getElementById('shareTop10RankingModal');
-      if (existing) {
-        if (existing._bannerObjectUrl && existing._bannerObjectUrl.startsWith('blob:')) {
-          try { URL.revokeObjectURL(existing._bannerObjectUrl); } catch (e) { }
-        }
-        existing.remove();
-      }
-
-      const modal = document.createElement('div');
-      modal.id = 'shareTop10RankingModal';
-      modal.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(4,7,14,0.88);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:14px;overflow-y:auto;';
-      modal.innerHTML = `
-        <div style="background:linear-gradient(160deg,#0F172A,#182235);border:1px solid rgba(251,191,36,0.42);border-radius:18px;width:100%;max-width:520px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.72);">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(15,23,42,0.85);">
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div style="width:34px;height:34px;border-radius:9px;background:rgba(251,191,36,0.16);border:1px solid rgba(251,191,36,0.4);display:flex;align-items:center;justify-content:center;color:#FBBF24;">
-                <i class="fas fa-trophy"></i>
-              </div>
-              <div>
-                <h3 style="margin:0;color:#F8FAFC;font-size:0.98rem;font-weight:800;">Compartilhar Ranking Top 10</h3>
-                <p style="margin:2px 0 0;color:#94A3B8;font-size:0.74rem;">Banner Oficial com Pódio Destacado (Exclusivo Master)</p>
-              </div>
-            </div>
-            <button type="button" id="shareTop10CloseBtn" title="Fechar" style="width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#CBD5E1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:1rem;">&times;</button>
-          </div>
-
-          <div style="padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;align-items:center;">
-            <div id="shareTop10PreviewWrap" style="width:min(100%,320px);max-height:52vh;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:#070B14;border:1px solid rgba(251,191,36,0.28);display:flex;align-items:center;justify-content:center;position:relative;box-shadow:0 10px 28px rgba(0,0,0,0.5);">
-              <div style="text-align:center;color:#CBD5E1;padding:20px;">
-                <i class="fas fa-spinner fa-spin" style="font-size:1.6rem;color:#FBBF24;margin-bottom:8px;"></i>
-                <div style="font-size:0.82rem;font-weight:600;">Gerando banner do pódio...</div>
-              </div>
-            </div>
-
-            <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <button type="button" id="shareTop10NativeBtn" disabled style="grid-column:1 / -1;padding:11px 14px;border-radius:10px;border:1px solid rgba(52,211,153,0.55);background:linear-gradient(135deg,rgba(16,185,129,0.28),rgba(245,158,11,0.22));color:#ECFDF5;font-weight:800;font-size:0.86rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
-                <i class="fab fa-whatsapp" style="font-size:1.05rem;color:#34D399;"></i> Compartilhar Imagem (WhatsApp / Redes)
-              </button>
-              <button type="button" id="shareTop10DownloadBtn" disabled style="padding:9px 12px;border-radius:10px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.14);color:#FDE68A;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
-                <i class="fas fa-download"></i> Baixar Banner PNG
-              </button>
-              <button type="button" id="shareTop10CopyTextBtn" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);background:rgba(148,163,184,0.12);color:#E2E8F0;font-weight:700;font-size:0.8rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
-                <i class="fas fa-copy"></i> Copiar Texto Top 10
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-
-      document.body.appendChild(modal);
-
-      let generatedBanner = null;
-      const closeModal = () => {
-        document.removeEventListener('keydown', onEsc);
-        if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
-          try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
-        }
-        if (modal._bannerObjectUrl && modal._bannerObjectUrl.startsWith('blob:')) {
-          try { URL.revokeObjectURL(modal._bannerObjectUrl); } catch (e) { }
-        }
-        modal.remove();
-      };
-      const onEsc = (e) => {
-        if (e.key === 'Escape') closeModal();
-      };
-      document.addEventListener('keydown', onEsc);
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) closeModal();
+      return openGeneratedBannerShareModal({
+        iconClass: 'fa-trophy',
+        title: 'Compartilhar Ranking Top 10',
+        subtitle: 'Banner Oficial com Pódio Destacado (Exclusivo Master)',
+        loadingText: 'Gerando banner do pódio...',
+        previewAlt: 'Banner Top 10 Ranking TKST',
+        copyBtnLabel: 'Copiar Texto Top 10',
+        copyToastText: 'Texto do Top 10 copiado para a área de transferência!',
+        shareTitle: 'Ranking Oficial Top 10 - Simulado TKST',
+        filePrefix: 'ranking-top10-tkst',
+        downloadSuccessToast: 'Banner Top 10 baixado com sucesso!',
+        nativeSuccessToast: 'Ranking Top 10 compartilhado!',
+        shareText: buildTop10RankingShareText(rankingData),
+        renderBanner: () => renderTop10RankingBanner(rankingData)
       });
-      const closeBtn = document.getElementById('shareTop10CloseBtn');
-      if (closeBtn) closeBtn.addEventListener('click', closeModal);
-
-      const copyTextBtn = document.getElementById('shareTop10CopyTextBtn');
-      const shareText = buildTop10RankingShareText(rankingData);
-      if (copyTextBtn) {
-        copyTextBtn.addEventListener('click', async () => {
-          try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              await navigator.clipboard.writeText(shareText);
-            } else {
-              const ta = document.createElement('textarea');
-              ta.value = shareText;
-              ta.style.position = 'fixed';
-              ta.style.opacity = '0';
-              document.body.appendChild(ta);
-              ta.select();
-              document.execCommand('copy');
-              ta.remove();
-            }
-            if (typeof showToast === 'function') showToast('Texto do Top 10 copiado para a área de transferência!', 'success');
-          } catch (err) {
-            if (typeof showToast === 'function') showToast('Não foi possível copiar o texto automaticamente.', 'warning');
-          }
-        });
+    },
+    openShareRankingRulesModal: async function () {
+      const auth = window.TKST_AUTH;
+      const isAuthorized = Boolean(
+        auth &&
+        ((typeof auth.isStrictMaster === 'function' && auth.isStrictMaster()) ||
+         (typeof auth.isAdmin === 'function' && auth.isAdmin()))
+      );
+      if (!isAuthorized) {
+        if (typeof showToast === 'function') showToast('Acesso restrito ao Master e Administradores.', 'error');
+        return;
       }
 
-      try {
-        generatedBanner = await renderTop10RankingBanner(rankingData);
-        if (!document.body.contains(modal)) {
-          if (generatedBanner && generatedBanner.objectUrl && generatedBanner.objectUrl.startsWith('blob:')) {
-            try { URL.revokeObjectURL(generatedBanner.objectUrl); } catch (e) { }
-          }
-          return;
-        }
-        modal._bannerObjectUrl = generatedBanner.objectUrl;
-        const previewWrap = document.getElementById('shareTop10PreviewWrap');
-        if (previewWrap) {
-          previewWrap.innerHTML = `<img src="${generatedBanner.objectUrl}" alt="Banner Top 10 Ranking TKST" style="width:100%;height:100%;object-fit:contain;display:block;">`;
-        }
-
-        const stampFile = new Date().toISOString().slice(0, 10);
-        const fileName = `ranking-top10-tkst-${stampFile}.png`;
-
-        const downloadBanner = () => {
-          const a = document.createElement('a');
-          a.href = generatedBanner.objectUrl;
-          a.download = fileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-        };
-
-        const downloadBtn = document.getElementById('shareTop10DownloadBtn');
-        const nativeShareBtn = document.getElementById('shareTop10NativeBtn');
-        if (downloadBtn) {
-          downloadBtn.disabled = false;
-          downloadBtn.addEventListener('click', () => {
-            downloadBanner();
-            if (typeof showToast === 'function') showToast('Banner Top 10 baixado com sucesso!', 'success');
-          });
-        }
-
-        if (nativeShareBtn) {
-          nativeShareBtn.disabled = false;
-          nativeShareBtn.addEventListener('click', async () => {
-            try {
-              if (generatedBanner.blob && typeof File === 'function' && navigator.share) {
-                const pngFile = new File([generatedBanner.blob], fileName, { type: 'image/png' });
-                if (!navigator.canShare || navigator.canShare({ files: [pngFile] })) {
-                  await navigator.share({
-                    files: [pngFile],
-                    title: 'Ranking Oficial Top 10 - Simulado TKST',
-                    text: shareText
-                  });
-                  if (typeof showToast === 'function') showToast('Ranking Top 10 compartilhado!', 'success');
-                  return;
-                }
-              }
-            } catch (err) {
-              if (err && err.name === 'AbortError') return;
-            }
-
-            downloadBanner();
-            try {
-              if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(shareText);
-              }
-            } catch (e) { }
-            if (typeof showToast === 'function') {
-              showToast('Banner baixado e texto copiado! Agora basta anexar a imagem no WhatsApp.', 'info', 5500);
-            }
-          });
-        }
-      } catch (err) {
-        console.error('Erro ao gerar banner Top 10:', err);
-        const previewWrap = document.getElementById('shareTop10PreviewWrap');
-        if (previewWrap) {
-          previewWrap.innerHTML = `<div style="padding:20px;text-align:center;color:#FCA5A5;font-size:0.84rem;">Erro ao gerar o banner: ${escapeHtml(err && err.message ? err.message : 'Tente novamente')}</div>`;
-        }
-      }
+      return openGeneratedBannerShareModal({
+        iconClass: 'fa-scale-balanced',
+        title: 'Compartilhar Regras do Ranking',
+        subtitle: 'Imagem Informativa Oficial (Master & Admin)',
+        loadingText: 'Gerando imagem das regras...',
+        previewAlt: 'Regras Oficiais de Pontuação do Ranking TKST',
+        copyBtnLabel: 'Copiar Texto da Regra',
+        copyToastText: 'Texto das regras copiado para a área de transferência!',
+        shareTitle: 'Regras Oficiais de Pontuação - Ranking TKST',
+        filePrefix: 'regras-pontuacao-ranking-tkst',
+        downloadSuccessToast: 'Imagem das regras baixada com sucesso!',
+        nativeSuccessToast: 'Regras do Ranking compartilhadas!',
+        shareText: buildRankingRulesShareText(),
+        renderBanner: () => renderRankingRulesBanner()
+      });
     },
     promptResetKyuRanking: async function (showResetConfirm = false) {
       const isStrictMasterUser = window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster();
@@ -23821,7 +24285,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
   function getVisibleFocusOverlays() {
     const overlays = [];
-    document.querySelectorAll('.modal-overlay.active, #manageKyuRankingModal, #shareTop10RankingModal, #quizExitConfirmModal, #tkstExitConfirmModal, #sidebar.open').forEach(el => {
+    document.querySelectorAll('.modal-overlay.active, #manageKyuRankingModal, #tkstBannerShareModal, #quizExitConfirmModal, #tkstExitConfirmModal, #sidebar.open').forEach(el => {
       const cs = window.getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') return;
       overlays.push(el);
@@ -23838,11 +24302,11 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   }
 
   function closeAnyModalForBackButton() {
-    const shareTop10 = document.getElementById('shareTop10RankingModal');
-    if (shareTop10) {
-      const closeBtn = document.getElementById('shareTop10CloseBtn');
+    const bannerShareModal = document.getElementById('tkstBannerShareModal');
+    if (bannerShareModal) {
+      const closeBtn = document.getElementById('tkstBannerShareCloseBtn');
       if (closeBtn) closeBtn.click();
-      else shareTop10.remove();
+      else bannerShareModal.remove();
       return true;
     }
 
@@ -24028,6 +24492,13 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   })();
 
   function closeTopmostOverlayOnEscape() {
+    const bannerModal = document.getElementById('tkstBannerShareModal');
+    if (bannerModal) {
+      const closeBtn = document.getElementById('tkstBannerShareCloseBtn');
+      if (closeBtn) closeBtn.click();
+      else bannerModal.remove();
+      return true;
+    }
     // Priority order matches visual z-index stack so closing the video keeps the detail modal open underneath
     const orderedIds = [
       'videoModal',
