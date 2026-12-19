@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.77';
-  const APP_BUILD_NUMBER = 377;
+  const APP_DISPLAY_VERSION = 'V-3.78';
+  const APP_BUILD_NUMBER = 378;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2309,7 +2309,7 @@ function bootTkstApp() {
       isToday: sameDay,
       meses,
       dias,
-      units: rawUnits.filter(u => u.value > 0),
+      units: rawUnits.filter(u => u.key === 's' || u.value > 0),
       targetIsoFull: to.isoFull
     };
   }
