@@ -29,15 +29,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Favicon & PWA -->
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=379">
-  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=379">
-  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=379">
-  <link rel="manifest" href="manifest.json?v=379">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=380">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=380">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=380">
+  <link rel="manifest" href="manifest.json?v=380">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="assets/css/main.css?v=379">
-  <link rel="stylesheet" href="assets/css/components.css?v=379">
+  <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css?v=380">
+  <link rel="stylesheet" href="assets/css/main.css?v=380">
+  <link rel="stylesheet" href="assets/css/components.css?v=380">
 
   <!-- Early Session Detector: elimina tela preta removendo login-view-active se já houver sessão -->
   <script>
@@ -831,6 +831,39 @@
 
         <div class="modal-body"
           style="padding: 6px 8px; overflow-x: hidden; overflow-y: auto; flex: 1; box-sizing: border-box; width: 100%;">
+          <!-- Barra de Status Offline / Sincronização de Exames -->
+          <div id="omrOfflineControlBar"
+            style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; margin-bottom: 6px; border-radius: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;">
+              <span id="omrOfflineStatusBadge"
+                style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: rgba(16, 185, 129, 0.14); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.35);">
+                <i class="fas fa-wifi"></i> Online
+              </span>
+              <span id="omrOfflinePrepMetaBadge"
+                style="font-size: 0.68rem; color: #94A3B8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+              <button type="button" id="omrOfflineModeToggleBtn"
+                onclick="window.TKST_APP.toggleOfflineExamMode()"
+                style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.71rem; font-weight: 700; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(255, 255, 255, 0.05); color: #CBD5E1; cursor: pointer;"
+                title="Forçar modo sem internet durante o exame para salvar instantaneamente no aparelho">
+                <i class="fas fa-plane-slash"></i> <span>Modo Sem Internet</span>
+              </button>
+              <button type="button" id="omrPrepareOfflineBtn"
+                onclick="window.TKST_APP.prepareAppForOfflineExam(this)"
+                style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.71rem; font-weight: 700; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.14); color: #38BDF8; cursor: pointer;"
+                title="Baixar provas, alunos, gabaritos e arquivos do app para corrigir sem sinal">
+                <i class="fas fa-cloud-download-alt"></i> <span>Preparar Offline</span>
+              </button>
+              <button type="button" id="omrSyncPendingBtn"
+                onclick="window.TKST_APP.flushPendingExamCorrections(true)"
+                style="display: none; align-items: center; gap: 4px; font-size: 0.71rem; font-weight: 800; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(245, 190, 0, 0.55); background: rgba(245, 190, 0, 0.18); color: #FFD166; cursor: pointer;"
+                title="Enviar correções aguardando conexão agora">
+                <i class="fas fa-cloud-upload-alt"></i> <span id="omrSyncPendingCount">Enviar Pendentes (0)</span>
+              </button>
+            </div>
+          </div>
+
           <!-- Stepper Indicador de Fases (Fase 1 -> Fase 2 -> Fase 3) -->
           <div id="omrPhaseStepper"
             style="display: flex; gap: 4px; margin-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 6px; width: 100%; box-sizing: border-box; overflow: hidden;">
@@ -1122,17 +1155,17 @@
     </script>
 
     <!-- JavaScript Modules -->
-    <script src="assets/js/data-curriculum.js?v=379"></script>
-    <script src="assets/js/data-katas.js?v=379"></script>
-    <script src="assets/js/data-kumite.js?v=379"></script>
-    <script src="assets/js/data-glossary.js?v=379"></script>
-    <script src="assets/js/data-quiz.js?v=379"></script>
-    <script src="assets/js/shotokan-ai-engine.js?v=379"></script>
-    <script src="assets/js/data-media.js?v=379"></script>
-    <script src="assets/js/data-exams.js?v=379"></script>
-    <script src="assets/js/qr-generator.js?v=379"></script>
-    <script src="assets/js/auth.js?v=379"></script>
-    <script src="assets/js/app.js?v=379"></script>
+    <script src="assets/js/data-curriculum.js?v=380"></script>
+    <script src="assets/js/data-katas.js?v=380"></script>
+    <script src="assets/js/data-kumite.js?v=380"></script>
+    <script src="assets/js/data-glossary.js?v=380"></script>
+    <script src="assets/js/data-quiz.js?v=380"></script>
+    <script src="assets/js/shotokan-ai-engine.js?v=380"></script>
+    <script src="assets/js/data-media.js?v=380"></script>
+    <script src="assets/js/data-exams.js?v=380"></script>
+    <script src="assets/js/qr-generator.js?v=380"></script>
+    <script src="assets/js/auth.js?v=380"></script>
+    <script src="assets/js/app.js?v=380"></script>
 
     <!-- Fail-Safe Boot & CSS Recovery: impede travamento no loader ou tela branca sem CSS -->
     <script>
@@ -1210,7 +1243,7 @@
         });
 
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=379', { updateViaCache: 'none' }).then(reg => {
+          navigator.serviceWorker.register('./sw.js?v=380', { updateViaCache: 'none' }).then(reg => {
             try { reg.update(); } catch (e) { }
 
             reg.addEventListener('updatefound', () => {

@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.79';
-  const APP_BUILD_NUMBER = 379;
+  const APP_DISPLAY_VERSION = 'V-3.80';
+  const APP_BUILD_NUMBER = 380;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2920,6 +2920,7 @@ function bootTkstApp() {
             <i class="fas fa-file-import"></i> Importar Backup JSON
           </button>
         </div>
+        ${(typeof window.TKST_APP !== 'undefined' && window.TKST_APP.renderAdminOfflineExamStrip) ? window.TKST_APP.renderAdminOfflineExamStrip() : ''}
       </div>
 
       <!-- Grid de Botões de Navegação da Área do Administrador -->
@@ -2937,10 +2938,15 @@ function bootTkstApp() {
             <div class="admin-nav-btn-icon" style="background: rgba(245, 190, 0, 0.25); border: 1px solid rgba(245, 190, 0, 0.6); color: #FFD166;">
               <i class="fas fa-pen-to-square"></i>
             </div>
-            <span class="admin-nav-btn-badge badge-amarela" style="font-weight: 900;">Corretor</span>
+            ${(() => {
+              const pCor = (window.TKST_AUTH && window.TKST_AUTH.getPendingExamCorrections) ? window.TKST_AUTH.getPendingExamCorrections().length : 0;
+              return pCor > 0
+                ? `<span class="admin-nav-btn-badge badge-vermelha" style="font-weight: 900;">${pCor} Pendente(s)</span>`
+                : `<span class="admin-nav-btn-badge badge-amarela" style="font-weight: 900;">Corretor</span>`;
+            })()}
           </div>
           <div class="admin-nav-btn-title" style="color: #FFD166;">Corrigir Prova</div>
-          <div class="admin-nav-btn-desc">Digitar gabarito ou escanear notas</div>
+          <div class="admin-nav-btn-desc">Digitar gabarito ou corrigir offline</div>
         </button>
 
           ${canManageStudents ? `
@@ -3885,6 +3891,14 @@ function bootTkstApp() {
               <button class="btn btn-gold" onclick="window.TKST_APP.openExamCameraScanner()" style="font-size: 0.82rem; padding: 8px 14px; font-weight: 800; color: #000; background: #F5BE00; box-shadow: 0 4px 12px rgba(245, 190, 0, 0.35);" title="Corrigir Prova">
                 <i class="fas fa-pen-to-square"></i> Corrigir prova
               </button>
+              <button class="btn btn-secondary" onclick="window.TKST_APP.prepareAppForOfflineExam(this)" style="font-size: 0.82rem; padding: 8px 14px; font-weight: 700; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); color: #38BDF8;" title="Baixar provas geradas, alunos e gabaritos para corrigir sem internet">
+                <i class="fas fa-cloud-download-alt"></i> Preparar Offline
+              </button>
+              ${(window.TKST_AUTH && window.TKST_AUTH.getPendingExamCorrections && window.TKST_AUTH.getPendingExamCorrections().length > 0) ? `
+                <button class="btn btn-sm" onclick="window.TKST_APP.flushPendingExamCorrections(true)" style="font-size: 0.82rem; padding: 8px 14px; font-weight: 800; color: #FFD166; background: rgba(245, 190, 0, 0.18); border: 1px solid rgba(245, 190, 0, 0.5);" title="Enviar correções offline para nuvem e DojôBook">
+                  <i class="fas fa-cloud-upload-alt"></i> Enviar Pendentes (${window.TKST_AUTH.getPendingExamCorrections().length})
+                </button>
+              ` : ''}
               ${(window.TKST_AUTH && typeof window.TKST_AUTH.isStrictMaster === 'function' && window.TKST_AUTH.isStrictMaster()) ? `
                 <button class="btn btn-gold" onclick="window.TKST_APP.openCorrectedExamsModal()" style="font-size: 0.82rem; padding: 8px 14px; font-weight: 800; color: #FFF; background: linear-gradient(135deg, #10B981, #059669); border: none; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);" title="Conferência das Provas Corrigidas por Exame e Administrador (Exclusivo Master)">
                   <i class="fas fa-clipboard-check"></i> Provas Corrigidas
@@ -15759,6 +15773,7 @@ function bootTkstApp() {
     },
 
     loadDojobookCandidates: async function () {
+      const isOfflineMode = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled());
       // 1. In-memory cache (basta alunos preenchidos; candidatos pode estar vazio entre exames)
       if (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos) && dojobookCandidatesCache.alunos.length > 0) {
         return dojobookCandidatesCache;
@@ -15771,7 +15786,7 @@ function bootTkstApp() {
           if (parsed && Array.isArray(parsed.alunos) && parsed.alunos.length > 0) {
             dojobookCandidatesCache = parsed;
             const age = parsed._fetchedAt ? (Date.now() - Number(parsed._fetchedAt)) : Infinity;
-            if (age > 60000) {
+            if (age > 60000 && !isOfflineMode) {
               setTimeout(() => window.TKST_APP.fetchDojobookCandidatesBackground(), 100);
             }
             return dojobookCandidatesCache;
@@ -15779,11 +15794,18 @@ function bootTkstApp() {
         }
       } catch (e) { }
 
+      if (isOfflineMode) {
+        return dojobookCandidatesCache || { candidatos: [], alunos: [], exames: [] };
+      }
+
       // 3. Fallback: busca com timeout curto
       return await window.TKST_APP.fetchDojobookCandidatesBackground();
     },
 
     fetchDojobookCandidatesBackground: async function () {
+      if (window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled()) {
+        return dojobookCandidatesCache || { candidatos: [], alunos: [], exames: [] };
+      }
       if (dojobookFetchPromise) {
         return await dojobookFetchPromise;
       }
@@ -16286,12 +16308,19 @@ function bootTkstApp() {
         };
 
         let match = findMatch(todos);
+        const isOfflineMode = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled());
 
-        // Se não encontrou ou a lista estava vazia/antiga, busca imediatamente dados frescos da API do DojôBook
-        if (!match) {
+        // Se não encontrou ou a lista estava vazia/antiga, busca imediatamente dados frescos da API do DojôBook (apenas online)
+        if (!match && !isOfflineMode) {
           try {
             console.log('[DojôBook] Buscando lista atualizada de alunos na API do DojôBook...');
-            const freshRes = await fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' });
+            const candCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const candTimer = candCtrl ? setTimeout(() => candCtrl.abort(), 5000) : null;
+            const freshRes = await fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, {
+              cache: 'no-store',
+              ...(candCtrl ? { signal: candCtrl.signal } : {})
+            });
+            if (candTimer) clearTimeout(candTimer);
             if (freshRes.ok) {
               const freshData = await freshRes.json();
               todos = [...(freshData.candidatos || []), ...(freshData.alunos || [])];
@@ -16306,6 +16335,17 @@ function bootTkstApp() {
 
         const targetId = (match && match.id) || (studentId && isUuid(studentId) ? studentId : null);
         const targetName = (match && match.nome) || studentName;
+
+        if (isOfflineMode) {
+          return {
+            success: false,
+            queuedOffline: true,
+            offline: true,
+            targetId,
+            matchedName: targetName,
+            reason: targetId ? 'offline' : 'offline_no_id'
+          };
+        }
 
         const compactDetalhes = Array.isArray(details) && details.length > 0
           ? details.slice(0, 20).map((d, idx) => ({
@@ -16328,21 +16368,29 @@ function bootTkstApp() {
 
         if (targetId) {
           console.log(`[DojôBook] Enviando nota ${score}/10 para aluno ${targetName} (${targetId})...`);
-          const res = await fetch(`https://dojobook-five.vercel.app/api/alunos/${targetId}/notas-exame`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              nota: Number(score),
-              total: Number(total) || 10,
-              data: isoExamDate,
-              graduacao: beltName || 'Exame de Faixa',
-              exam_id: examId || null,
-              origem: 'tkst-alunos-correcao',
-              ...(compactDetalhes ? { detalhes: compactDetalhes } : {}),
-              ...(cleanAnswers ? { respostas: cleanAnswers } : {}),
-              ...(cleanExpectedKey ? { gabarito: cleanExpectedKey } : {})
-            })
-          });
+          const postCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const postTimer = postCtrl ? setTimeout(() => postCtrl.abort(), 6500) : null;
+          let res;
+          try {
+            res = await fetch(`https://dojobook-five.vercel.app/api/alunos/${targetId}/notas-exame`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              ...(postCtrl ? { signal: postCtrl.signal } : {}),
+              body: JSON.stringify({
+                nota: Number(score),
+                total: Number(total) || 10,
+                data: isoExamDate,
+                graduacao: beltName || 'Exame de Faixa',
+                exam_id: examId || null,
+                origem: 'tkst-alunos-correcao',
+                ...(compactDetalhes ? { detalhes: compactDetalhes } : {}),
+                ...(cleanAnswers ? { respostas: cleanAnswers } : {}),
+                ...(cleanExpectedKey ? { gabarito: cleanExpectedKey } : {})
+              })
+            });
+          } finally {
+            if (postTimer) clearTimeout(postTimer);
+          }
 
           if (res.ok) {
             const resJson = await res.json().catch(() => null);
@@ -17944,6 +17992,11 @@ function bootTkstApp() {
               ${syncing ? ` <span style="color: var(--accent-gold); margin-left: 6px;"><i class="fas fa-spinner fa-spin"></i> Sincronizando nuvem...</span>` : ''}
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${(window.TKST_AUTH && window.TKST_AUTH.getPendingExamCorrections && window.TKST_AUTH.getPendingExamCorrections().length > 0) ? `
+                <button type="button" class="btn btn-sm" onclick="window.TKST_APP.flushPendingExamCorrections(true)" style="font-size: 0.74rem; padding: 4px 10px; background: rgba(245, 190, 0, 0.2); color: #FFD166; border: 1px solid rgba(245, 190, 0, 0.5); font-weight: 800;" title="Enviar correções aguardando sinal na fila local">
+                  <i class="fas fa-cloud-upload-alt"></i> Enviar Pendentes (${window.TKST_AUTH.getPendingExamCorrections().length})
+                </button>
+              ` : ''}
               ${dates.length > 0 ? `
                 <button type="button" class="btn btn-sm" onclick="window.TKST_APP.syncMissingCorrectedExamsToDojobook(this)" style="font-size: 0.74rem; padding: 4px 10px; background: rgba(16, 185, 129, 0.2); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700;" title="Verifica quais notas ou espelhos ainda não estão no DojôBook e envia em lote">
                   <i class="fas fa-cloud-upload-alt"></i> Enviar Faltantes p/ DojôBook
@@ -23891,24 +23944,28 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const modal = document.getElementById('examOmrScannerModal');
       if (!modal) return;
 
-      // Sincroniza em segundo plano exames gerados na nuvem para o celular ter todas as provas do PC
-      if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
-        window.TKST_AUTH.syncAllGeneratedExams().then(() => {
-          this.renderOmrRecentExams();
-        }).catch(() => { });
-      } else if (window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
-        fetch('/api/sync', { cache: 'no-store' }).then(r => r.json()).then(data => {
-          const cloudData = (data && data.data) || data;
-          if (cloudData && cloudData.generated_exams && window.TKST_AUTH.applyCloudData) {
-            window.TKST_AUTH.applyCloudData(cloudData);
+      const isOfflineMode = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled());
+
+      // Sincroniza em segundo plano exames gerados na nuvem apenas quando estiver Online
+      if (!isOfflineMode) {
+        if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
+          window.TKST_AUTH.syncAllGeneratedExams().then(() => {
             this.renderOmrRecentExams();
-          }
-        }).catch(() => { });
+          }).catch(() => { });
+        } else if (window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
+          fetch('/api/sync', { cache: 'no-store' }).then(r => r.json()).then(data => {
+            const cloudData = (data && data.data) || data;
+            if (cloudData && cloudData.generated_exams && window.TKST_AUTH.applyCloudData) {
+              window.TKST_AUTH.applyCloudData(cloudData);
+              this.renderOmrRecentExams();
+            }
+          }).catch(() => { });
+        }
       }
 
-      // Popula lista de alunos matriculados e candidatos do Dojobook (e busca lista atualizada se o celular ainda não tiver cache)
+      // Popula lista de alunos matriculados e candidatos do Dojobook (instantâneo do cache se offline)
       this.populateOmrStudentsList(null, kyu);
-      if (typeof this.loadDojobookCandidates === 'function') {
+      if (!isOfflineMode && typeof this.loadDojobookCandidates === 'function') {
         this.loadDojobookCandidates().then(() => {
           const sel = document.getElementById('omrStudentSelect');
           const kyuEl = document.getElementById('omrKyuSelect');
@@ -23927,6 +23984,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
 
       this.resetOmrScanner();
+      this.updateOmrOfflineControlBar();
       modal.classList.add('active');
       modal.style.display = 'flex';
     },
@@ -24318,7 +24376,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         exam.questions.length >= 10 &&
         exam.questions.some(q => q && (q.question || q.title) && Array.isArray(q.options) && q.options.length >= 2)
       );
-      if ((!exam || !(exam.studentName || exam.studentAbbr) || !examHasQuestions) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
+      const isOfflineMode = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled());
+      if (!isOfflineMode && (!exam || !(exam.studentName || exam.studentAbbr) || !examHasQuestions) && window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
         try {
           const qCode = (exam && exam.examId) || (baseCode.length === 5 ? baseCode : clean);
           const cloudExam = await window.TKST_AUTH.fetchExamFromCloud(qCode);
@@ -24820,85 +24879,147 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           details: enrichedDetails
         };
 
+        const isOfflineMode = Boolean(
+          window.TKST_AUTH &&
+          typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' &&
+          window.TKST_AUTH.isOfflineExamModeEnabled()
+        );
+
         // 1. Grava no Portal TKST
         if (window.TKST_AUTH && typeof window.TKST_AUTH.saveQuizSubmission === 'function') {
           window.TKST_AUTH.saveQuizSubmission(submissionData);
         }
 
-        // 1b. Registra prova corrigida com assinatura automática no repositório leve do Firebase
-        let correctedRecordPromise = Promise.resolve({ ok: true });
+        // 1b. Registra prova corrigida com assinatura automática no repositório leve do Firebase (ou só local se offline)
+        const correctedPayload = {
+          examCode: submissionData.examCode,
+          examDate: resolvedExamDate,
+          kyu: kyu,
+          beltLevel: beltName,
+          studentId: targetStudentId,
+          studentName: resolvedStudentName,
+          dojoName: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.dojoName) || (student && (student.dojo_nome || student.dojo)) || 'TKST',
+          score: hits,
+          total: 10,
+          answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
+          expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : [],
+          details: enrichedDetails,
+          correctedByUsername: correctorUsername,
+          correctedByName: correctorName,
+          correctedById: correctorId,
+          correctedAt: correctedAtIso
+        };
+
+        let savedCorr = null;
+        let correctedRecordPromise = Promise.resolve({ ok: !isOfflineMode, offline: isOfflineMode });
         if (window.TKST_AUTH && typeof window.TKST_AUTH.saveCorrectedExam === 'function') {
-          const savedCorr = window.TKST_AUTH.saveCorrectedExam({
-            examCode: submissionData.examCode,
-            examDate: resolvedExamDate,
-            kyu: kyu,
-            beltLevel: beltName,
-            studentId: targetStudentId,
-            studentName: resolvedStudentName,
-            dojoName: (omrCurrentIdentifiedExam && omrCurrentIdentifiedExam.dojoName) || (student && (student.dojo_nome || student.dojo)) || 'TKST',
-            score: hits,
-            total: 10,
-            answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
-            expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : [],
-            details: enrichedDetails,
-            correctedByUsername: correctorUsername,
-            correctedByName: correctorName,
-            correctedById: correctorId,
-            correctedAt: correctedAtIso
-          });
+          savedCorr = window.TKST_AUTH.saveCorrectedExam(correctedPayload, { skipCloud: isOfflineMode });
           if (savedCorr && savedCorr._cloudPromise) {
             correctedRecordPromise = savedCorr._cloudPromise;
           }
         }
 
-        // 2. Grava diretamente na ficha do aluno no DojôBook (API Supabase do DojôBook) e confirma Firebase
+        const dojobookPayload = {
+          studentName: resolvedStudentName,
+          studentId: targetStudentId,
+          score: hits,
+          total: 10,
+          beltName: beltName,
+          kyu: kyu,
+          examId: submissionData.examCode,
+          examDate: resolvedExamDate,
+          details: enrichedDetails,
+          answers: Array.isArray(omrManualAnswers) ? omrManualAnswers.slice(0, 10) : [],
+          expectedKey: Array.isArray(omrCurrentExpectedKey) ? omrCurrentExpectedKey.slice(0, 10) : []
+        };
+
+        const hasNamedStudentForDojobook = Boolean(resolvedStudentName && resolvedStudentName !== 'Aluno TKST');
         let dojobookResult = null;
         let cloudSyncResult = { ok: true };
-        try {
-          const [dojoRes, fbRes] = await Promise.all([
-            this.pushGradeToDojobook({
-              studentName: resolvedStudentName,
-              studentId: targetStudentId,
-              score: hits,
-              total: 10,
-              beltName: beltName,
-              kyu: kyu,
-              examId: submissionData.examCode,
-              examDate: resolvedExamDate,
-              details: enrichedDetails,
-              answers: omrManualAnswers,
-              expectedKey: omrCurrentExpectedKey
-            }).catch(err => {
-              console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
-              return null;
-            }),
-            Promise.race([
-              correctedRecordPromise,
-              new Promise(resolve => setTimeout(() => resolve({ ok: true, timedOut: true }), 5000))
-            ])
-          ]);
-          dojobookResult = dojoRes;
-          cloudSyncResult = fbRes || { ok: true };
-        } catch (err) {
-          console.warn('[DojôBook] Erro ao sincronizar avaliação:', err);
+        let queuedForLaterSync = false;
+
+        if (isOfflineMode) {
+          if (window.TKST_AUTH && typeof window.TKST_AUTH.enqueuePendingExamCorrection === 'function' && savedCorr && savedCorr.id) {
+            window.TKST_AUTH.enqueuePendingExamCorrection({
+              id: savedCorr.id,
+              needsFirebase: true,
+              needsDojobook: hasNamedStudentForDojobook,
+              correctedRecord: savedCorr,
+              dojobookPayload: hasNamedStudentForDojobook ? dojobookPayload : null,
+              lastError: 'Salvo em modo offline'
+            });
+            queuedForLaterSync = true;
+          }
+          dojobookResult = {
+            success: false,
+            queuedOffline: true,
+            offline: true,
+            targetId: targetStudentId,
+            matchedName: resolvedStudentName
+          };
+          cloudSyncResult = { ok: false, offline: true };
+        } else {
+          // 2. Grava diretamente na ficha do aluno no DojôBook (API Supabase do DojôBook) e confirma Firebase
+          try {
+            const [dojoRes, fbRes] = await Promise.all([
+              this.pushGradeToDojobook(dojobookPayload).catch(err => {
+                console.warn('[DojôBook] Erro ao sincronizar com DojôBook:', err);
+                return { success: false, offline: true };
+              }),
+              Promise.race([
+                correctedRecordPromise,
+                new Promise(resolve => setTimeout(() => resolve({ ok: false, timedOut: true }), 5500))
+              ])
+            ]);
+            dojobookResult = dojoRes;
+            cloudSyncResult = fbRes || { ok: false };
+          } catch (err) {
+            console.warn('[DojôBook] Erro ao sincronizar avaliação:', err);
+            dojobookResult = { success: false, offline: true };
+            cloudSyncResult = { ok: false };
+          }
+
+          const fbOk = Boolean(cloudSyncResult && cloudSyncResult.ok && !cloudSyncResult.timedOut);
+          const dojoOk = Boolean(dojobookResult && dojobookResult.success);
+          const dojoNotRegistered = Boolean(dojobookResult && dojobookResult.reason === 'not_found' && !dojobookResult.offline);
+
+          if ((!fbOk || (!dojoOk && !dojoNotRegistered && hasNamedStudentForDojobook)) && window.TKST_AUTH && typeof window.TKST_AUTH.enqueuePendingExamCorrection === 'function' && savedCorr && savedCorr.id) {
+            window.TKST_AUTH.enqueuePendingExamCorrection({
+              id: savedCorr.id,
+              needsFirebase: !fbOk,
+              needsDojobook: Boolean(!dojoOk && !dojoNotRegistered && hasNamedStudentForDojobook),
+              correctedRecord: savedCorr,
+              dojobookPayload: hasNamedStudentForDojobook ? dojobookPayload : null,
+              lastError: !fbOk ? `Firebase status ${cloudSyncResult.status || 'timeout'}` : `DojôBook status ${dojobookResult && (dojobookResult.status || 'offline')}`
+            });
+            queuedForLaterSync = true;
+            if (dojobookResult && !dojobookResult.success && !dojoNotRegistered) {
+              dojobookResult.queuedOffline = true;
+            }
+          }
+
+          if (!fbOk && !queuedForLaterSync && cloudSyncResult && cloudSyncResult.status === 403 && typeof showToast === 'function') {
+            showToast('⚠️ Sem permissão no servidor para Provas Corrigidas (faça login novamente com sua conta Admin/Master).', 'warning', 5000);
+          }
         }
 
-        if (cloudSyncResult && !cloudSyncResult.ok && typeof showToast === 'function') {
-          const errNote = cloudSyncResult.status === 403
-            ? '⚠️ Sem permissão no servidor para Provas Corrigidas (faça login novamente com sua conta Admin/Master).'
-            : '⚠️ Nota salva no aparelho/DojôBook, mas houve falha ao enviar para Provas Corrigidas na nuvem.';
-          showToast(errNote, 'warning', 5000);
+        if (typeof this.updateOmrOfflineControlBar === 'function') {
+          this.updateOmrOfflineControlBar();
         }
 
         if (typeof showToast === 'function') {
-          showToast(`✅ Avaliação salva: Nota ${hits},0 registrada para ${resolvedStudentName}!`, 'success', 3500);
+          if (queuedForLaterSync) {
+            showToast(`📲 Salvo no aparelho! Nota ${hits},0 (${resolvedStudentName}) entrará no DojôBook/Nuvem assim que conectar.`, 'info', 4000);
+          } else {
+            showToast(`✅ Avaliação salva: Nota ${hits},0 registrada para ${resolvedStudentName}!`, 'success', 3500);
+          }
         }
-        if (typeof renderAdminMaster === 'function') {
+        if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
           renderAdminMaster();
         }
 
         // Mostra tela de resultado oficial (Fase 3) para o Sensei anotar na folha da prova
-        this.renderOmrFinalResultView(submissionData, dojobookResult);
+        this.renderOmrFinalResultView(submissionData, dojobookResult, { isOfflineQueued: queuedForLaterSync });
         this.goToOmrPhase(3);
       } finally {
         if (saveBtn) {
@@ -24908,7 +25029,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
     },
 
-    renderOmrFinalResultView: function (data, dojobookResult) {
+    renderOmrFinalResultView: function (data, dojobookResult, syncMeta) {
       const finalScore = document.getElementById('omrResultFinalScore');
       const finalBadge = document.getElementById('omrResultFinalBadge');
       const finalHits = document.getElementById('omrResultFinalHits');
@@ -24948,12 +25069,19 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
 
       if (dojoNotice) {
-        if (dojobookResult && dojobookResult.success) {
+        const isQueued = Boolean((syncMeta && syncMeta.isOfflineQueued) || (dojobookResult && dojobookResult.queuedOffline));
+        if (dojobookResult && dojobookResult.success && !isQueued) {
           dojoNotice.innerHTML = `<i class="fas fa-check-circle" style="color: #10B981;"></i> <span>Nota <strong>${scoreNum},0</strong> lançada com sucesso na ficha de <strong>${dojobookResult.matchedName || data.studentName}</strong> no DojôBook!</span>`;
           dojoNotice.style.display = 'inline-flex';
           dojoNotice.style.background = 'rgba(16, 185, 129, 0.15)';
           dojoNotice.style.borderColor = '#10B981';
           dojoNotice.style.color = '#34D399';
+        } else if (isQueued) {
+          dojoNotice.innerHTML = `<i class="fas fa-cloud-upload-alt" style="color: #F59E0B;"></i> <span><strong>Salvo no aparelho (Offline):</strong> Nota <strong>${scoreNum},0</strong> na fila para envio automático ao DojôBook e Nuvem assim que conectar ao Wi-Fi.</span>`;
+          dojoNotice.style.display = 'inline-flex';
+          dojoNotice.style.background = 'rgba(245, 158, 11, 0.16)';
+          dojoNotice.style.borderColor = '#F59E0B';
+          dojoNotice.style.color = '#FDE68A';
         } else {
           dojoNotice.innerHTML = `<i class="fas fa-check-double" style="color: #38BDF8;"></i> <span>Nota salva no Portal TKST e vinculada ao aluno.</span>`;
           dojoNotice.style.display = 'inline-flex';
@@ -24981,6 +25109,381 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           `;
         }).join('');
       }
+    },
+
+    getOfflineExamPrepMeta: function () {
+      try {
+        return JSON.parse(localStorage.getItem('tkst_offline_exam_prep_meta_v1') || 'null');
+      } catch (e) {
+        return null;
+      }
+    },
+
+    renderAdminOfflineExamStrip: function () {
+      const auth = window.TKST_AUTH;
+      const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const manualOff = Boolean(auth && auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
+      const effectiveOff = netOffline || manualOff;
+      const pendingCor = (auth && auth.getPendingExamCorrections) ? auth.getPendingExamCorrections().length : 0;
+      const pendingQuiz = (() => {
+        try {
+          const parsed = JSON.parse(localStorage.getItem('tkst_pending_quiz_submissions_v1') || '[]');
+          return Array.isArray(parsed) ? parsed.length : 0;
+        } catch (e) { return 0; }
+      })();
+      const prepMeta = this.getOfflineExamPrepMeta();
+      let localExamCount = 0;
+      try {
+        localExamCount = Object.keys(JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}')).length;
+      } catch (e) { }
+      const dojobookCount = (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos)) ? dojobookCandidatesCache.alunos.length : 0;
+      const prepTimeStr = prepMeta && prepMeta.preparedAt
+        ? new Date(prepMeta.preparedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+        : '';
+
+      const borderCol = effectiveOff ? 'rgba(245, 158, 11, 0.45)' : (pendingCor > 0 ? 'rgba(251, 191, 36, 0.4)' : 'rgba(56, 189, 248, 0.28)');
+      const bgCol = effectiveOff ? 'rgba(245, 158, 11, 0.08)' : 'rgba(15, 23, 42, 0.65)';
+
+      return `
+        <div id="adminOfflineExamStrip" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-sm); background: ${bgCol}; border: 1px solid ${borderCol}; position: relative; z-index: 1;">
+          <div style="display: flex; flex-direction: column; gap: 2px; min-width: 180px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.74rem; font-weight: 800; color: ${effectiveOff ? '#FCD34D' : '#38BDF8'};">
+                <i class="fas ${effectiveOff ? 'fa-plane-slash' : 'fa-shield-alt'}"></i>
+                ${netOffline ? 'Sem Sinal de Internet (Modo Offline Automático)' : (manualOff ? 'Modo Exame Sem Internet ATIVO' : 'Modo Exame Offline (Pronto para Locais sem Sinal)')}
+              </span>
+              ${pendingCor > 0 ? `<span class="badge badge-gold" style="font-size: 0.7rem; padding: 2px 7px;">☁️ ${pendingCor} correção(ões) na fila</span>` : ''}
+              ${pendingQuiz > 0 ? `<span class="badge" style="font-size: 0.7rem; padding: 2px 7px; background: rgba(167, 139, 250, 0.2); color: #DDD6FE; border: 1px solid rgba(167, 139, 250, 0.45);">${pendingQuiz} simulado(s) na fila</span>` : ''}
+            </div>
+            <div style="font-size: 0.73rem; color: #94A3B8;">
+              Cache local: <strong>${localExamCount}</strong> prova(s) · <strong>${dojobookCount}</strong> aluno(s) DojôBook${prepTimeStr ? ` · Atualizado às ${prepTimeStr}` : ' · Toque em Preparar Offline antes de sair'}
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.prepareAppForOfflineExam(this)" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.45); color: #38BDF8; font-weight: 700;" title="Baixar provas, alunos, gabaritos e recursos do app no celular antes de ir ao exame">
+              <i class="fas fa-cloud-download-alt"></i> Preparar Offline
+            </button>
+            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.toggleOfflineExamMode()" style="font-size: 0.76rem; padding: 6px 11px; background: ${manualOff ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255, 255, 255, 0.06)'}; border: 1px solid ${manualOff ? 'rgba(245, 158, 11, 0.65)' : 'rgba(148, 163, 184, 0.35)'}; color: ${manualOff ? '#FDE68A' : '#CBD5E1'}; font-weight: 700;" title="Força operação offline sem esperar internet lenta">
+              <i class="fas ${manualOff ? 'fa-toggle-on' : 'fa-toggle-off'}"></i> ${manualOff ? 'Sair do Modo Offline' : 'Modo Sem Internet'}
+            </button>
+            ${pendingCor > 0 ? `
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.flushPendingExamCorrections(true)" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(245, 190, 0, 0.22); border: 1px solid rgba(245, 190, 0, 0.6); color: #FFD166; font-weight: 800;" title="Enviar todas as correções guardadas no celular para o DojôBook e Nuvem">
+                <i class="fas fa-cloud-upload-alt"></i> Enviar Pendentes (${pendingCor})
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    },
+
+    updateOmrOfflineControlBar: function () {
+      const auth = window.TKST_AUTH;
+      const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const manualOff = Boolean(auth && auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
+      const effectiveOff = netOffline || manualOff;
+      const pendingCor = (auth && auth.getPendingExamCorrections) ? auth.getPendingExamCorrections().length : 0;
+
+      const statusBadge = document.getElementById('omrOfflineStatusBadge');
+      if (statusBadge) {
+        if (netOffline) {
+          statusBadge.innerHTML = '<i class="fas fa-wifi-slash"></i> Sem Sinal (Offline)';
+          statusBadge.style.background = 'rgba(239, 68, 68, 0.16)';
+          statusBadge.style.color = '#FCA5A5';
+          statusBadge.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        } else if (manualOff) {
+          statusBadge.innerHTML = '<i class="fas fa-plane-slash"></i> Modo Offline Ativo';
+          statusBadge.style.background = 'rgba(245, 158, 11, 0.18)';
+          statusBadge.style.color = '#FDE68A';
+          statusBadge.style.borderColor = 'rgba(245, 158, 11, 0.5)';
+        } else {
+          statusBadge.innerHTML = '<i class="fas fa-wifi"></i> Online';
+          statusBadge.style.background = 'rgba(16, 185, 129, 0.14)';
+          statusBadge.style.color = '#34D399';
+          statusBadge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+        }
+      }
+
+      const prepBadge = document.getElementById('omrOfflinePrepMetaBadge');
+      if (prepBadge) {
+        let localExamCount = 0;
+        try {
+          localExamCount = Object.keys(JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}')).length;
+        } catch (e) { }
+        const dojoCount = (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos)) ? dojobookCandidatesCache.alunos.length : 0;
+        const meta = this.getOfflineExamPrepMeta();
+        const tsText = (meta && meta.preparedAt)
+          ? ` · Pronta ${new Date(meta.preparedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+          : '';
+        prepBadge.textContent = `${localExamCount} prova(s) · ${dojoCount} aluno(s)${tsText}`;
+      }
+
+      const toggleBtn = document.getElementById('omrOfflineModeToggleBtn');
+      if (toggleBtn) {
+        if (manualOff) {
+          toggleBtn.innerHTML = '<i class="fas fa-toggle-on"></i> <span>Sair do Offline</span>';
+          toggleBtn.style.background = 'rgba(245, 158, 11, 0.22)';
+          toggleBtn.style.borderColor = 'rgba(245, 158, 11, 0.6)';
+          toggleBtn.style.color = '#FDE68A';
+        } else {
+          toggleBtn.innerHTML = '<i class="fas fa-plane-slash"></i> <span>Modo Sem Internet</span>';
+          toggleBtn.style.background = 'rgba(255, 255, 255, 0.05)';
+          toggleBtn.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+          toggleBtn.style.color = '#CBD5E1';
+        }
+      }
+
+      const syncBtn = document.getElementById('omrSyncPendingBtn');
+      const syncLabel = document.getElementById('omrSyncPendingCount');
+      if (syncBtn && syncLabel) {
+        if (pendingCor > 0) {
+          syncLabel.textContent = `Enviar Pendentes (${pendingCor})`;
+          syncBtn.style.display = 'inline-flex';
+        } else {
+          syncBtn.style.display = 'none';
+        }
+      }
+
+      const bar = document.getElementById('omrOfflineControlBar');
+      if (bar) {
+        bar.style.borderColor = effectiveOff ? 'rgba(245, 158, 11, 0.45)' : 'rgba(148, 163, 184, 0.22)';
+      }
+    },
+
+    toggleOfflineExamMode: function () {
+      const auth = window.TKST_AUTH;
+      if (!auth || typeof auth.setOfflineExamModeEnabled !== 'function') return;
+      const nextManual = !(auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
+      auth.setOfflineExamModeEnabled(nextManual);
+      this.updateOmrOfflineControlBar();
+      if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+        renderAdminMaster();
+      }
+      if (typeof showToast === 'function') {
+        if (nextManual) {
+          showToast('✈️ Modo Exame Sem Internet ATIVADO. Notas serão gravadas no aparelho instantaneamente.', 'info', 3800);
+        } else {
+          showToast('📶 Modo Online reativado! Sincronizando pendências se houver internet...', 'success', 3000);
+        }
+      }
+      if (!nextManual && navigator.onLine !== false) {
+        setTimeout(() => this.flushPendingExamCorrections(true), 300);
+      }
+    },
+
+    _requestSwOfflinePrecache: function () {
+      return new Promise((resolve) => {
+        try {
+          if (!('serviceWorker' in navigator)) {
+            resolve({ ok: false, cachedCount: 0, totalCount: 0 });
+            return;
+          }
+          const timeout = setTimeout(() => resolve({ ok: false, timedOut: true, cachedCount: 0, totalCount: 0 }), 8000);
+          navigator.serviceWorker.ready.then((reg) => {
+            const targetSw = navigator.serviceWorker.controller || reg.active || reg.waiting;
+            if (!targetSw) {
+              clearTimeout(timeout);
+              resolve({ ok: false, cachedCount: 0, totalCount: 0 });
+              return;
+            }
+            const channel = new MessageChannel();
+            channel.port1.onmessage = (evt) => {
+              clearTimeout(timeout);
+              resolve(evt.data || { ok: true, cachedCount: 0, totalCount: 0 });
+            };
+            targetSw.postMessage({ type: 'PREPARE_OFFLINE_CACHE' }, [channel.port2]);
+          }).catch(() => {
+            clearTimeout(timeout);
+            resolve({ ok: false, cachedCount: 0, totalCount: 0 });
+          });
+        } catch (e) {
+          resolve({ ok: false, cachedCount: 0, totalCount: 0 });
+        }
+      });
+    },
+
+    prepareAppForOfflineExam: async function (btnEl) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (typeof showToast === 'function') {
+          showToast('⚠️ Você está sem internet agora. Conecte-se antes de sair para baixar provas e alunos.', 'warning', 4500);
+        }
+        return null;
+      }
+
+      if (window.TKST_AUTH && window.TKST_AUTH.isManualOfflineExamMode && window.TKST_AUTH.isManualOfflineExamMode()) {
+        window.TKST_AUTH.setOfflineExamModeEnabled(false);
+      }
+
+      const origHtml = btnEl ? btnEl.innerHTML : '';
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Baixando tudo...</span>';
+      }
+
+      try {
+        const dojobookPullPromise = fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' })
+          .then(r => r.ok ? r.json() : null)
+          .then(freshData => {
+            if (freshData && typeof freshData === 'object') {
+              const enriched = { ...freshData, _fetchedAt: Date.now() };
+              dojobookCandidatesCache = enriched;
+              lastDojobookFetchTs = enriched._fetchedAt;
+              try { localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(enriched)); } catch (e) { }
+            }
+            return freshData;
+          })
+          .catch(() => null);
+
+        const [swRes] = await Promise.all([
+          this._requestSwOfflinePrecache(),
+          window.TKST_AUTH && window.TKST_AUTH.syncAllGeneratedExams ? window.TKST_AUTH.syncAllGeneratedExams().catch(() => null) : Promise.resolve(null),
+          window.TKST_AUTH && window.TKST_AUTH.pullFromCloud ? window.TKST_AUTH.pullFromCloud(true).catch(() => null) : Promise.resolve(null),
+          window.TKST_AUTH && window.TKST_AUTH.pullQuizBankFromCloud ? window.TKST_AUTH.pullQuizBankFromCloud().catch(() => null) : Promise.resolve(null),
+          window.TKST_AUTH && window.TKST_AUTH.pullCorrectedExamsFromCloud ? window.TKST_AUTH.pullCorrectedExamsFromCloud().catch(() => null) : Promise.resolve(null),
+          dojobookPullPromise
+        ]);
+
+        let examsCount = 0;
+        try {
+          examsCount = Object.keys(JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}')).length;
+        } catch (e) { }
+        const studentsCount = (window.TKST_AUTH && window.TKST_AUTH.getAllStudents) ? window.TKST_AUTH.getAllStudents().length : 0;
+        const dojobookCount = (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos)) ? dojobookCandidatesCache.alunos.length : 0;
+        const swCachedCount = (swRes && swRes.cachedCount) || 0;
+        const swTotalCount = (swRes && swRes.totalCount) || 0;
+
+        const meta = {
+          preparedAt: new Date().toISOString(),
+          examsCount,
+          studentsCount,
+          dojobookCount,
+          swCachedCount,
+          swTotalCount
+        };
+        try {
+          localStorage.setItem('tkst_offline_exam_prep_meta_v1', JSON.stringify(meta));
+        } catch (e) { }
+
+        this.renderOmrRecentExams();
+        this.populateOmrStudentsList(null, null);
+        this.updateOmrOfflineControlBar();
+        if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+          renderAdminMaster();
+        }
+
+        if (typeof showToast === 'function') {
+          showToast(`✅ Pronto para Exame Offline! ${examsCount} prova(s), ${dojobookCount} aluno(s) DojôBook e ${swCachedCount} arquivos em cache.`, 'success', 5000);
+        }
+        return meta;
+      } catch (err) {
+        if (typeof showToast === 'function') {
+          showToast('⚠️ Falha parcial ao preparar dados offline. Tente novamente com Wi-Fi estável.', 'warning', 4500);
+        }
+        return null;
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    },
+
+    flushPendingExamCorrections: async function (showFeedback = false) {
+      if (omrPendingSyncInProgress) {
+        const cur = (window.TKST_AUTH && window.TKST_AUTH.getPendingExamCorrections) ? window.TKST_AUTH.getPendingExamCorrections().length : 0;
+        return { synced: 0, remaining: cur };
+      }
+
+      const auth = window.TKST_AUTH;
+      if (!auth || typeof auth.getPendingExamCorrections !== 'function') {
+        return { synced: 0, remaining: 0 };
+      }
+
+      const isOffline = Boolean(auth.isOfflineExamModeEnabled && auth.isOfflineExamModeEnabled());
+      const initialQueue = auth.getPendingExamCorrections();
+      if (isOffline) {
+        if (showFeedback && initialQueue.length > 0 && typeof showToast === 'function') {
+          const msg = (auth.isManualOfflineExamMode && auth.isManualOfflineExamMode())
+            ? '✈️ Desative o "Modo Sem Internet" para enviar as correções pendentes.'
+            : '📡 Aguardando conexão com a internet para enviar as correções pendentes.';
+          showToast(msg, 'warning', 3800);
+        }
+        return { synced: 0, remaining: initialQueue.length };
+      }
+
+      omrPendingSyncInProgress = true;
+      try {
+        if (typeof auth.flushPendingQuizSubmissions === 'function') {
+          auth.flushPendingQuizSubmissions(Boolean(showFeedback)).catch(() => {});
+        }
+
+        if (initialQueue.length === 0) {
+          this.updateOmrOfflineControlBar();
+          return { synced: 0, remaining: 0 };
+        }
+
+        if (initialQueue.some(item => item.needsDojobook) && typeof this.fetchDojobookCandidatesBackground === 'function') {
+          await this.fetchDojobookCandidatesBackground().catch(() => null);
+        }
+
+        let syncedItems = 0;
+        for (const item of initialQueue) {
+          if (!item || !item.id) continue;
+          let fbOkNow = !item.needsFirebase;
+          let dojoOkNow = !item.needsDojobook;
+
+          if (item.needsFirebase && item.correctedRecord && typeof auth.syncCorrectedExamRecordToFirebase === 'function') {
+            const fbRes = await auth.syncCorrectedExamRecordToFirebase(item.correctedRecord, 6500);
+            if (fbRes && fbRes.ok) {
+              auth.markPendingExamCorrectionPartSynced(item.id, 'firebase');
+              fbOkNow = true;
+            } else {
+              auth.updatePendingExamCorrectionError(item.id, `Firebase HTTP ${(fbRes && fbRes.status) || 'erro'}`);
+            }
+          }
+
+          if (item.needsDojobook && item.dojobookPayload && typeof this.pushGradeToDojobook === 'function') {
+            const dRes = await this.pushGradeToDojobook({ ...item.dojobookPayload, silent: true }).catch(() => ({ success: false }));
+            if (dRes && dRes.success) {
+              auth.markPendingExamCorrectionPartSynced(item.id, 'dojobook');
+              dojoOkNow = true;
+            } else {
+              const reasonTxt = (dRes && dRes.reason === 'not_found')
+                ? 'Aluno não encontrado no DojôBook'
+                : `DojôBook ${(dRes && dRes.status) || 'indisponível'}`;
+              auth.updatePendingExamCorrectionError(item.id, reasonTxt);
+            }
+          }
+
+          if (fbOkNow && dojoOkNow) {
+            syncedItems += 1;
+          }
+        }
+
+        const remaining = auth.getPendingExamCorrections().length;
+        this.updateOmrOfflineControlBar();
+
+        const correctedModal = document.getElementById('correctedExamsModal');
+        if (correctedModal && correctedModal.classList.contains('active') && typeof this.renderCorrectedExamsModalContent === 'function') {
+          this.renderCorrectedExamsModalContent(false);
+        }
+        if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+          renderAdminMaster();
+        }
+
+        if ((showFeedback || syncedItems > 0) && typeof showToast === 'function') {
+          if (syncedItems > 0 && remaining === 0) {
+            showToast(`☁️ ${syncedItems} correção(ões) enviada(s) com sucesso para o DojôBook e Nuvem!`, 'success', 4500);
+          } else if (syncedItems > 0 && remaining > 0) {
+            showToast(`☁️ ${syncedItems} correção(ões) sincronizada(s). Ainda resta(m) ${remaining} pendente(s).`, 'warning', 4500);
+          } else if (showFeedback && remaining > 0) {
+            showToast(`⚠️ Ainda há ${remaining} correção(ões) pendente(s) na fila. Verifique a conexão e tente novamente.`, 'warning', 4500);
+          }
+        }
+
+        return { synced: syncedItems, remaining };
+      } finally {
+        omrPendingSyncInProgress = false;
+      }
     }
   };
 
@@ -24988,6 +25491,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   let omrManualAnswers = [null, null, null, null, null, null, null, null, null, null];
   let omrCurrentPhase = 1;
   let omrCurrentIdentifiedExam = null;
+  let omrPendingSyncInProgress = false;
 
   // Helper para parar imediatamente qualquer áudio / vídeo em execução dentro de modais
   function stopModalMedia(modalElement) {
@@ -25362,12 +25866,39 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   window.addEventListener('offline', () => {
     const offBanner = document.getElementById('quizOfflineBanner');
     if (offBanner) offBanner.style.display = 'flex';
+    if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
+      window.TKST_APP.updateOmrOfflineControlBar();
+    }
+    if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+      renderAdminMaster();
+    }
   });
 
   window.addEventListener('online', () => {
     const offBanner = document.getElementById('quizOfflineBanner');
     if (offBanner) offBanner.style.display = 'none';
+    if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
+      window.TKST_APP.updateOmrOfflineControlBar();
+    }
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.flushPendingQuizSubmissions === 'function') {
+      window.TKST_AUTH.flushPendingQuizSubmissions(true).catch(() => {});
+    }
+    if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function') {
+      setTimeout(() => window.TKST_APP.flushPendingExamCorrections(true), 800);
+    }
     checkAppVersionUpdate(false);
+  });
+
+  window.addEventListener('tkst_pending_exam_corrections_changed', () => {
+    if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
+      window.TKST_APP.updateOmrOfflineControlBar();
+    }
+  });
+
+  window.addEventListener('tkst_offline_exam_mode_changed', () => {
+    if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
+      window.TKST_APP.updateOmrOfflineControlBar();
+    }
   });
 
   // Pausa o slide, gerencia tolerância do cronômetro do simulado e economiza bateria/CPU ao bloquear a tela
@@ -25397,6 +25928,9 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     }
 
     checkAppVersionUpdate(false);
+    if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function' && window.TKST_AUTH && !(window.TKST_AUTH.isOfflineExamModeEnabled && window.TKST_AUTH.isOfflineExamModeEnabled())) {
+      window.TKST_APP.flushPendingExamCorrections(false);
+    }
 
     if (currentTab === 'dashboard') {
       if (typeof setHomeSlidePause === 'function') setHomeSlidePause(false);
@@ -25447,6 +25981,13 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
   // Start
   init();
+  setTimeout(() => {
+    try {
+      if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function') {
+        window.TKST_APP.flushPendingExamCorrections(true);
+      }
+    } catch (e) { }
+  }, 3500);
 }
 
 window.bootTkstApp = bootTkstApp;

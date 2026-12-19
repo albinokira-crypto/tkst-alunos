@@ -30,6 +30,8 @@
   const STORAGE_KEY_DELETED_CORRECTED = 'tkst_deleted_corrected_exam_ids';
   const STORAGE_KEY_ROLES = 'tkst_student_roles_v1';
   const STORAGE_KEY_PENDING_QUIZ_SUBS = 'tkst_pending_quiz_submissions_v1';
+  const STORAGE_KEY_PENDING_EXAM_CORRECTIONS = 'tkst_pending_exam_corrections_v1';
+  const STORAGE_KEY_OFFLINE_EXAM_MODE = 'tkst_offline_exam_mode_v1';
   const STORAGE_KEY_MISTAKES_PREFIX = 'tkst_quiz_mistakes_v1_';
   const CORRECTED_EXAMS_MIN_TS = new Date('2026-11-27T21:23:00.000Z').getTime();
   const AUTH_VERSION_KEY = 'tkst_auth_v3_nick';
@@ -2098,7 +2100,7 @@
     if (_flushingPendingQuizSubs) return { synced: 0, remaining: getPendingQuizSubmissions().length };
     const pending = getPendingQuizSubmissions();
     if (pending.length === 0) return { synced: 0, remaining: 0 };
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (isOfflineExamModeEnabled()) {
       return { synced: 0, remaining: pending.length };
     }
 
@@ -2139,6 +2141,159 @@
       return { synced: 0, remaining: getPendingQuizSubmissions().length };
     } finally {
       _flushingPendingQuizSubs = false;
+    }
+  }
+
+  // =========================================================================
+  // MODO OFFLINE DE EXAMES & FILA PERSISTENTE DE CORRECOES (FIREBASE + DOJOBOOK)
+  // =========================================================================
+  function isManualOfflineExamMode() {
+    try {
+      return localStorage.getItem(STORAGE_KEY_OFFLINE_EXAM_MODE) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isOfflineExamModeEnabled() {
+    const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    return netOffline || isManualOfflineExamMode();
+  }
+
+  function setOfflineExamModeEnabled(enabled) {
+    const flag = Boolean(enabled);
+    try {
+      if (flag) {
+        localStorage.setItem(STORAGE_KEY_OFFLINE_EXAM_MODE, '1');
+      } else {
+        localStorage.removeItem(STORAGE_KEY_OFFLINE_EXAM_MODE);
+      }
+    } catch (e) {}
+    const effective = isOfflineExamModeEnabled();
+    try {
+      window.dispatchEvent(new CustomEvent('tkst_offline_exam_mode_changed', {
+        detail: { manual: flag, effective }
+      }));
+    } catch (e) {}
+    if (!effective) {
+      setTimeout(() => {
+        flushPendingQuizSubmissions(true).catch(() => {});
+      }, 200);
+    }
+    return effective;
+  }
+
+  function getPendingExamCorrections() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_PENDING_EXAM_CORRECTIONS) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(j => j && j.id && (j.needsFirebase || j.needsDojobook)) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function savePendingExamCorrections(list) {
+    const clean = Array.isArray(list)
+      ? list.filter(j => j && j.id && (j.needsFirebase || j.needsDojobook)).slice(0, 120)
+      : [];
+    try {
+      if (clean.length === 0) {
+        localStorage.removeItem(STORAGE_KEY_PENDING_EXAM_CORRECTIONS);
+      } else {
+        safeLocalStorageSet(STORAGE_KEY_PENDING_EXAM_CORRECTIONS, JSON.stringify(clean));
+      }
+    } catch (e) {}
+    try {
+      window.dispatchEvent(new CustomEvent('tkst_pending_exam_corrections_changed', {
+        detail: { count: clean.length }
+      }));
+    } catch (e) {}
+    return clean;
+  }
+
+  function enqueuePendingExamCorrection(job) {
+    if (!job || !job.id) return getPendingExamCorrections();
+    const jobId = String(job.id);
+    const existing = getPendingExamCorrections();
+    const prev = existing.find(j => String(j.id) === jobId);
+    const nextJob = {
+      id: jobId,
+      createdAt: (prev && prev.createdAt) || job.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      needsFirebase: job.needsFirebase !== undefined ? Boolean(job.needsFirebase) : Boolean(prev && prev.needsFirebase),
+      needsDojobook: job.needsDojobook !== undefined ? Boolean(job.needsDojobook) : Boolean(prev && prev.needsDojobook),
+      correctedRecord: job.correctedRecord || (prev && prev.correctedRecord) || null,
+      dojobookPayload: job.dojobookPayload || (prev && prev.dojobookPayload) || null,
+      lastError: job.lastError || ''
+    };
+    const rest = existing.filter(j => String(j.id) !== jobId);
+    if (nextJob.needsFirebase || nextJob.needsDojobook) {
+      rest.unshift(nextJob);
+    }
+    return savePendingExamCorrections(rest);
+  }
+
+  function markPendingExamCorrectionPartSynced(id, part) {
+    if (!id) return getPendingExamCorrections().length;
+    const targetId = String(id);
+    const queue = getPendingExamCorrections();
+    const updated = [];
+    queue.forEach(item => {
+      if (String(item.id) !== targetId) {
+        updated.push(item);
+        return;
+      }
+      if (part === 'all') return;
+      const copy = { ...item };
+      if (part === 'firebase') copy.needsFirebase = false;
+      if (part === 'dojobook') copy.needsDojobook = false;
+      copy.updatedAt = new Date().toISOString();
+      if (copy.needsFirebase || copy.needsDojobook) {
+        updated.push(copy);
+      }
+    });
+    return savePendingExamCorrections(updated).length;
+  }
+
+  function updatePendingExamCorrectionError(id, errText) {
+    if (!id) return;
+    const targetId = String(id);
+    const queue = getPendingExamCorrections();
+    const updated = queue.map(item => {
+      if (String(item.id) !== targetId) return item;
+      return { ...item, lastError: String(errText || '').slice(0, 180), updatedAt: new Date().toISOString() };
+    });
+    savePendingExamCorrections(updated);
+  }
+
+  async function syncCorrectedExamRecordToFirebase(lightweight, timeoutMs = 5500) {
+    if (!lightweight || !lightweight.id) return { ok: false, status: 0 };
+    if (isOfflineExamModeEnabled()) return { ok: false, status: 0, offline: true };
+    const fbUrl = getEffectiveFirebaseUrl();
+    if (!fbUrl) return { ok: false, status: 0 };
+
+    const recordId = String(lightweight.id);
+    const fbHeaders = getClientAuthHeaders();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    try {
+      fetch(`${fbUrl}/corrected_exams_deleted/${encodeURIComponent(recordId)}.json`, {
+        method: 'DELETE',
+        headers: fbHeaders
+      }).catch(() => {});
+
+      const res = await fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
+        method: 'PUT',
+        headers: fbHeaders,
+        body: JSON.stringify(lightweight),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (timer) clearTimeout(timer);
+      return { ok: res.ok, status: res.status };
+    } catch (e) {
+      if (timer) clearTimeout(timer);
+      return { ok: false, status: 0, offline: true };
     }
   }
 
@@ -5708,7 +5863,9 @@
             allStudents[studentIndex] = std;
             localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(allStudents));
             const deletedStudentIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
-            pushStudentsToServer(allStudents, deletedStudentIds);
+            if (!isOfflineExamModeEnabled()) {
+              pushStudentsToServer(allStudents, deletedStudentIds);
+            }
           }
         } catch(e) {}
       }
@@ -5757,8 +5914,10 @@
 
       const deletedQuizSubIds = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED_QUIZ_SUBS)) || [];
       enqueuePendingQuizSubmission(submission);
-      broadcastQuizSubmission(submission);
-      flushPendingQuizSubmissions(false).catch(() => {});
+      if (!isOfflineExamModeEnabled()) {
+        broadcastQuizSubmission(submission);
+        flushPendingQuizSubmissions(false).catch(() => {});
+      }
       return submission;
     },
 
@@ -7677,6 +7836,7 @@
         if (cleanId && cleanId !== baseCode) keyMap[cleanId] = record;
         if (record.examId && record.examId !== baseCode && record.examId !== cleanId) keyMap[record.examId] = record;
         cacheGeneratedExamsMap(keyMap);
+        if (isOfflineExamModeEnabled()) return;
 
         // 1. Transmissão instantânea ultra-leve via NTFY (< 400 bytes, sem lista de questões)
         const { questions: _omitQ, ...ntfyRecord } = record;
@@ -7733,6 +7893,10 @@
         try {
           localExams = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}') || {};
         } catch(e) {}
+
+        if (isOfflineExamModeEnabled()) {
+          return Object.keys(localExams).length > 0 ? cacheGeneratedExamsMap(localExams) : null;
+        }
 
         // 1. Baixa provas geradas diretamente do Firebase RTDB
         let cloudExams = await fetchFirebaseJsonWithTimeout('sync_state/generated_exams.json', 5000);
@@ -7791,6 +7955,7 @@
       // 1. Verifica cache local (retorna imediatamente apenas se já tiver aluno + questões completas)
       let bestExam = this.getGeneratedExam(baseCode) || this.getGeneratedExam(clean) || null;
       if (hasExamFullDetails(bestExam)) return bestExam;
+      if (isOfflineExamModeEnabled()) return bestExam;
 
       // 1.5 Busca direta no Firebase RTDB (individual leve primeiro, depois mapa completo)
       if (baseCode) {
@@ -7949,10 +8114,20 @@
     },
     initFirebaseRealtimeStream: initFirebaseRealtimeStream,
 
+    isManualOfflineExamMode: isManualOfflineExamMode,
+    setOfflineExamModeEnabled: setOfflineExamModeEnabled,
+    isOfflineExamModeEnabled: isOfflineExamModeEnabled,
+    getPendingExamCorrections: getPendingExamCorrections,
+    enqueuePendingExamCorrection: enqueuePendingExamCorrection,
+    markPendingExamCorrectionPartSynced: markPendingExamCorrectionPartSynced,
+    updatePendingExamCorrectionError: updatePendingExamCorrectionError,
+    syncCorrectedExamRecordToFirebase: syncCorrectedExamRecordToFirebase,
+    flushPendingQuizSubmissions: flushPendingQuizSubmissions,
+
     // =========================================================================
     // PROVAS CORRIGIDAS POR EXAME & ASSINATURA DO ADMIN (ULTRA-LEVE / LAZY LOAD)
     // =========================================================================
-    saveCorrectedExam: function(record) {
+    saveCorrectedExam: function(record, options) {
       if (!record || typeof record !== 'object') return null;
       try {
         const cleanCode = String(record.examCode || '').replace(/^#/, '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10);
@@ -8004,22 +8179,10 @@
         store[recordId] = lightweight;
         safeLocalStorageSet(STORAGE_KEY_CORRECTED_EXAMS, JSON.stringify(store));
 
-        const fbUrl = getEffectiveFirebaseUrl();
-        let cloudPromise = Promise.resolve({ ok: false, status: 0 });
-        if (fbUrl) {
-          const fbHeaders = getClientAuthHeaders();
-          fetch(`${fbUrl}/corrected_exams_deleted/${encodeURIComponent(recordId)}.json`, {
-            method: 'DELETE',
-            headers: fbHeaders
-          }).catch(() => {});
-          cloudPromise = fetch(`${fbUrl}/corrected_exams/${encodeURIComponent(recordId)}.json`, {
-            method: 'PUT',
-            headers: fbHeaders,
-            body: JSON.stringify(lightweight)
-          })
-            .then(res => ({ ok: res.ok, status: res.status }))
-            .catch(() => ({ ok: false, status: 0 }));
-        }
+        const skipCloud = (options && options.skipCloud) || isOfflineExamModeEnabled();
+        const cloudPromise = skipCloud
+          ? Promise.resolve({ ok: false, status: 0, offline: true })
+          : syncCorrectedExamRecordToFirebase(lightweight, 5500);
         try {
           Object.defineProperty(lightweight, '_cloudPromise', { value: cloudPromise, enumerable: false });
         } catch(e) {}
@@ -8187,6 +8350,7 @@
 
     pullCorrectedExamsFromCloud: async function() {
       try {
+        if (isOfflineExamModeEnabled()) return [];
         const fbUrl = getEffectiveFirebaseUrl();
         if (fbUrl) {
           let deletedIds = [];
@@ -8355,6 +8519,7 @@
   // Monitor em tempo real via Firebase polling leve a cada 12 segundos
   setInterval(() => {
     try {
+      if (isOfflineExamModeEnabled()) return;
       const fbUrl = getEffectiveFirebaseUrl();
       if (fbUrl) {
         fetch(fbUrl + '/quiz_bank/sync_meta.json', { cache: 'no-store' })
@@ -8389,6 +8554,7 @@
   // Background Heartbeat Engine (Executa discretamente a cada 45s apenas em background)
   setInterval(() => {
     try {
+      if (isOfflineExamModeEnabled()) return;
       if (window.TKST_AUTH && window.TKST_AUTH.getCurrentUser()) {
         window.TKST_AUTH.recordHeartbeat();
       }
@@ -8398,6 +8564,7 @@
   // Sincronização automática em segundo plano no startup (PC <-> Celular para provas geradas)
   setTimeout(() => {
     try {
+      if (isOfflineExamModeEnabled()) return;
       flushPendingQuizSubmissions(true).catch(() => {});
       if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
         window.TKST_AUTH.syncAllGeneratedExams();
