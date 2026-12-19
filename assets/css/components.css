@@ -314,6 +314,63 @@ body.login-view-active .content-body {
   margin-top: 2px;
 }
 
+.hero-rank-meta .hero-next-exam {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hero-rank-meta .hero-next-exam-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: #E2E8F0;
+  line-height: 1.3;
+}
+
+.hero-rank-meta .hero-next-exam-main i {
+  color: var(--accent-gold);
+  font-size: 0.74rem;
+}
+
+.hero-rank-meta .hero-next-exam-time {
+  color: var(--accent-gold);
+  font-weight: 700;
+}
+
+.hero-rank-meta .hero-next-exam-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.71rem;
+  color: #94A3B8;
+  line-height: 1.25;
+}
+
+.hero-rank-meta .hero-exam-pill.apto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #34D399;
+  font-weight: 700;
+  font-size: 0.68rem;
+}
+
+.hero-rank-meta .hero-next-exam.is-loading {
+  color: #94A3B8;
+  font-size: 0.73rem;
+}
+
 /* Progress Section in Hero */
 .belt-progress-bar-container {
   margin-top: 24px;
@@ -3975,6 +4032,14 @@ body.login-view-active .content-body {
 
   .hero-rank-meta .rank-name {
     font-size: 0.95rem !important;
+  }
+
+  .hero-rank-meta .hero-next-exam-main {
+    font-size: 0.73rem !important;
+  }
+
+  .hero-rank-meta .hero-next-exam-meta {
+    font-size: 0.67rem !important;
   }
 
   .belt-progress-meta {

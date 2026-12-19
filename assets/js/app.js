@@ -112,6 +112,9 @@ function bootTkstApp() {
     }
   } catch (e) { }
   let dojobookCandidatesCache = null; // Cache de alunos e candidatos do DojôBook
+  let lastDojobookFetchTs = 0;
+  let dojobookFetchPromise = null;
+  let lastAdminDojobookSyncSig = '';
   let quizModalTempImage = '';
 
   // Camera Exam Scanner State removido permanentemente
@@ -168,8 +171,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.75';
-  const APP_BUILD_NUMBER = 375;
+  const APP_DISPLAY_VERSION = 'V-3.76';
+  const APP_BUILD_NUMBER = 376;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -1976,6 +1979,358 @@ function bootTkstApp() {
         scheduleRerender(() => renderMedia());
       }
     });
+  }
+
+  const DOJOBOOK_NAME_CONNECTORS = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+
+  function normalizeDojobookText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function getSignificantNameTokens(str) {
+    return normalizeDojobookText(str)
+      .split(' ')
+      .filter(t => t && !DOJOBOOK_NAME_CONNECTORS.has(t));
+  }
+
+  function parseDojobookDanNumber(texto) {
+    if (!texto) return null;
+    const raw = String(texto);
+    const m = raw.match(/(\d+)\s*[º°ªo]?\s*dan\b/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 10) return n;
+    }
+    const low = raw.toLowerCase();
+    if (low.includes('godan')) return 5;
+    if (low.includes('yondan')) return 4;
+    if (low.includes('sandan')) return 3;
+    if (low.includes('nidan')) return 2;
+    if (low.includes('shodan')) return 1;
+    return null;
+  }
+
+  function mapDojobookRankToTkst(dbStudent) {
+    if (!dbStudent || typeof dbStudent !== 'object') return null;
+    const grad = String(dbStudent.graduacao_atual || '').trim();
+    const gradLow = normalizeDojobookText(grad);
+    const kd = String(dbStudent.kyu_dan_atual || '').trim();
+    const reg = String(dbStudent.graduacao_registro || '').trim();
+
+    const danNum =
+      parseDojobookDanNumber(reg) ||
+      parseDojobookDanNumber(kd) ||
+      parseDojobookDanNumber(grad);
+
+    if (gradLow === 'preta' || (danNum !== null && danNum >= 1)) {
+      const n = danNum || 1;
+      const danMap = {
+        1: 'Faixa Preta (Shodan - 1º Dan)',
+        2: 'Faixa Preta (Nidan - 2º Dan)',
+        3: 'Faixa Preta (Sandan - 3º Dan)',
+        4: 'Faixa Preta (Yondan - 4º Dan)',
+        5: 'Faixa Preta (Godan - 5º Dan)'
+      };
+      return {
+        currentBelt: danMap[n] || `Faixa Preta (${n}º Dan)`,
+        currentKyu: 0,
+        targetBelt: 'Faixa Preta'
+      };
+    }
+
+    const kyuMap = [
+      { key: 'marrom', kyuTest: /1\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Marrom (1º Kyu)', currentKyu: 1, targetBelt: 'Faixa Preta' },
+      { key: 'roxa', kyuTest: /2\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Roxa (2º Kyu)', currentKyu: 2, targetBelt: 'Faixa Marrom (1º Kyu)' },
+      { key: 'verde', kyuTest: /3\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Verde (3º Kyu)', currentKyu: 3, targetBelt: 'Faixa Roxa (2º Kyu)' },
+      { key: 'laranja', kyuTest: /4\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Laranja (4º Kyu)', currentKyu: 4, targetBelt: 'Faixa Verde (3º Kyu)' },
+      { key: 'vermelha', kyuTest: /5\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Vermelha (5º Kyu)', currentKyu: 5, targetBelt: 'Faixa Laranja (4º Kyu)' },
+      { key: 'amarela', kyuTest: /6\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Amarela (6º Kyu)', currentKyu: 6, targetBelt: 'Faixa Vermelha (5º Kyu)' },
+      { key: 'branca', kyuTest: /(7|8|9|10)\s*[º°ªo]?\s*kyu/i, currentBelt: 'Faixa Branca (7º Kyu)', currentKyu: 7, targetBelt: 'Faixa Amarela (6º Kyu)' }
+    ];
+
+    for (const item of kyuMap) {
+      if (gradLow.includes(item.key)) {
+        return {
+          currentBelt: item.currentBelt,
+          currentKyu: item.currentKyu,
+          targetBelt: item.targetBelt
+        };
+      }
+    }
+    for (const item of kyuMap) {
+      if (item.kyuTest.test(kd)) {
+        return {
+          currentBelt: item.currentBelt,
+          currentKyu: item.currentKyu,
+          targetBelt: item.targetBelt
+        };
+      }
+    }
+    return null;
+  }
+
+  function findDojobookMatchForStudent(student, dData) {
+    const alunos = dData && Array.isArray(dData.alunos) ? dData.alunos : [];
+    if (!student || !alunos.length) return null;
+    if (student.dojobookId === '__none__') return { aluno: null, matchType: 'disabled' };
+
+    if (student.dojobookId) {
+      const manualMatch = alunos.find(a => a && a.id === student.dojobookId);
+      if (manualMatch) return { aluno: manualMatch, matchType: 'manual' };
+    }
+
+    const stuCod = normalizeDojobookText(student.dojobookCod || student.cod || '');
+    if (stuCod) {
+      const codMatch = alunos.find(a => a && a.cod && normalizeDojobookText(a.cod) === stuCod);
+      if (codMatch) return { aluno: codMatch, matchType: 'cod' };
+    }
+
+    const uname = String(student.username || '').trim().toLowerCase();
+    if (uname === 'irons365') {
+      const masterAluno = alunos.find(a => a && normalizeDojobookText(a.nome) === 'diego de brito albino');
+      if (masterAluno) return { aluno: masterAluno, matchType: 'auto' };
+    }
+
+    const stuNorm = normalizeDojobookText(student.name);
+    if (!stuNorm) return null;
+
+    const exactMatches = alunos.filter(a => a && normalizeDojobookText(a.nome) === stuNorm);
+    if (exactMatches.length === 1) return { aluno: exactMatches[0], matchType: 'auto' };
+    if (exactMatches.length > 1) {
+      const activeExact = exactMatches.filter(a => a.ativo !== false);
+      if (activeExact.length === 1) return { aluno: activeExact[0], matchType: 'auto' };
+      return { aluno: activeExact[0] || exactMatches[0], matchType: 'auto' };
+    }
+
+    const tokens = getSignificantNameTokens(student.name);
+    if (tokens.length >= 2) {
+      const cand = alunos.filter(a => {
+        if (!a || !a.nome) return false;
+        const at = getSignificantNameTokens(a.nome);
+        if (!at.length || at[0] !== tokens[0]) return false;
+        const exactSet = tokens.every(x =>
+          at.some(y => y === x || (x.length === 1 && y.startsWith(x)) || (y.length === 1 && x.startsWith(y)))
+        );
+        if (exactSet) return true;
+        const shared = tokens.filter(x => x.length > 1 && at.includes(x));
+        return shared.length >= 2 && (tokens.length === 2 || shared.length >= Math.min(tokens.length, at.length) - 1);
+      });
+      if (cand.length === 1) return { aluno: cand[0], matchType: 'auto' };
+      const activeCand = cand.filter(a => a.ativo !== false);
+      if (activeCand.length === 1) return { aluno: activeCand[0], matchType: 'auto' };
+    }
+
+    return null;
+  }
+
+  function formatIsoDateBr(iso) {
+    if (!iso) return '';
+    const clean = String(iso).split('T')[0].trim();
+    const parts = clean.split('-');
+    if (parts.length !== 3) return clean;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function getTodayBrasiliaPartsClient() {
+    try {
+      const s = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date());
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+    } catch (e) {}
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
+  }
+
+  function computeClientCountdownToIso(alvoIso) {
+    if (!alvoIso) return null;
+    const m = String(alvoIso).split('T')[0].trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const to = { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+    const from = getTodayBrasiliaPartsClient();
+
+    const cmp = (a, b) => (a.year !== b.year ? a.year - b.year : (a.month !== b.month ? a.month - b.month : a.day - b.day));
+    const cmpVal = cmp(from, to);
+    if (cmpVal > 0) return { stale: true };
+    if (cmpVal === 0) return { stale: false, meses: 0, dias: 0, textoFalta: 'É hoje!' };
+
+    const dim = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    let meses = (to.year - from.year) * 12 + (to.month - from.month);
+    const makeAnchor = (offset) => {
+      const abs = from.year * 12 + (from.month - 1) + offset;
+      const y = Math.floor(abs / 12);
+      const mo = (abs % 12) + 1;
+      return { year: y, month: mo, day: Math.min(from.day, dim(y, mo)) };
+    };
+    if (cmp(makeAnchor(meses), to) > 0) meses -= 1;
+    const anchor = makeAnchor(meses);
+    const dias = Math.max(0, Math.round((Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(anchor.year, anchor.month - 1, anchor.day)) / 86400000));
+
+    const anos = Math.floor(meses / 12);
+    const mesesRest = meses % 12;
+    const partes = [];
+    if (anos > 0) partes.push(`${anos} ${anos === 1 ? 'ano' : 'anos'}`);
+    if (mesesRest > 0) partes.push(`${mesesRest} ${mesesRest === 1 ? 'mês' : 'meses'}`);
+    if (dias > 0) partes.push(`${dias} ${dias === 1 ? 'dia' : 'dias'}`);
+
+    let corpo = partes[0] || '';
+    if (partes.length === 2) corpo = `${partes[0]} e ${partes[1]}`;
+    else if (partes.length > 2) corpo = `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
+    const verbo = meses === 0 && dias === 1 ? 'Falta' : 'Faltam';
+
+    return {
+      stale: false,
+      meses,
+      dias,
+      textoFalta: `${verbo} ${corpo}`
+    };
+  }
+
+  function getCachedDojobookData() {
+    if (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos) && dojobookCandidatesCache.alunos.length > 0) {
+      return dojobookCandidatesCache;
+    }
+    try {
+      const cached = localStorage.getItem('tkst_dojobook_candidates_cache');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && Array.isArray(parsed.alunos) && parsed.alunos.length > 0) {
+          dojobookCandidatesCache = parsed;
+          return dojobookCandidatesCache;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function syncUserWithDojobookCache(user, dDataOverride) {
+    const dData = dDataOverride || getCachedDojobookData();
+    if (!user || !dData || !Array.isArray(dData.alunos) || dData.alunos.length === 0) {
+      return { hasData: false, changedBelt: false, match: null, needsRefresh: true };
+    }
+
+    const match = findDojobookMatchForStudent(user, dData);
+    if (!match || !match.aluno || match.matchType === 'disabled') {
+      return { hasData: true, changedBelt: false, match, needsRefresh: false };
+    }
+
+    let changedBelt = false;
+    const mapped = mapDojobookRankToTkst(match.aluno);
+    if (mapped && window.TKST_AUTH && typeof window.TKST_AUTH.applyDojobookSyncForCurrentUser === 'function') {
+      const res = window.TKST_AUTH.applyDojobookSyncForCurrentUser(mapped);
+      changedBelt = Boolean(res && res.changedBelt);
+    }
+
+    const prox = match.aluno.proximo_exame || null;
+    const live = prox && prox.alvoData ? computeClientCountdownToIso(prox.alvoData) : null;
+    const needsRefresh = !prox || (live && live.stale);
+
+    return {
+      hasData: true,
+      changedBelt,
+      match,
+      dbAluno: match.aluno,
+      proximoExame: prox,
+      liveCountdown: live,
+      needsRefresh
+    };
+  }
+
+  function syncAdminStudentsWithDojobook(dData) {
+    if (!window.TKST_AUTH || !window.TKST_AUTH.isAdmin() || typeof window.TKST_AUTH.syncStudentsBeltsFromDojobook !== 'function') {
+      return 0;
+    }
+    if (!dData || !Array.isArray(dData.alunos) || dData.alunos.length === 0) return 0;
+
+    const students = window.TKST_AUTH.getAllStudents();
+    const patches = [];
+    students.forEach(s => {
+      if (!s) return;
+      const m = findDojobookMatchForStudent(s, dData);
+      if (!m || !m.aluno || m.matchType === 'disabled') return;
+      const mapped = mapDojobookRankToTkst(m.aluno);
+      if (!mapped) return;
+      patches.push({
+        studentId: s.id,
+        currentBelt: mapped.currentBelt,
+        currentKyu: mapped.currentKyu,
+        targetBelt: mapped.targetBelt
+      });
+    });
+
+    if (patches.length === 0) return 0;
+    const sig = patches.map(p => `${p.studentId}:${p.currentBelt}`).join('|');
+    if (sig === lastAdminDojobookSyncSig) return 0;
+    lastAdminDojobookSyncSig = sig;
+    const res = window.TKST_AUTH.syncStudentsBeltsFromDojobook(patches);
+    return (res && res.updatedCount) || 0;
+  }
+
+  function buildHeroNextExamHtml(dojobookSync) {
+    if (!dojobookSync || !dojobookSync.hasData) {
+      return `
+        <div class="hero-next-exam is-loading">
+          <span><i class="fas fa-sync-alt fa-spin" style="color: var(--accent-gold); margin-right: 5px;"></i> Sincronizando previsão de exame com o DojôBook...</span>
+        </div>
+      `;
+    }
+
+    const dbAluno = dojobookSync.dbAluno;
+    const prox = dojobookSync.proximoExame;
+    if (!dbAluno || !prox || !prox.alvoMesAno) {
+      return '';
+    }
+
+    const live = dojobookSync.liveCountdown;
+    const textoFalta = live && !live.stale && live.textoFalta ? live.textoFalta : prox.textoFalta;
+    const ultimoBr = prox.ultimoExame ? formatIsoDateBr(prox.ultimoExame) : '';
+
+    return `
+      <div class="hero-next-exam">
+        <div class="hero-next-exam-main">
+          <i class="fas fa-hourglass-half"></i>
+          <span>Próx. Exame (<strong>${escapeHtml(prox.alvoMesAno)}</strong>): <strong class="hero-next-exam-time">${escapeHtml(textoFalta)}</strong></span>
+        </div>
+        <div class="hero-next-exam-meta">
+          ${prox.carenciaCumprida && prox.elegivelDesdeMesAno
+            ? `<span class="hero-exam-pill apto"><i class="fas fa-check-circle"></i> Carência cumprida (${escapeHtml(prox.elegivelDesdeMesAno)})</span>`
+            : ultimoBr
+              ? `<span>Último exame: ${escapeHtml(ultimoBr)}</span>`
+              : `<span>Sem data anterior registrada</span>`}
+          ${prox.carenciaCumprida && ultimoBr ? `<span>• Último: ${escapeHtml(ultimoBr)}</span>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function updateDashboardHeroRankFromDojobook() {
+    const heroRankEl = document.getElementById('heroRankDisplay');
+    const user = window.TKST_AUTH.getCurrentUser();
+    if (!heroRankEl || !user) return;
+    const dData = getCachedDojobookData();
+    const dojobookSync = syncUserWithDojobookCache(user, dData);
+    const freshUser = window.TKST_AUTH.getCurrentUser() || user;
+
+    heroRankEl.innerHTML = `
+      <div class="hero-belt-img-wrapper">
+        <img src="${getBeltImage(freshUser.currentBelt)}" alt="${escapeHtml(freshUser.currentBelt)}" class="hero-belt-img">
+      </div>
+      <div class="hero-rank-meta" style="flex: 1;">
+        <div class="rank-label">Graduação Atual</div>
+        <div class="rank-name">${escapeHtml(freshUser.currentBelt)}</div>
+        ${buildHeroNextExamHtml(dojobookSync)}
+      </div>
+    `;
   }
 
   // Master View Switcher
@@ -4599,8 +4954,26 @@ function bootTkstApp() {
   }
 
   function renderDashboard() {
-    const user = window.TKST_AUTH.getCurrentUser();
+    let user = window.TKST_AUTH.getCurrentUser();
     if (!user) { renderLogin(); return; }
+
+    const cachedDbData = getCachedDojobookData();
+    const dojobookSync = syncUserWithDojobookCache(user, cachedDbData);
+    if (dojobookSync && dojobookSync.changedBelt) {
+      user = window.TKST_AUTH.getCurrentUser() || user;
+      setupUserDisplay();
+    }
+
+    const dbCacheAgeMs = cachedDbData && cachedDbData._fetchedAt ? (Date.now() - Number(cachedDbData._fetchedAt)) : Infinity;
+    if (!cachedDbData || dbCacheAgeMs > 60000 || (dojobookSync && dojobookSync.needsRefresh)) {
+      if (Date.now() - lastDojobookFetchTs > 10000) {
+        setTimeout(() => {
+          if (window.TKST_APP && typeof window.TKST_APP.fetchDojobookCandidatesBackground === 'function') {
+            window.TKST_APP.fetchDojobookCandidatesBackground();
+          }
+        }, 60);
+      }
+    }
 
     let currentKyu = user.currentKyu;
     if (user.currentBelt && (user.currentBelt.toLowerCase().includes('preta') || user.currentBelt.toLowerCase().includes('dan') || user.currentBelt.toLowerCase().includes('sensei'))) {
@@ -4677,13 +5050,14 @@ function bootTkstApp() {
             <h2>Oss, ${user.name}! 🥋</h2>
             <p>Bem-vindo ao seu portal oficial de estudos na <strong>Tradicional Karate-Do Shotokan Tsuyoi (TKST)</strong>.</p>
           </div>
-          <div class="hero-rank-display">
+          <div class="hero-rank-display" id="heroRankDisplay">
             <div class="hero-belt-img-wrapper">
-              <img src="${getBeltImage(user.currentBelt)}" alt="${user.currentBelt}" class="hero-belt-img">
+              <img src="${getBeltImage(user.currentBelt)}" alt="${escapeHtml(user.currentBelt)}" class="hero-belt-img">
             </div>
             <div class="hero-rank-meta" style="flex: 1;">
               <div class="rank-label">Graduação Atual</div>
-              <div class="rank-name">${user.currentBelt}</div>
+              <div class="rank-name">${escapeHtml(user.currentBelt)}</div>
+              ${buildHeroNextExamHtml(dojobookSync)}
             </div>
           </div>
         </div>
@@ -15186,8 +15560,8 @@ function bootTkstApp() {
     },
 
     loadDojobookCandidates: async function () {
-      // 1. In-memory cache (requer candidatos E alunos preenchidos)
-      if (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.candidatos) && dojobookCandidatesCache.candidatos.length > 0 && Array.isArray(dojobookCandidatesCache.alunos) && dojobookCandidatesCache.alunos.length > 0) {
+      // 1. In-memory cache (basta alunos preenchidos; candidatos pode estar vazio entre exames)
+      if (dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos) && dojobookCandidatesCache.alunos.length > 0) {
         return dojobookCandidatesCache;
       }
       // 2. LocalStorage cache
@@ -15195,40 +15569,84 @@ function bootTkstApp() {
         const cached = localStorage.getItem('tkst_dojobook_candidates_cache');
         if (cached) {
           const parsed = JSON.parse(cached);
-          if (parsed && Array.isArray(parsed.candidatos) && Array.isArray(parsed.alunos) && parsed.alunos.length > 0) {
+          if (parsed && Array.isArray(parsed.alunos) && parsed.alunos.length > 0) {
             dojobookCandidatesCache = parsed;
-            // Atualiza em segundo plano silenciosamente
-            setTimeout(() => window.TKST_APP.fetchDojobookCandidatesBackground(), 100);
+            const age = parsed._fetchedAt ? (Date.now() - Number(parsed._fetchedAt)) : Infinity;
+            if (age > 60000) {
+              setTimeout(() => window.TKST_APP.fetchDojobookCandidatesBackground(), 100);
+            }
             return dojobookCandidatesCache;
           }
         }
       } catch (e) { }
 
-      // 3. Fallback: busca com timeout curto de 3.5s
+      // 3. Fallback: busca com timeout curto
       return await window.TKST_APP.fetchDojobookCandidatesBackground();
     },
 
     fetchDojobookCandidatesBackground: async function () {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
-
-      try {
-        const res = await fetch('https://dojobook-five.vercel.app/api/exames/candidatos', { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && typeof data === 'object') {
-            dojobookCandidatesCache = data;
-            try {
-              localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(data));
-            } catch (e) { }
-            return data;
-          }
-        }
-      } catch (err) {
-        clearTimeout(timeoutId);
+      if (dojobookFetchPromise) {
+        return await dojobookFetchPromise;
       }
-      return dojobookCandidatesCache || { candidatos: [], alunos: [], exames: [] };
+
+      dojobookFetchPromise = (async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+        try {
+          const res = await fetch('https://dojobook-five.vercel.app/api/exames/candidatos', {
+            signal: controller.signal,
+            cache: 'no-store'
+          });
+          clearTimeout(timeoutId);
+          if (res.ok) {
+            const data = await res.json();
+            if (data && typeof data === 'object') {
+              const enriched = { ...data, _fetchedAt: Date.now() };
+              dojobookCandidatesCache = enriched;
+              lastDojobookFetchTs = enriched._fetchedAt;
+              try {
+                localStorage.setItem('tkst_dojobook_candidates_cache', JSON.stringify(enriched));
+              } catch (e) { }
+
+              const curUser = window.TKST_AUTH && window.TKST_AUTH.getCurrentUser ? window.TKST_AUTH.getCurrentUser() : null;
+              const userSync = curUser ? syncUserWithDojobookCache(curUser, enriched) : null;
+              const adminSyncedCount = syncAdminStudentsWithDojobook(enriched);
+
+              if (userSync && userSync.changedBelt) {
+                setupUserDisplay();
+              }
+
+              if (currentTab === 'dashboard') {
+                if (userSync && userSync.changedBelt) {
+                  scheduleRerender(() => renderDashboard());
+                } else {
+                  updateDashboardHeroRankFromDojobook();
+                }
+              } else if (currentTab === 'my-exam' && userSync && userSync.changedBelt) {
+                const refreshed = window.TKST_AUTH.getCurrentUser();
+                if (refreshed && refreshed.currentKyu !== undefined) {
+                  selectedBeltKyu = refreshed.currentKyu;
+                }
+                scheduleRerender(() => renderMyExam());
+              } else if (currentTab === 'account' && userSync && userSync.changedBelt) {
+                scheduleRerender(() => renderView('account'));
+              } else if (currentTab === 'admin' && adminSubTab === 'students' && adminSyncedCount > 0) {
+                scheduleRerender(() => renderAdminMaster());
+              }
+
+              return enriched;
+            }
+          }
+        } catch (err) {
+          clearTimeout(timeoutId);
+        } finally {
+          dojobookFetchPromise = null;
+        }
+        return dojobookCandidatesCache || { candidatos: [], alunos: [], exames: [] };
+      })();
+
+      return await dojobookFetchPromise;
     },
 
     getAllAvailableStudentsForExam: function () {
@@ -21974,6 +22392,20 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             <textarea id="editStudentNotes" class="form-input" rows="2" placeholder="Observações do exame, notas técnicas..." style="resize: vertical; font-size: 0.82rem;">${(s.notes || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
           </div>
 
+          <div class="form-group" style="margin-bottom: 0; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 183, 3, 0.28); border-radius: var(--radius-sm); padding: 10px 12px;">
+            <label class="form-label" style="font-size: 0.8rem; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <span><i class="fas fa-link" style="color: var(--accent-gold); margin-right: 6px;"></i> Vínculo com DojôBook (Faixa & Próximo Exame):</span>
+            </label>
+            <input type="text" id="editStudentDojobookFilter" class="form-input" placeholder="Filtrar aluno no DojôBook por nome ou código..." oninput="window.TKST_APP.filterEditStudentDojobookOptions(this.value)" style="font-size: 0.78rem; padding: 7px 10px; margin-bottom: 6px;">
+            <select id="editStudentDojobookId" class="form-input" onchange="window.TKST_APP.onEditStudentDojobookChange(this.value)" style="font-size: 0.8rem;">
+              <option value="" ${!s.dojobookId ? 'selected' : ''}>🔄 Automático (reconhecer por nome/código)</option>
+              <option value="__none__" ${s.dojobookId === '__none__' ? 'selected' : ''}>🚫 Sem vínculo com o DojôBook</option>
+            </select>
+            <div id="editStudentDojobookStatus" style="margin-top: 6px; font-size: 0.74rem; color: #94A3B8; line-height: 1.35;">
+              Verificando vínculo com o DojôBook...
+            </div>
+          </div>
+
           <div style="display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
             ${isMaster ? '' : `
               <button type="button" class="btn btn-danger" onclick="window.TKST_APP.cancelModalEdit(); window.TKST_APP.deleteStudent('${s.id}', '${(s.name || '').replace(/'/g, "\\'")}');" style="padding: 11px 12px; font-size: 0.82rem;" title="Excluir Cadastro">
@@ -21991,6 +22423,105 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       `;
 
       modal.classList.add('active');
+      window._editingStudentContext = s;
+      window.TKST_APP.populateEditStudentDojobookSelect(s);
+      if (!getCachedDojobookData()) {
+        window.TKST_APP.loadDojobookCandidates().then(() => {
+          if (document.getElementById('editStudentDojobookId')) {
+            window.TKST_APP.populateEditStudentDojobookSelect(s);
+          }
+        });
+      }
+    },
+
+    populateEditStudentDojobookSelect: (studentObj, queryFilter = '') => {
+      const selectEl = document.getElementById('editStudentDojobookId');
+      const statusEl = document.getElementById('editStudentDojobookStatus');
+      if (!selectEl) return;
+
+      const s = studentObj || window._editingStudentContext || {};
+      const dData = getCachedDojobookData();
+      const dbAlunos = dData && Array.isArray(dData.alunos) ? dData.alunos : [];
+      const curSelected = selectEl.dataset.touched === 'true' ? selectEl.value : (s.dojobookId || '');
+      const cleanQ = normalizeDojobookText(queryFilter);
+
+      const filtered = dbAlunos.filter(a => {
+        if (!a || !a.id) return false;
+        if (curSelected && a.id === curSelected) return true;
+        if (!cleanQ) return true;
+        return normalizeDojobookText(`${a.nome || ''} ${a.cod || ''} ${a.dojo_nome || ''}`).includes(cleanQ);
+      });
+
+      const optsHtml = [
+        `<option value="" ${!curSelected ? 'selected' : ''}>🔄 Automático (reconhecer por nome/código)</option>`,
+        `<option value="__none__" ${curSelected === '__none__' ? 'selected' : ''}>🚫 Sem vínculo com o DojôBook</option>`
+      ];
+
+      if (filtered.length > 0) {
+        optsHtml.push(`<optgroup label="Alunos do DojôBook (${filtered.length})">`);
+        filtered.forEach(a => {
+          const rankDesc = `${a.graduacao_atual || ''}${a.kyu_dan_atual ? ' · ' + a.kyu_dan_atual : ''}`;
+          const codDesc = a.cod ? ` [${a.cod}]` : '';
+          const inactiveDesc = a.ativo === false ? ' (Inativo)' : '';
+          optsHtml.push(`<option value="${escapeHtml(a.id)}" ${curSelected === a.id ? 'selected' : ''}>${escapeHtml(a.nome)}${escapeHtml(codDesc)} — ${escapeHtml(rankDesc)}${escapeHtml(inactiveDesc)}</option>`);
+        });
+        optsHtml.push(`</optgroup>`);
+      }
+
+      selectEl.innerHTML = optsHtml.join('');
+      if (statusEl) {
+        window.TKST_APP.updateEditStudentDojobookPreview(s, curSelected);
+      }
+    },
+
+    filterEditStudentDojobookOptions: (val) => {
+      window.TKST_APP.populateEditStudentDojobookSelect(window._editingStudentContext, val);
+    },
+
+    onEditStudentDojobookChange: (selectedId) => {
+      const selectEl = document.getElementById('editStudentDojobookId');
+      if (selectEl) selectEl.dataset.touched = 'true';
+      const s = window._editingStudentContext || {};
+      window.TKST_APP.updateEditStudentDojobookPreview(s, selectedId);
+      if (selectedId && selectedId !== '__none__') {
+        const dData = getCachedDojobookData();
+        const dbAluno = dData && Array.isArray(dData.alunos) ? dData.alunos.find(a => a && a.id === selectedId) : null;
+        if (dbAluno) {
+          const mapped = mapDojobookRankToTkst(dbAluno);
+          const beltSelect = document.getElementById('editStudentBelt');
+          if (mapped && beltSelect) {
+            const hasOpt = Array.from(beltSelect.options).some(o => o.value === mapped.currentBelt);
+            if (hasOpt) beltSelect.value = mapped.currentBelt;
+          }
+        }
+      }
+    },
+
+    updateEditStudentDojobookPreview: (s, selectedId) => {
+      const statusEl = document.getElementById('editStudentDojobookStatus');
+      if (!statusEl) return;
+      const dData = getCachedDojobookData();
+      if (!dData || !Array.isArray(dData.alunos) || dData.alunos.length === 0) {
+        statusEl.innerHTML = `<span style="color: #94A3B8;"><i class="fas fa-sync-alt fa-spin"></i> Carregando lista de alunos do DojôBook...</span>`;
+        return;
+      }
+
+      if (selectedId === '__none__') {
+        statusEl.innerHTML = `<span style="color: #F87171;"><i class="fas fa-unlink"></i> Vínculo desativado: a faixa e o próximo exame do DojôBook não serão exibidos para este aluno.</span>`;
+        return;
+      }
+
+      const previewStudent = { ...s, dojobookId: selectedId || '' };
+      const match = findDojobookMatchForStudent(previewStudent, dData);
+      if (match && match.aluno) {
+        const a = match.aluno;
+        const prox = a.proximo_exame;
+        const kind = match.matchType === 'manual' ? 'Vínculo manual' : 'Reconhecimento automático';
+        const proxTxt = prox ? ` · Próx. exame: <strong style="color: var(--accent-gold);">${escapeHtml(prox.alvoMesAno)} (${escapeHtml(prox.textoFalta)})</strong>` : '';
+        statusEl.innerHTML = `<span style="color: #34D399;"><i class="fas fa-check-circle"></i> ${kind}: <strong>${escapeHtml(a.nome)}</strong>${a.cod ? ` (${escapeHtml(a.cod)})` : ''} — ${escapeHtml(a.graduacao_atual || '')}${a.kyu_dan_atual ? ' ' + escapeHtml(a.kyu_dan_atual) : ''}${proxTxt}</span>`;
+      } else {
+        statusEl.innerHTML = `<span style="color: #FBBF24;"><i class="fas fa-exclamation-triangle"></i> Nenhum aluno reconhecido automaticamente no DojôBook. Selecione acima se desejar vincular manualmente.</span>`;
+      }
     },
 
     toggleAdminRole: (studentId, newRole) => {
@@ -22034,6 +22565,23 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const role = document.getElementById('editStudentRole') ? document.getElementById('editStudentRole').value : 'aluno';
       const status = document.getElementById('editStudentStatus') ? document.getElementById('editStudentStatus').value : 'approved';
       const notes = document.getElementById('editStudentNotes').value.trim();
+      const dojobookEl = document.getElementById('editStudentDojobookId');
+      const dojobookId = dojobookEl ? dojobookEl.value : undefined;
+      let dojobookCod;
+      let dojobookNome;
+      let beltToSave = currentBelt;
+
+      if (dojobookId !== undefined) {
+        if (dojobookId && dojobookId !== '__none__') {
+          const dData = getCachedDojobookData();
+          const dbAluno = dData && Array.isArray(dData.alunos) ? dData.alunos.find(a => a && a.id === dojobookId) : null;
+          dojobookCod = dbAluno && dbAluno.cod ? dbAluno.cod : '';
+          dojobookNome = dbAluno && dbAluno.nome ? dbAluno.nome : '';
+        } else {
+          dojobookCod = '';
+          dojobookNome = '';
+        }
+      }
 
       if (!name || !username) {
         alert('Por favor, preencha o Nome e o Login do aluno.');
@@ -22055,12 +22603,15 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const res = window.TKST_AUTH.adminUpdateStudent(studentId, {
         name,
         username,
-        currentBelt,
+        currentBelt: beltToSave,
         dojo,
         phone,
         role,
         status,
-        notes
+        notes,
+        dojobookId,
+        dojobookCod,
+        dojobookNome
       });
 
       if (res && res.success) {
@@ -24648,8 +25199,11 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
     checkAppVersionUpdate(false);
 
-    if (currentTab === 'dashboard' && typeof setHomeSlidePause === 'function') {
-      setHomeSlidePause(false);
+    if (currentTab === 'dashboard') {
+      if (typeof setHomeSlidePause === 'function') setHomeSlidePause(false);
+      if (Date.now() - lastDojobookFetchTs > 60000 && window.TKST_APP && typeof window.TKST_APP.fetchDojobookCandidatesBackground === 'function') {
+        window.TKST_APP.fetchDojobookCandidatesBackground();
+      }
     }
 
     if (quizHiddenPausedAt > 0) {

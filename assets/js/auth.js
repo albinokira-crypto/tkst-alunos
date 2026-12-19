@@ -2723,6 +2723,12 @@
                 studentModified = true;
               }
             });
+            ['dojobookId', 'dojobookCod', 'dojobookNome'].forEach(f => {
+              if (s[f] !== undefined && s[f] !== merged[f]) {
+                merged[f] = s[f];
+                studentModified = true;
+              }
+            });
             if (Array.isArray(s.quizScores) && s.quizScores.length > 0) {
               const combinedScores = mergeQuizScoresArrays(merged.quizScores, s.quizScores, [merged.id, merged.username], localDeletedSubIds);
               if (combinedScores.length !== (merged.quizScores ? merged.quizScores.length : 0)) {
@@ -4123,14 +4129,29 @@
       try {
         let user = JSON.parse(localStorage.getItem(STORAGE_KEY_USER)) || null;
         if (user) {
+          const all = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
+          const found = all.find(s => s && (s.id === user.id || (s.username && s.username.toLowerCase() === (user.username || '').toLowerCase())));
           if (user.username === 'irons365' || (user.name && user.name.toLowerCase().includes('diego')) || user.username === 'carvalhonicole204@gmail.com' || user.id === 'std_1789162821949_aluw8') {
             user.name = 'Sensei Diego';
             user.role = 'admin';
-          } else {
-            const all = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
-            const found = all.find(s => s && (s.id === user.id || (s.username && s.username.toLowerCase() === (user.username || '').toLowerCase())));
-            if (found && found.role && found.role !== user.role) {
+            if (found) {
+              if (found.dojobookId !== undefined) user.dojobookId = found.dojobookId;
+              if (found.dojobookCod !== undefined) user.dojobookCod = found.dojobookCod;
+              if (found.dojobookNome !== undefined) user.dojobookNome = found.dojobookNome;
+            }
+          } else if (found) {
+            let syncChanged = false;
+            if (found.role && found.role !== user.role) {
               user.role = found.role;
+              syncChanged = true;
+            }
+            ['dojobookId', 'dojobookCod', 'dojobookNome'].forEach(f => {
+              if (found[f] !== undefined && found[f] !== user[f]) {
+                user[f] = found[f];
+                syncChanged = true;
+              }
+            });
+            if (syncChanged) {
               localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
             }
           }
@@ -5243,6 +5264,16 @@
         existing.notes = updatedData.notes.trim();
       }
 
+      if (updatedData.dojobookId !== undefined) {
+        existing.dojobookId = String(updatedData.dojobookId || '').trim();
+      }
+      if (updatedData.dojobookCod !== undefined) {
+        existing.dojobookCod = String(updatedData.dojobookCod || '').trim();
+      }
+      if (updatedData.dojobookNome !== undefined) {
+        existing.dojobookNome = String(updatedData.dojobookNome || '').trim();
+      }
+
       existing.updatedAt = Date.now();
       students[idx] = existing;
 
@@ -5260,6 +5291,101 @@
       }
 
       return { success: true, student: existing };
+    },
+
+    applyDojobookSyncForCurrentUser: function(syncPatch) {
+      if (!syncPatch || !syncPatch.currentBelt) return { changedBelt: false };
+      let currentUser = null;
+      try {
+        currentUser = JSON.parse(localStorage.getItem(STORAGE_KEY_USER) || 'null');
+      } catch (e) {
+        currentUser = null;
+      }
+      if (!currentUser) return { changedBelt: false };
+
+      const beltChanged =
+        currentUser.currentBelt !== syncPatch.currentBelt ||
+        Number(currentUser.currentKyu) !== Number(syncPatch.currentKyu) ||
+        (syncPatch.targetBelt && currentUser.targetBelt !== syncPatch.targetBelt);
+
+      if (!beltChanged) return { changedBelt: false };
+
+      const nextUser = {
+        ...currentUser,
+        currentBelt: syncPatch.currentBelt,
+        currentKyu: syncPatch.currentKyu,
+        targetBelt: syncPatch.targetBelt || currentUser.targetBelt || 'Faixa Preta'
+      };
+      safeLocalStorageSet(STORAGE_KEY_USER, JSON.stringify(nextUser));
+
+      try {
+        const students = this.getAllStudents();
+        const idx = students.findIndex(s => s && (s.id === currentUser.id || (s.username && s.username.toLowerCase() === (currentUser.username || '').toLowerCase())));
+        if (idx !== -1) {
+          students[idx] = {
+            ...students[idx],
+            currentBelt: syncPatch.currentBelt,
+            currentKyu: syncPatch.currentKyu,
+            targetBelt: syncPatch.targetBelt || students[idx].targetBelt || 'Faixa Preta',
+            updatedAt: Date.now()
+          };
+          safeLocalStorageSet(STORAGE_KEY_STUDENTS, JSON.stringify(students));
+          this._cachedStudents = null;
+          this._cachedStudentsRaw = null;
+          if (this.canManageStudents()) {
+            const deleted = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
+            pushStudentsToServer(students, deleted);
+            pushToCloud();
+          }
+        }
+      } catch (e) {}
+
+      return { changedBelt: true, user: nextUser };
+    },
+
+    syncStudentsBeltsFromDojobook: function(patches) {
+      if (!this.canManageStudents() || !Array.isArray(patches) || patches.length === 0) {
+        return { updatedCount: 0 };
+      }
+      const patchById = new Map(patches.map(p => [p.studentId, p]));
+      const students = this.getAllStudents();
+      let updatedCount = 0;
+      const now = Date.now();
+      const nextStudents = students.map(s => {
+        if (!s) return s;
+        const p = patchById.get(s.id);
+        if (!p || !p.currentBelt) return s;
+        const differs =
+          s.currentBelt !== p.currentBelt ||
+          Number(s.currentKyu) !== Number(p.currentKyu) ||
+          (p.targetBelt && s.targetBelt !== p.targetBelt);
+        if (!differs) return s;
+        updatedCount += 1;
+        return {
+          ...s,
+          currentBelt: p.currentBelt,
+          currentKyu: p.currentKyu,
+          targetBelt: p.targetBelt || s.targetBelt || 'Faixa Preta',
+          updatedAt: now
+        };
+      });
+
+      if (updatedCount > 0) {
+        safeLocalStorageSet(STORAGE_KEY_STUDENTS, JSON.stringify(nextStudents));
+        this._cachedStudents = null;
+        this._cachedStudentsRaw = null;
+        const cur = this.getCurrentUser();
+        if (cur) {
+          const fresh = nextStudents.find(s => s && (s.id === cur.id || (s.username && s.username.toLowerCase() === (cur.username || '').toLowerCase())));
+          if (fresh && (fresh.currentBelt !== cur.currentBelt || Number(fresh.currentKyu) !== Number(cur.currentKyu))) {
+            safeLocalStorageSet(STORAGE_KEY_USER, JSON.stringify({ ...cur, currentBelt: fresh.currentBelt, currentKyu: fresh.currentKyu, targetBelt: fresh.targetBelt }));
+          }
+        }
+        const deleted = JSON.parse(localStorage.getItem(STORAGE_KEY_DELETED)) || [];
+        pushStudentsToServer(nextStudents, deleted);
+        pushToCloud();
+      }
+      return { updatedCount };
     },
 
     masterSetStudentPassword: async function(studentId, newPassword, masterVerifyPassword = '') {
