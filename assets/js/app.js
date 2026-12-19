@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.78';
-  const APP_BUILD_NUMBER = 378;
+  const APP_DISPLAY_VERSION = 'V-3.79';
+  const APP_BUILD_NUMBER = 379;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -5188,7 +5188,6 @@ function bootTkstApp() {
       });
     }
     const percent = Math.min(100, Math.round((masteredCount / totalKihon) * 100));
-    const totalKatas = window.TKST_KATAS ? window.TKST_KATAS.length : 26;
 
     const isAdmin = window.TKST_AUTH.isAdmin();
     const students = window.TKST_AUTH.getAllStudents();
@@ -5280,13 +5279,13 @@ function bootTkstApp() {
           </div>
         `}
 
-        <div class="stat-card" onclick="window.TKST_APP.switchTab('katas')" style="cursor: pointer;" title="Ver Enciclopédia dos 26 Katas">
+        <a class="stat-card" href="https://site-tkst.albino-kira.workers.dev/" target="_blank" rel="noopener noreferrer" style="cursor: pointer; text-decoration: none; color: inherit;" title="Abrir o Site Oficial TKST">
           <div class="stat-icon-box gold">
-            <i class="fas fa-book-open"></i>
+            <i class="fas fa-globe"></i>
           </div>
-          <div class="stat-value">${totalKatas} Katas</div>
-          <div class="stat-label">Biblioteca</div>
-        </div>
+          <div class="stat-value">Site TKST</div>
+          <div class="stat-label">Oficial</div>
+        </a>
 
         <div class="stat-card" onclick="window.TKST_APP.switchTab('media')" style="cursor: pointer; border-color: rgba(230, 57, 70, 0.4); background: rgba(230, 57, 70, 0.08);" title="Abrir Álbuns de Fotos e Vídeos">
           <div class="stat-icon-box crimson">
