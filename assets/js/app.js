@@ -115,6 +115,8 @@ function bootTkstApp() {
   let lastDojobookFetchTs = 0;
   let dojobookFetchPromise = null;
   let lastAdminDojobookSyncSig = '';
+  let heroExamCountdownInterval = null;
+  let lastExpiredExamRefreshTs = 0;
   let quizModalTempImage = '';
 
   // Camera Exam Scanner State removido permanentemente
@@ -171,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.76';
-  const APP_BUILD_NUMBER = 376;
+  const APP_DISPLAY_VERSION = 'V-3.77';
+  const APP_BUILD_NUMBER = 377;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2152,48 +2154,242 @@ function bootTkstApp() {
     return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
   }
 
-  function computeClientCountdownToIso(alvoIso) {
-    if (!alvoIso) return null;
-    const m = String(alvoIso).split('T')[0].trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!m) return null;
-    const to = { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
-    const from = getTodayBrasiliaPartsClient();
+  const HERO_BRASILIA_DTF = (() => {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23'
+      });
+    } catch (e) {
+      return null;
+    }
+  })();
 
-    const cmp = (a, b) => (a.year !== b.year ? a.year - b.year : (a.month !== b.month ? a.month - b.month : a.day - b.day));
-    const cmpVal = cmp(from, to);
-    if (cmpVal > 0) return { stale: true };
-    if (cmpVal === 0) return { stale: false, meses: 0, dias: 0, textoFalta: 'É hoje!' };
-
-    const dim = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();
-    let meses = (to.year - from.year) * 12 + (to.month - from.month);
-    const makeAnchor = (offset) => {
-      const abs = from.year * 12 + (from.month - 1) + offset;
-      const y = Math.floor(abs / 12);
-      const mo = (abs % 12) + 1;
-      return { year: y, month: mo, day: Math.min(from.day, dim(y, mo)) };
+  function getNowBrasiliaDateTimeParts(nowMs = Date.now()) {
+    const dt = new Date(nowMs);
+    if (HERO_BRASILIA_DTF) {
+      try {
+        const parts = HERO_BRASILIA_DTF.formatToParts(dt);
+        const map = {};
+        for (const p of parts) {
+          if (p.type !== 'literal') map[p.type] = Number(p.value);
+        }
+        if (map.year && map.month && map.day) {
+          return {
+            year: map.year,
+            month: map.month,
+            day: map.day,
+            hour: (map.hour || 0) === 24 ? 0 : (map.hour || 0),
+            minute: map.minute || 0,
+            second: map.second || 0
+          };
+        }
+      } catch (e) { }
+    }
+    return {
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+      hour: dt.getHours(),
+      minute: dt.getMinutes(),
+      second: dt.getSeconds()
     };
-    if (cmp(makeAnchor(meses), to) > 0) meses -= 1;
-    const anchor = makeAnchor(meses);
-    const dias = Math.max(0, Math.round((Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(anchor.year, anchor.month - 1, anchor.day)) / 86400000));
+  }
+
+  function parseTargetBrasiliaDateTime(alvoData, alvoHora) {
+    if (!alvoData) return null;
+    const raw = String(alvoData).trim();
+    const dateMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (!dateMatch) return null;
+    const year = Number(dateMatch[1]);
+    const month = Number(dateMatch[2]);
+    const day = Number(dateMatch[3]);
+    let hour = dateMatch[4] !== undefined ? Number(dateMatch[4]) : 0;
+    let minute = dateMatch[5] !== undefined ? Number(dateMatch[5]) : 0;
+    let second = dateMatch[6] !== undefined ? Number(dateMatch[6]) : 0;
+
+    if (alvoHora) {
+      const hm = String(alvoHora).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+      if (hm) {
+        hour = Math.min(23, Math.max(0, Number(hm[1])));
+        minute = Math.min(59, Math.max(0, Number(hm[2])));
+        second = hm[3] !== undefined ? Math.min(59, Math.max(0, Number(hm[3]))) : 0;
+      }
+    }
+
+    return {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      targetMs: Date.UTC(year, month - 1, day, hour + 3, minute, second),
+      isoFull: `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}-03:00`
+    };
+  }
+
+  function computeLiveClientCountdown(alvoData, alvoHora, nowMs = Date.now()) {
+    const to = parseTargetBrasiliaDateTime(alvoData, alvoHora);
+    if (!to) return null;
+
+    const from = getNowBrasiliaDateTimeParts(nowMs);
+    const fromMs = Date.UTC(from.year, from.month - 1, from.day, from.hour + 3, from.minute, from.second);
+    const sameDay = from.year === to.year && from.month === to.month && from.day === to.day;
+
+    if (to.targetMs <= fromMs) {
+      const stale = !sameDay || (alvoHora ? fromMs > to.targetMs : false);
+      return {
+        stale,
+        expired: true,
+        isToday: sameDay,
+        meses: 0,
+        dias: 0,
+        units: [],
+        targetIsoFull: to.isoFull
+      };
+    }
+
+    const fromSec = from.hour * 3600 + from.minute * 60 + from.second;
+    const toSec = to.hour * 3600 + to.minute * 60 + to.second;
+    let diffSec = toSec - fromSec;
+    let effTo = { year: to.year, month: to.month, day: to.day };
+    if (diffSec < 0) {
+      diffSec += 86400;
+      const prevDay = new Date(Date.UTC(to.year, to.month - 1, to.day) - 86400000);
+      effTo = {
+        year: prevDay.getUTCFullYear(),
+        month: prevDay.getUTCMonth() + 1,
+        day: prevDay.getUTCDate()
+      };
+    }
+
+    const cmpDate = (a, b) => (a.year !== b.year ? a.year - b.year : (a.month !== b.month ? a.month - b.month : a.day - b.day));
+    const dim = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    let meses = 0;
+    let dias = 0;
+
+    if (cmpDate(effTo, { year: from.year, month: from.month, day: from.day }) > 0) {
+      meses = (effTo.year - from.year) * 12 + (effTo.month - from.month);
+      const makeAnchor = (offset) => {
+        const abs = from.year * 12 + (from.month - 1) + offset;
+        const y = Math.floor(abs / 12);
+        const mo = (abs % 12) + 1;
+        return { year: y, month: mo, day: Math.min(from.day, dim(y, mo)) };
+      };
+      if (cmpDate(makeAnchor(meses), effTo) > 0) meses -= 1;
+      const anchor = makeAnchor(meses);
+      dias = Math.max(0, Math.round((Date.UTC(effTo.year, effTo.month - 1, effTo.day) - Date.UTC(anchor.year, anchor.month - 1, anchor.day)) / 86400000));
+    }
 
     const anos = Math.floor(meses / 12);
     const mesesRest = meses % 12;
-    const partes = [];
-    if (anos > 0) partes.push(`${anos} ${anos === 1 ? 'ano' : 'anos'}`);
-    if (mesesRest > 0) partes.push(`${mesesRest} ${mesesRest === 1 ? 'mês' : 'meses'}`);
-    if (dias > 0) partes.push(`${dias} ${dias === 1 ? 'dia' : 'dias'}`);
+    const horas = Math.floor(diffSec / 3600);
+    const minutos = Math.floor((diffSec % 3600) / 60);
+    const segundos = diffSec % 60;
 
-    let corpo = partes[0] || '';
-    if (partes.length === 2) corpo = `${partes[0]} e ${partes[1]}`;
-    else if (partes.length > 2) corpo = `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
-    const verbo = meses === 0 && dias === 1 ? 'Falta' : 'Faltam';
+    const rawUnits = [
+      { key: 'y', value: anos, pad: false, short: 'a', singular: 'ano', plural: 'anos' },
+      { key: 'm', value: mesesRest, pad: false, short: 'm', singular: 'mês', plural: 'meses' },
+      { key: 'd', value: dias, pad: false, short: 'd', singular: 'dia', plural: 'dias' },
+      { key: 'h', value: horas, pad: true, short: 'h', singular: 'hora', plural: 'horas' },
+      { key: 'min', value: minutos, pad: true, short: 'min', singular: 'minuto', plural: 'minutos' },
+      { key: 's', value: segundos, pad: true, short: 's', singular: 'segundo', plural: 'segundos' }
+    ];
 
     return {
       stale: false,
+      expired: false,
+      isToday: sameDay,
       meses,
       dias,
-      textoFalta: `${verbo} ${corpo}`
+      units: rawUnits.filter(u => u.value > 0),
+      targetIsoFull: to.isoFull
     };
+  }
+
+  function renderHeroExamPillsHtml(countdown, prevValueMap = null) {
+    if (!countdown || countdown.expired || !Array.isArray(countdown.units) || countdown.units.length === 0) {
+      const label = countdown && countdown.isToday ? 'Hoje!' : 'Em breve';
+      return `<span class="hero-exam-pill-unit is-ticking" data-unit-key="status"><span class="hero-exam-pill-val">${escapeHtml(label)}</span></span>`;
+    }
+
+    return countdown.units.map((u) => {
+      const valText = u.pad ? String(u.value).padStart(2, '0') : String(u.value);
+      const longLabel = ` ${u.value === 1 ? u.singular : u.plural}`;
+      const changed = prevValueMap && prevValueMap.has(u.key) && prevValueMap.get(u.key) !== u.value;
+      return `<span class="hero-exam-pill-unit${changed ? ' is-ticking' : ''}" data-unit-key="${u.key}"><span class="hero-exam-pill-val">${valText}</span><span class="hero-exam-pill-lbl"><span class="hero-exam-pill-lbl-short">${u.short}</span><span class="hero-exam-pill-lbl-full">${longLabel}</span></span></span>`;
+    }).join('');
+  }
+
+  function stopHeroExamCountdownTicker() {
+    if (heroExamCountdownInterval) {
+      clearInterval(heroExamCountdownInterval);
+      heroExamCountdownInterval = null;
+    }
+  }
+
+  function updateHeroExamCountdownDom() {
+    const root = document.getElementById('heroExamCountdownRoot');
+    const pillsEl = document.getElementById('heroExamCountdownPills');
+    if (!root || !pillsEl || currentTab !== 'dashboard') {
+      stopHeroExamCountdownTicker();
+      return;
+    }
+
+    const alvoData = root.getAttribute('data-exam-date') || '';
+    const alvoHora = root.getAttribute('data-exam-time') || '';
+    const live = computeLiveClientCountdown(alvoData, alvoHora, Date.now());
+    if (!live) return;
+
+    const prevMap = pillsEl._prevValueMap instanceof Map ? pillsEl._prevValueMap : null;
+    const prevKeysSig = typeof pillsEl._prevKeysSig === 'string' ? pillsEl._prevKeysSig : '';
+    const nextKeysSig = live.expired ? 'status' : live.units.map(u => u.key).join(',');
+
+    if (prevKeysSig === nextKeysSig && !live.expired) {
+      live.units.forEach((u) => {
+        if (prevMap && prevMap.get(u.key) === u.value) return;
+        const unitEl = pillsEl.querySelector(`[data-unit-key="${u.key}"]`);
+        if (!unitEl) return;
+        const valEl = unitEl.querySelector('.hero-exam-pill-val');
+        const fullLblEl = unitEl.querySelector('.hero-exam-pill-lbl-full');
+        if (valEl) valEl.textContent = u.pad ? String(u.value).padStart(2, '0') : String(u.value);
+        if (fullLblEl) fullLblEl.textContent = ` ${u.value === 1 ? u.singular : u.plural}`;
+        unitEl.classList.remove('is-ticking');
+        void unitEl.offsetWidth;
+        unitEl.classList.add('is-ticking');
+      });
+    } else {
+      pillsEl.innerHTML = renderHeroExamPillsHtml(live, prevMap);
+    }
+
+    const nextMap = new Map();
+    if (!live.expired) {
+      live.units.forEach(u => nextMap.set(u.key, u.value));
+    }
+    pillsEl._prevValueMap = nextMap;
+    pillsEl._prevKeysSig = nextKeysSig;
+
+    if (live.stale && Date.now() - lastExpiredExamRefreshTs > 30000) {
+      lastExpiredExamRefreshTs = Date.now();
+      if (window.TKST_APP && typeof window.TKST_APP.fetchDojobookCandidatesBackground === 'function') {
+        window.TKST_APP.fetchDojobookCandidatesBackground();
+      }
+    }
+  }
+
+  function startHeroExamCountdownTicker() {
+    stopHeroExamCountdownTicker();
+    const root = document.getElementById('heroExamCountdownRoot');
+    if (!root || currentTab !== 'dashboard') return;
+    updateHeroExamCountdownDom();
+    heroExamCountdownInterval = setInterval(updateHeroExamCountdownDom, 1000);
   }
 
   function getCachedDojobookData() {
@@ -2232,7 +2428,9 @@ function bootTkstApp() {
     }
 
     const prox = match.aluno.proximo_exame || null;
-    const live = prox && prox.alvoData ? computeClientCountdownToIso(prox.alvoData) : null;
+    const targetIso = prox ? (prox.alvoDataHora || prox.alvoData || '') : '';
+    const targetHora = prox ? (prox.alvoHora || '') : '';
+    const live = targetIso ? computeLiveClientCountdown(targetIso, targetHora) : null;
     const needsRefresh = !prox || (live && live.stale);
 
     return {
@@ -2287,27 +2485,21 @@ function bootTkstApp() {
 
     const dbAluno = dojobookSync.dbAluno;
     const prox = dojobookSync.proximoExame;
-    if (!dbAluno || !prox || !prox.alvoMesAno) {
+    if (!dbAluno || !prox || !(prox.alvoDataHora || prox.alvoData)) {
       return '';
     }
 
-    const live = dojobookSync.liveCountdown;
-    const textoFalta = live && !live.stale && live.textoFalta ? live.textoFalta : prox.textoFalta;
-    const ultimoBr = prox.ultimoExame ? formatIsoDateBr(prox.ultimoExame) : '';
+    const targetDate = prox.alvoDataHora || prox.alvoData || '';
+    const targetHora = prox.alvoHora || '';
+    const live = dojobookSync.liveCountdown || computeLiveClientCountdown(targetDate, targetHora);
 
     return `
-      <div class="hero-next-exam">
-        <div class="hero-next-exam-main">
-          <i class="fas fa-hourglass-half"></i>
-          <span>Próx. Exame (<strong>${escapeHtml(prox.alvoMesAno)}</strong>): <strong class="hero-next-exam-time">${escapeHtml(textoFalta)}</strong></span>
-        </div>
-        <div class="hero-next-exam-meta">
-          ${prox.carenciaCumprida && prox.elegivelDesdeMesAno
-            ? `<span class="hero-exam-pill apto"><i class="fas fa-check-circle"></i> Carência cumprida (${escapeHtml(prox.elegivelDesdeMesAno)})</span>`
-            : ultimoBr
-              ? `<span>Último exame: ${escapeHtml(ultimoBr)}</span>`
-              : `<span>Sem data anterior registrada</span>`}
-          ${prox.carenciaCumprida && ultimoBr ? `<span>• Último: ${escapeHtml(ultimoBr)}</span>` : ''}
+      <div class="hero-next-exam" id="heroExamCountdownRoot" data-exam-date="${escapeHtml(targetDate)}" data-exam-time="${escapeHtml(targetHora)}">
+        <div class="hero-next-exam-inline">
+          <span class="hero-next-exam-prefix">Exame em</span>
+          <div class="hero-exam-pills" id="heroExamCountdownPills">
+            ${renderHeroExamPillsHtml(live)}
+          </div>
         </div>
       </div>
     `;
@@ -2331,6 +2523,7 @@ function bootTkstApp() {
         ${buildHeroNextExamHtml(dojobookSync)}
       </div>
     `;
+    startHeroExamCountdownTicker();
   }
 
   // Master View Switcher
@@ -2348,6 +2541,10 @@ function bootTkstApp() {
       const initialLoader = document.getElementById('initialAppLoader');
       if (initialLoader) {
         initialLoader.remove();
+      }
+
+      if (viewName !== 'dashboard') {
+        stopHeroExamCountdownTicker();
       }
 
       switch (viewName) {
@@ -5318,6 +5515,9 @@ function bootTkstApp() {
 
     // Preserva o slide ao vivo ou inicializa uma única vez quando o usuário entra na Home
     initHomePhotoSlide(false, prevSlideViewport);
+
+    // Inicia o contador regressivo animado ao vivo do próximo exame
+    startHeroExamCountdownTicker();
 
     // Carrega aniversariantes do DojôBook em background para atualizar o botão na Home
     if (window.TKST_APP && window.TKST_APP.loadDojobookAniversariantes) {
