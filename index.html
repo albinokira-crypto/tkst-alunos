@@ -29,16 +29,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Favicon & PWA -->
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=383">
-  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=383">
-  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=383">
-  <link rel="manifest" href="manifest.json?v=383">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=384">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=384">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=384">
+  <link rel="manifest" href="manifest.json?v=384">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css?v=383">
+  <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css?v=384">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Zen+Old+Mincho:wght@700;900&display=swap" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="assets/css/main.css?v=383">
-  <link rel="stylesheet" href="assets/css/components.css?v=383">
+  <link rel="stylesheet" href="assets/css/main.css?v=384">
+  <link rel="stylesheet" href="assets/css/components.css?v=384">
 
   <!-- Early Session Detector: elimina tela preta removendo login-view-active se já houver sessão -->
   <script>
@@ -897,8 +897,10 @@
               </div>
 
               <!-- Campo de Digitação com Botão -->
-              <div style="display: flex; gap: 8px; max-width: 440px; margin: 0 auto 10px auto;">
-                <input type="text" id="omrExamCodeInput" class="form-control" placeholder="Ex: 18ZK4 ou 1AR40"
+              <div style="display: flex; gap: 8px; max-width: 440px; margin: 0 auto 14px auto;">
+                <input type="text" id="omrExamCodeInput" name="tkst_exam_code_search" class="form-control"
+                  placeholder="Código da prova" autocomplete="off" autocorrect="off" autocapitalize="characters"
+                  spellcheck="false"
                   style="padding: 10px 14px; font-size: 1.25rem; font-weight: 900; font-family: monospace; text-transform: uppercase; letter-spacing: 2px; text-align: center; background: #07090E; border: 2px solid var(--accent-gold); color: #FFB703; border-radius: 8px;"
                   oninput="window.TKST_APP.onOmrExamCodeInput(this.value)"
                   onkeydown="if(event.key==='Enter'){event.preventDefault();window.TKST_APP.searchOmrExamCode();}">
@@ -906,15 +908,6 @@
                   style="font-weight: 800; padding: 0 18px; white-space: nowrap; border-radius: 8px;">
                   <i class="fas fa-search"></i> Identificar
                 </button>
-              </div>
-
-              <!-- Atalhos de Provas Recentes -->
-              <div id="omrRecentExamsContainer" style="margin-bottom: 14px; text-align: center;">
-                <span style="font-size: 0.74rem; color: #94A3B8; margin-right: 6px;">Atalhos rápidos:</span>
-                <span id="omrRecentExamsChips"
-                  style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: center;">
-                  <!-- Preenchido via JS com badges clicáveis de provas recentes -->
-                </span>
               </div>
 
               <!-- Card de Identificação da Prova (Detalhes: Prova, Aluno, Gabarito) -->
@@ -1004,8 +997,7 @@
                 <i class="fas fa-keyboard" style="font-size: 1.8rem; margin-bottom: 8px; opacity: 0.5;"></i>
                 <div style="font-size: 0.85rem; font-weight: 700; color: #94A3B8;">Aguardando digitação do código da
                   prova</div>
-                <div style="font-size: 0.75rem; margin-top: 4px;">Digite o código acima ou clique em um atalho para
-                  carregar o aluno e o gabarito.</div>
+                <div style="font-size: 0.75rem; margin-top: 4px;">Digite o código impresso na folha acima para carregar o aluno e o gabarito.</div>
               </div>
 
               <!-- Kyu Select (sincronizado automaticamente) -->
@@ -1151,17 +1143,17 @@
     <script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" onload="if (typeof pdfjsLib !== 'undefined') { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }"></script>
 
     <!-- JavaScript Modules -->
-    <script src="assets/js/data-curriculum.js?v=383"></script>
-    <script src="assets/js/data-katas.js?v=383"></script>
-    <script src="assets/js/data-kumite.js?v=383"></script>
-    <script src="assets/js/data-glossary.js?v=383"></script>
-    <script src="assets/js/data-quiz.js?v=383"></script>
-    <script src="assets/js/shotokan-ai-engine.js?v=383"></script>
-    <script src="assets/js/data-media.js?v=383"></script>
-    <script src="assets/js/data-exams.js?v=383"></script>
-    <script src="assets/js/qr-generator.js?v=383"></script>
-    <script src="assets/js/auth.js?v=383"></script>
-    <script src="assets/js/app.js?v=383"></script>
+    <script src="assets/js/data-curriculum.js?v=384"></script>
+    <script src="assets/js/data-katas.js?v=384"></script>
+    <script src="assets/js/data-kumite.js?v=384"></script>
+    <script src="assets/js/data-glossary.js?v=384"></script>
+    <script src="assets/js/data-quiz.js?v=384"></script>
+    <script src="assets/js/shotokan-ai-engine.js?v=384"></script>
+    <script src="assets/js/data-media.js?v=384"></script>
+    <script src="assets/js/data-exams.js?v=384"></script>
+    <script src="assets/js/qr-generator.js?v=384"></script>
+    <script src="assets/js/auth.js?v=384"></script>
+    <script src="assets/js/app.js?v=384"></script>
 
     <!-- Fail-Safe Boot & CSS Recovery: nunca apaga cache offline quando estiver sem internet -->
     <script>
@@ -1240,7 +1232,7 @@
         });
 
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=383', { updateViaCache: 'none' }).then(reg => {
+          navigator.serviceWorker.register('./sw.js?v=384', { updateViaCache: 'none' }).then(reg => {
             try { reg.update(); } catch (e) { }
 
             reg.addEventListener('updatefound', () => {

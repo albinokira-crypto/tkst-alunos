@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.83';
-  const APP_BUILD_NUMBER = 383;
+  const APP_DISPLAY_VERSION = 'V-3.84';
+  const APP_BUILD_NUMBER = 384;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -23983,15 +23983,12 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const isPreparedOffline = Boolean(this.getOfflineExamPrepMeta && this.getOfflineExamPrepMeta());
       if (!isOfflineMode && !isPreparedOffline) {
         if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
-          window.TKST_AUTH.syncAllGeneratedExams().then(() => {
-            this.renderOmrRecentExams();
-          }).catch(() => { });
+          window.TKST_AUTH.syncAllGeneratedExams().catch(() => { });
         } else if (window.TKST_AUTH && typeof window.TKST_AUTH.fetchExamFromCloud === 'function') {
           fetch('/api/sync', { cache: 'no-store' }).then(r => r.json()).then(data => {
             const cloudData = (data && data.data) || data;
             if (cloudData && cloudData.generated_exams && window.TKST_AUTH.applyCloudData) {
               window.TKST_AUTH.applyCloudData(cloudData);
-              this.renderOmrRecentExams();
             }
           }).catch(() => { });
         }
@@ -24008,9 +24005,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           this.populateOmrStudentsList(curStudentId, curKyu);
         }).catch(() => { });
       }
-
-      // Renderiza atalhos rápidos de provas recentes
-      this.renderOmrRecentExams();
 
       const kyuSelect = document.getElementById('omrKyuSelect');
       if (kyuSelect && kyu !== undefined && kyu !== null) {
@@ -24083,56 +24077,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       }
 
       sel.innerHTML = optionsHtml;
-    },
-
-    renderOmrRecentExams: function () {
-      const container = document.getElementById('omrRecentExamsChips');
-      if (!container) return;
-
-      const isPrepared = Boolean(this.getOfflineExamPrepMeta && this.getOfflineExamPrepMeta());
-      let examsMap = {};
-      if (!isPrepared && window.TKST_EXAM_GENERATOR && window.TKST_EXAM_GENERATOR.KNOWN_EXAMS) {
-        Object.assign(examsMap, window.TKST_EXAM_GENERATOR.KNOWN_EXAMS);
-      }
-      try {
-        const store = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}');
-        Object.assign(examsMap, store);
-      } catch (e) { }
-
-      const codes = Object.keys(examsMap);
-      if (codes.length === 0) {
-        container.innerHTML = '<span style="font-size: 0.72rem; color: #64748B;">Nenhuma prova cadastrada ainda.</span>';
-        return;
-      }
-
-      // Filtra códigos únicos de 5 caracteres (máximo 6 mais recentes)
-      const uniqueExams = [];
-      const seen = new Set();
-      for (let i = codes.length - 1; i >= 0 && uniqueExams.length < 6; i--) {
-        const raw = codes[i].trim().toUpperCase();
-        const c = raw.split('-')[0].slice(0, 5);
-        if (c.length === 5 && !seen.has(c) && examsMap[raw]) {
-          seen.add(c);
-          uniqueExams.push({ code5: c, ...examsMap[raw] });
-        }
-      }
-
-      container.innerHTML = uniqueExams.map(ex => {
-        const student = ex.studentAbbr || ex.studentName || 'Exame';
-        const firstName = student.split(' ')[0];
-        const label = `${ex.code5} (${firstName} - ${ex.kyu}º Kyu)`;
-        return `<button type="button" class="btn btn-sm" onclick="window.TKST_APP.selectOmrRecentExam('${ex.code5}')" style="background: rgba(245, 190, 0, 0.12); border: 1px solid rgba(245, 190, 0, 0.35); color: #FFB703; font-weight: 700; font-size: 0.72rem; padding: 3px 8px; border-radius: 6px; cursor: pointer;">
-          <i class="fas fa-file-lines" style="font-size: 0.68rem;"></i> ${label}
-        </button>`;
-      }).join(' ');
-    },
-
-    selectOmrRecentExam: function (code) {
-      const input = document.getElementById('omrExamCodeInput');
-      if (input) {
-        input.value = code;
-        this.searchOmrExamCode();
-      }
     },
 
     goToOmrPhase: function (phase) {
@@ -25254,7 +25198,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         try { localStorage.removeItem('tkst_offline_exam_prep_meta_v1'); } catch (e) { }
       }
 
-      this.renderOmrRecentExams();
       this.updateOmrOfflineControlBar();
       if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
         renderAdminMaster();
@@ -25426,7 +25369,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             localStorage.removeItem('tkst_generated_exams');
             window.TKST_GENERATED_EXAMS_CACHE = {};
           } catch (e) { }
-          this.renderOmrRecentExams();
           this.populateOmrStudentsList(null, null);
           this.updateOmrOfflineControlBar();
           if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
@@ -25444,7 +25386,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             localStorage.removeItem('tkst_generated_exams');
             window.TKST_GENERATED_EXAMS_CACHE = {};
           } catch (e) { }
-          this.renderOmrRecentExams();
           this.populateOmrStudentsList(null, null);
           this.updateOmrOfflineControlBar();
           if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
@@ -25472,7 +25413,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           localStorage.setItem('tkst_offline_exam_prep_meta_v1', JSON.stringify(meta));
         } catch (e) { }
 
-        this.renderOmrRecentExams();
         this.populateOmrStudentsList(null, null);
         this.updateOmrOfflineControlBar();
         if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
