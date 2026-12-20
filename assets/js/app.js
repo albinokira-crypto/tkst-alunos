@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.84';
-  const APP_BUILD_NUMBER = 384;
+  const APP_DISPLAY_VERSION = 'V-3.85';
+  const APP_BUILD_NUMBER = 385;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -2904,15 +2904,18 @@ function bootTkstApp() {
           <p style="font-size: 0.85rem; color: #94A3B8;">${isMaster ? 'Controle de alunos, credenciais de administradores, simulados, Dojos e vídeos dos 26 Kata.' : 'Gerenciamento de simulados, questões, dicionário japonês, Dojos e vídeos dos 26 Kata.'}</p>
         </div>
 
-        <div style="display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; width: 100%; margin-top: 8px; position: relative; z-index: 1;">
+        <div class="admin-top-actions-row">
           ${canManageStudents ? `
-            <button class="btn" onclick="window.TKST_APP.openInviteModal()" style="flex: 1; min-width: 0; font-size: 0.82rem; padding: 9px 12px; background: #25D366; color: #FFF; font-weight: 700; border: none; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.3); display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Compartilhar link único de acesso e cadastro">
+            <button class="btn admin-top-action-btn" onclick="window.TKST_APP.openInviteModal()" style="background: #25D366; color: #FFF; font-weight: 700; border: none; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.3);" title="Compartilhar link único de acesso e cadastro">
               <i class="fab fa-whatsapp"></i> <span>Enviar Link do App</span>
             </button>
-            <button class="btn btn-primary" onclick="window.TKST_APP.openManualStudentModal()" style="flex: 1; min-width: 0; font-size: 0.82rem; padding: 9px 12px; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Novo Aluno Manual">
+            <button class="btn btn-primary admin-top-action-btn" onclick="window.TKST_APP.openManualStudentModal()" title="Novo Aluno Manual">
               <i class="fas fa-user-plus"></i> <span>Novo Aluno Manual</span>
             </button>
           ` : ''}
+          <button type="button" class="btn admin-top-action-btn" onclick="window.TKST_APP.prepareAppForOfflineExam(this)" style="background: rgba(56, 189, 248, 0.16); color: #38BDF8; font-weight: 700; border: 1px solid rgba(56, 189, 248, 0.45);" title="Baixar somente as provas já geradas dos alunos inscritos no exame para usar sem internet">
+            <i class="fas fa-cloud-download-alt"></i> <span>Preparar Exame Offline</span>
+          </button>
           <button class="btn btn-secondary" onclick="window.TKST_APP.exportFullBackup()" style="display: none !important;" title="Baixar arquivo JSON completo com questões, alunos e simulados">
             <i class="fas fa-download"></i> Exportar Backup JSON
           </button>
@@ -25117,15 +25120,9 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       })();
       const prepMeta = this.getOfflineExamPrepMeta();
 
-      // Sem pacote preparado e online sem pendências: não exibe faixa/aviso de Modo Offline, apenas botão discreto
+      // Sem pacote preparado e online sem pendências: botão "Preparar Exame Offline" já fica na barra superior
       if (!prepMeta && !effectiveOff && pendingCor === 0 && pendingQuiz === 0) {
-        return `
-          <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; position: relative; z-index: 1;">
-            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.prepareAppForOfflineExam(this)" style="font-size: 0.76rem; padding: 6px 12px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #38BDF8; font-weight: 700;" title="Baixar somente as provas já geradas dos alunos inscritos no exame para usar sem internet">
-              <i class="fas fa-cloud-download-alt"></i> Preparar Exame Offline
-            </button>
-          </div>
-        `;
+        return '';
       }
 
       const examsDownloaded = prepMeta ? Number(prepMeta.examsCount || 0) : (() => {
