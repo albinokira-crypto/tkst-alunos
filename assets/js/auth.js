@@ -5884,6 +5884,10 @@
 
       const isExamCorrection = Boolean(data && (data.isOmr || data.isManualGrading || data.examCode));
       const normName = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+      const isTechId = (v) => {
+        const s = String(v || '').trim();
+        return !s || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) || /^(std_|cand_|temp_|app_)/i.test(s);
+      };
       const normDataName = normName(data.studentName);
       const normDataUser = normName(data.studentUsername);
 
@@ -5891,21 +5895,38 @@
       const submissionId = 'quiz_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
       const allStudents = JSON.parse(localStorage.getItem(STORAGE_KEY_STUDENTS)) || [];
       const matchedAccount =
-        (data.studentId && allStudents.find(s => s && s.id === data.studentId)) ||
+        (data.studentId && allStudents.find(s => s && (s.id === data.studentId || s.dojobookId === data.studentId))) ||
         (normDataUser && normDataUser !== 'aluno' && allStudents.find(s => s && normName(s.username) === normDataUser)) ||
-        (data.studentName && allStudents.find(s => s && (s.name === data.studentName || s.username === data.studentName))) ||
-        (normDataName && allStudents.find(s => s && (normName(s.name) === normDataName || normName(s.username) === normDataName))) ||
+        (data.studentName && !isTechId(data.studentName) && allStudents.find(s => s && (s.name === data.studentName || s.username === data.studentName))) ||
+        (normDataName && !isTechId(data.studentName) && allStudents.find(s => s && (normName(s.name) === normDataName || normName(s.username) === normDataName))) ||
         null;
 
-      const evaluatedUser = matchedAccount || (isExamCorrection && (data.studentName || data.studentId)
+      let resolvedExternalName = (!isTechId(data.studentName) && String(data.studentName || '').trim()) || '';
+      if (!resolvedExternalName && !matchedAccount && data.studentId) {
+        try {
+          const dCache = JSON.parse(localStorage.getItem('tkst_dojobook_candidates_cache') || 'null') || {};
+          const dList = [...(dCache.candidatos || []), ...(dCache.alunos || [])];
+          const dbMatch = dList.find(d => d && (String(d.id) === String(data.studentId) || String(d.cod) === String(data.studentId)));
+          if (dbMatch && dbMatch.nome && !isTechId(dbMatch.nome)) {
+            resolvedExternalName = String(dbMatch.nome).trim();
+          }
+          if (!resolvedExternalName) {
+            const corrObj = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}') || {};
+            const cRec = Object.values(corrObj).find(c => c && String(c.studentId) === String(data.studentId) && c.studentName && !isTechId(c.studentName));
+            if (cRec) resolvedExternalName = String(cRec.studentName).trim();
+          }
+        } catch(e) {}
+      }
+
+      const evaluatedUser = matchedAccount || (isExamCorrection && (resolvedExternalName || data.studentId)
         ? {
             id: data.studentId || ('cand_' + (normDataName.replace(/[^a-z0-9]/g, '_').slice(0, 28) || Date.now())),
-            name: data.studentName || 'Aluno TKST',
-            username: data.studentUsername || 'aluno',
+            name: resolvedExternalName || 'Aluno TKST',
+            username: (!isTechId(data.studentUsername) && data.studentUsername) || 'aluno',
             currentBelt: data.studentBelt || data.beltLevel || 'Faixa Branca',
             currentKyu: data.beltKyu !== undefined ? data.beltKyu : 6
           }
-        : (user || { id: 'temp_student', name: data.studentName || 'Aluno TKST', username: 'aluno' }));
+        : (user || { id: 'temp_student', name: resolvedExternalName || 'Aluno TKST', username: 'aluno' }));
 
       // 1. Update user progress in local storage
       const allProgress = JSON.parse(localStorage.getItem(STORAGE_KEY_PROGRESS)) || {};
@@ -6060,6 +6081,63 @@
         } catch(e) {}
 
         const result = deduplicateQuizSubmissions(Array.from(subMap.values()));
+
+        // Corrige nomes que ficaram gravados como UUID técnico usando alunos cadastrados, DojôBook ou Provas Corrigidas
+        try {
+          const isTechLabel = (v) => {
+            const s = String(v || '').trim();
+            return !s || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) || /^(std_|cand_|temp_|app_)/i.test(s);
+          };
+          const needsFix = result.some(r => r && (isTechLabel(r.studentName) || String(r.studentName || '').trim().toLowerCase() === 'aluno'));
+          if (needsFix) {
+            const nameByKey = new Map();
+            try {
+              (this.getAllStudents() || []).forEach(st => {
+                if (!st || !st.name || isTechLabel(st.name)) return;
+                if (st.id) nameByKey.set(String(st.id).trim().toLowerCase(), st.name);
+                if (st.dojobookId) nameByKey.set(String(st.dojobookId).trim().toLowerCase(), st.name);
+                if (st.username) nameByKey.set(String(st.username).trim().toLowerCase(), st.name);
+              });
+            } catch(e) {}
+            try {
+              const dCache = JSON.parse(localStorage.getItem('tkst_dojobook_candidates_cache') || 'null') || {};
+              [...(dCache.alunos || []), ...(dCache.candidatos || [])].forEach(d => {
+                if (!d || !d.nome || isTechLabel(d.nome)) return;
+                if (d.id) {
+                  const k = String(d.id).trim().toLowerCase();
+                  if (!nameByKey.has(k)) nameByKey.set(k, String(d.nome).trim());
+                }
+                if (d.cod) {
+                  const k2 = String(d.cod).trim().toLowerCase();
+                  if (!nameByKey.has(k2)) nameByKey.set(k2, String(d.nome).trim());
+                }
+              });
+            } catch(e) {}
+            try {
+              const corrObj = JSON.parse(localStorage.getItem(STORAGE_KEY_CORRECTED_EXAMS) || '{}') || {};
+              Object.values(corrObj).forEach(c => {
+                if (!c || !c.studentId || !c.studentName || isTechLabel(c.studentName)) return;
+                const k = String(c.studentId).trim().toLowerCase();
+                if (!nameByKey.has(k)) nameByKey.set(k, String(c.studentName).trim());
+              });
+            } catch(e) {}
+
+            result.forEach(r => {
+              if (!r) return;
+              if (isTechLabel(r.studentName) || String(r.studentName || '').trim().toLowerCase() === 'aluno') {
+                const keys = [r.studentId, r.studentUsername, r.studentName].filter(Boolean).map(v => String(v).trim().toLowerCase());
+                for (const k of keys) {
+                  const realName = nameByKey.get(k);
+                  if (realName) {
+                    r.studentName = realName;
+                    break;
+                  }
+                }
+              }
+            });
+          }
+        } catch(e) {}
+
         result.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
 
         this._cachedSubs = result;

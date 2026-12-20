@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.85';
-  const APP_BUILD_NUMBER = 385;
+  const APP_DISPLAY_VERSION = 'V-3.86';
+  const APP_BUILD_NUMBER = 386;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -4412,11 +4412,76 @@ function bootTkstApp() {
     students.forEach(s => {
       if (!s) return;
       if (s.id) allStudentsByKey.set(s.id, s);
+      if (s.dojobookId) allStudentsByKey.set(String(s.dojobookId).trim(), s);
       if (s.username) {
         const u = s.username.toLowerCase().trim();
         if (u && u !== 'aluno') allStudentsByKey.set(u, s);
       }
     });
+
+    const isTechnicalRankId = (val) => {
+      const s = String(val || '').trim();
+      if (!s) return true;
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
+      if (/^(std_|cand_|temp_|app_)/i.test(s)) return true;
+      return false;
+    };
+    const isWeakRankLabel = (val) => {
+      const low = String(val || '').toLowerCase().trim();
+      return isTechnicalRankId(val) || low === 'aluno' || low === 'aluno tkst' || low === 'participante tkst';
+    };
+    const cleanRankDojoLabel = (rawDojo) => {
+      const s = String(rawDojo || 'TKST')
+        .replace(/^TKST\s+/i, '')
+        .replace(/\(\s+/g, '(')
+        .replace(/\s+\)/g, ')')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return s || 'TKST';
+    };
+
+    const dbByKey = new Map();
+    const dbByNormName = new Map();
+    const corrByKey = new Map();
+    const subRealNameByKey = new Map();
+
+    try {
+      const dData = getCachedDojobookData();
+      if (dData) {
+        [...(dData.alunos || []), ...(dData.candidatos || [])].forEach(d => {
+          if (!d || !d.nome || isWeakRankLabel(d.nome)) return;
+          const mappedRank = typeof mapDojobookRankToTkst === 'function' ? mapDojobookRankToTkst(d) : null;
+          const rec = {
+            id: d.id ? String(d.id).trim() : '',
+            cod: d.cod ? String(d.cod).trim() : '',
+            nome: String(d.nome).trim(),
+            dojo: cleanRankDojoLabel(d.dojo_nome || 'TKST'),
+            currentBelt: (mappedRank && mappedRank.currentBelt) || d.graduacao_atual || '',
+            currentKyu: (mappedRank && mappedRank.currentKyu !== undefined) ? mappedRank.currentKyu : undefined
+          };
+          if (rec.id && !dbByKey.has(rec.id.toLowerCase())) dbByKey.set(rec.id.toLowerCase(), rec);
+          if (rec.cod && !dbByKey.has(rec.cod.toLowerCase())) dbByKey.set(rec.cod.toLowerCase(), rec);
+          const nKey = String(rec.nome).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+          if (nKey && !dbByNormName.has(nKey)) dbByNormName.set(nKey, rec);
+        });
+      }
+    } catch (e) { }
+
+    try {
+      const corrObj = JSON.parse(localStorage.getItem('tkst_corrected_exams_v1') || '{}') || {};
+      Object.values(corrObj).forEach(c => {
+        if (!c || !c.studentId || !c.studentName || isWeakRankLabel(c.studentName)) return;
+        const k = String(c.studentId).trim().toLowerCase();
+        if (!corrByKey.has(k)) {
+          corrByKey.set(k, {
+            nome: String(c.studentName).trim(),
+            dojo: cleanRankDojoLabel(c.dojoName || 'TKST'),
+            belt: c.beltLevel || '',
+            kyu: c.kyu
+          });
+        }
+      });
+    } catch (e) { }
 
     const rankingResetAt = localStorage.getItem('tkst_kyu_ranking_reset_at') || null;
     const rankingResetTime = rankingResetAt ? new Date(rankingResetAt).getTime() : 0;
@@ -4430,6 +4495,18 @@ function bootTkstApp() {
     let totalFrozenTestsCount = 0;
 
     const submissions = (auth ? auth.getAllQuizSubmissions() : []) || [];
+    submissions.forEach(s => {
+      if (!s || !s.studentId || !s.studentName || isWeakRankLabel(s.studentName)) return;
+      const k = String(s.studentId).trim().toLowerCase();
+      if (!subRealNameByKey.has(k)) {
+        subRealNameByKey.set(k, {
+          nome: String(s.studentName).trim(),
+          belt: s.studentBelt || '',
+          kyu: s.studentKyu
+        });
+      }
+    });
+
     const allProgress = {};
     try {
       const p1 = (auth && typeof auth.getAllProgressMap === 'function')
@@ -4470,20 +4547,39 @@ function bootTkstApp() {
         });
 
     const studentMap = new Map();
+    const studentKeyByAlias = new Map();
     const studentKeyByUser = new Map();
     const studentKeyByName = new Map();
 
     const registerStudentCandidate = (key, data) => {
       if (!key || !data) return;
-      studentMap.set(key, data);
+      const existing = studentMap.get(key);
+      if (existing) {
+        if (isWeakRankLabel(existing.fullName) && !isWeakRankLabel(data.fullName)) {
+          existing.fullName = data.fullName;
+        }
+        if ((!existing.dojo || existing.dojo === 'TKST') && data.dojo && data.dojo !== 'TKST') {
+          existing.dojo = data.dojo;
+        }
+        if (!existing.currentBelt && data.currentBelt) existing.currentBelt = data.currentBelt;
+      } else {
+        studentMap.set(key, data);
+      }
+      if (Array.isArray(data.aliasIds)) {
+        data.aliasIds.forEach(aId => {
+          const cleanAlias = String(aId || '').trim();
+          if (cleanAlias && !studentKeyByAlias.has(cleanAlias)) studentKeyByAlias.set(cleanAlias, key);
+        });
+      }
       const u = (data.username || '').toLowerCase().trim();
       const n = normalizeRankName(data.fullName);
-      if (u && u !== 'aluno' && !studentKeyByUser.has(u)) studentKeyByUser.set(u, key);
-      if (n && n !== 'aluno' && n !== 'aluno tkst' && !studentKeyByName.has(n)) studentKeyByName.set(n, key);
+      if (u && u !== 'aluno' && !isTechnicalRankId(u) && !studentKeyByUser.has(u)) studentKeyByUser.set(u, key);
+      if (n && !isWeakRankLabel(data.fullName) && !studentKeyByName.has(n)) studentKeyByName.set(n, key);
     };
 
     const resolveStudentMapKey = (id, username, name) => {
       if (id && studentMap.has(id)) return id;
+      if (id && studentKeyByAlias.has(id)) return studentKeyByAlias.get(id);
       const u = (username || '').toLowerCase().trim();
       if (u && studentKeyByUser.has(u)) return studentKeyByUser.get(u);
       const n = normalizeRankName(name);
@@ -4491,36 +4587,106 @@ function bootTkstApp() {
       return null;
     };
 
+    const resolveParticipantProfile = (rawId, rawUser, rawName, fallbackBelt, fallbackKyu) => {
+      const idStr = String(rawId || '').trim();
+      const idLow = idStr.toLowerCase();
+      const userLow = String(rawUser || '').toLowerCase().trim();
+      const nNorm = !isWeakRankLabel(rawName) ? normalizeRankName(rawName) : '';
+
+      const knownStd = (idStr && allStudentsByKey.get(idStr)) || (userLow && allStudentsByKey.get(userLow)) || null;
+      const dbMatch =
+        (idLow && dbByKey.get(idLow)) ||
+        (userLow && dbByKey.get(userLow)) ||
+        (knownStd && knownStd.dojobookId && dbByKey.get(String(knownStd.dojobookId).trim().toLowerCase())) ||
+        (nNorm && dbByNormName.get(nNorm)) ||
+        (knownStd && knownStd.name && dbByNormName.get(normalizeRankName(knownStd.name))) ||
+        null;
+      const corrMatch = (idLow && corrByKey.get(idLow)) || null;
+      const subMatch = (idLow && subRealNameByKey.get(idLow)) || null;
+
+      let finalName = '';
+      if (knownStd && !isWeakRankLabel(knownStd.name)) finalName = String(knownStd.name).trim();
+      else if (dbMatch && !isWeakRankLabel(dbMatch.nome)) finalName = dbMatch.nome;
+      else if (corrMatch && !isWeakRankLabel(corrMatch.nome)) finalName = corrMatch.nome;
+      else if (!isWeakRankLabel(rawName)) finalName = String(rawName).trim();
+      else if (subMatch && !isWeakRankLabel(subMatch.nome)) finalName = subMatch.nome;
+      else if (!isWeakRankLabel(rawUser)) finalName = String(rawUser).trim();
+      else finalName = 'Participante TKST';
+
+      let finalDojo = 'TKST';
+      if (knownStd && knownStd.dojo) finalDojo = cleanRankDojoLabel(knownStd.dojo);
+      else if (dbMatch && dbMatch.dojo && dbMatch.dojo !== 'TKST') finalDojo = dbMatch.dojo;
+      else if (corrMatch && corrMatch.dojo && corrMatch.dojo !== 'TKST') finalDojo = corrMatch.dojo;
+
+      const finalBelt = (knownStd && knownStd.currentBelt) || (dbMatch && dbMatch.currentBelt) || (corrMatch && corrMatch.belt) || fallbackBelt || 'Faixa Branca';
+      const finalKyu = (knownStd && knownStd.currentKyu !== undefined)
+        ? knownStd.currentKyu
+        : ((dbMatch && dbMatch.currentKyu !== undefined)
+            ? dbMatch.currentKyu
+            : (fallbackKyu !== undefined ? fallbackKyu : 7));
+
+      const aliasIds = [];
+      if (idStr) aliasIds.push(idStr);
+      if (knownStd && knownStd.id) aliasIds.push(knownStd.id);
+      if (knownStd && knownStd.dojobookId) aliasIds.push(String(knownStd.dojobookId).trim());
+      if (dbMatch && dbMatch.id) aliasIds.push(dbMatch.id);
+
+      return {
+        knownStd,
+        fullName: finalName,
+        username: (knownStd && knownStd.username) || (isTechnicalRankId(rawUser) ? '' : (rawUser || '')),
+        dojo: finalDojo,
+        currentBelt: finalBelt,
+        currentKyu: finalKyu,
+        aliasIds
+      };
+    };
+
     students.forEach(s => {
       if (!s || deletedStudentSet.has(s.id) || !isKyuCandidate(s.currentBelt, s.currentKyu, s.role, s.username)) return;
+      const nNorm = normalizeRankName(s.name);
+      const dbMatch = (s.dojobookId && dbByKey.get(String(s.dojobookId).trim().toLowerCase())) || (nNorm && dbByNormName.get(nNorm)) || null;
+      const aliases = [];
+      if (s.dojobookId) aliases.push(String(s.dojobookId).trim());
+      if (dbMatch && dbMatch.id) aliases.push(dbMatch.id);
       registerStudentCandidate(s.id, {
         id: s.id,
         fullName: (s.name || 'Aluno').trim(),
         username: s.username || '',
-        dojo: (s.dojo || 'TKST').replace(/^TKST\s+/i, ''),
+        dojo: cleanRankDojoLabel(s.dojo || (dbMatch && dbMatch.dojo) || 'TKST'),
         currentBelt: s.currentBelt || 'Faixa Branca',
-        currentKyu: s.currentKyu !== undefined ? s.currentKyu : 7
+        currentKyu: s.currentKyu !== undefined ? s.currentKyu : 7,
+        aliasIds: aliases
       });
     });
 
     submissions.forEach(sub => {
       if (!sub || (sub.id && deletedQuizSubIdSet.has(sub.id))) return;
       if (sub.studentId && deletedStudentSet.has(sub.studentId)) return;
-      const subUserLow = (sub.studentUsername || '').toLowerCase().trim();
-      const knownStudent = (sub.studentId && allStudentsByKey.get(sub.studentId)) || (subUserLow && allStudentsByKey.get(subUserLow)) || null;
+      const resolved = resolveParticipantProfile(sub.studentId, sub.studentUsername, sub.studentName, sub.studentBelt, sub.studentKyu);
+      const knownStudent = resolved.knownStd;
       if (knownStudent && !isKyuCandidate(knownStudent.currentBelt, knownStudent.currentKyu, knownStudent.role, knownStudent.username)) return;
-      if (!knownStudent && !isKyuCandidate(sub.studentBelt, sub.studentKyu, '', sub.studentUsername)) return;
-      const existingKey = resolveStudentMapKey(sub.studentId, sub.studentUsername, sub.studentName);
-      if (existingKey) return;
-      const key = sub.studentId || sub.studentUsername || sub.studentName;
+      if (!knownStudent && !isKyuCandidate(resolved.currentBelt, resolved.currentKyu, '', resolved.username)) return;
+      const existingKey = resolveStudentMapKey(sub.studentId, sub.studentUsername, resolved.fullName);
+      if (existingKey) {
+        registerStudentCandidate(existingKey, {
+          ...studentMap.get(existingKey),
+          fullName: resolved.fullName,
+          dojo: resolved.dojo,
+          aliasIds: resolved.aliasIds
+        });
+        return;
+      }
+      const key = sub.studentId || sub.studentUsername || resolved.fullName;
       if (key) {
         registerStudentCandidate(key, {
           id: sub.studentId || key,
-          fullName: (sub.studentName || sub.studentUsername || 'Aluno').trim(),
-          username: sub.studentUsername || '',
-          dojo: 'TKST',
-          currentBelt: (knownStudent && knownStudent.currentBelt) || sub.studentBelt || 'Faixa Branca',
-          currentKyu: (knownStudent && knownStudent.currentKyu !== undefined) ? knownStudent.currentKyu : (sub.studentKyu !== undefined ? sub.studentKyu : 7)
+          fullName: resolved.fullName,
+          username: resolved.username,
+          dojo: resolved.dojo,
+          currentBelt: resolved.currentBelt,
+          currentKyu: resolved.currentKyu,
+          aliasIds: resolved.aliasIds
         });
       }
     });
@@ -4529,20 +4695,29 @@ function bootTkstApp() {
       if (deletedStudentSet.has(uid)) return;
       const prog = allProgress[uid];
       if (!prog || !Array.isArray(prog.quizScores) || prog.quizScores.length === 0) return;
-      if (resolveStudentMapKey(uid, uid, '')) return;
-      const matchingStudent = students.find(s => s && (s.id === uid || (s.username || '').toLowerCase().trim() === uid.toLowerCase().trim()));
-      if (matchingStudent && !isKyuCandidate(matchingStudent.currentBelt, matchingStudent.currentKyu, matchingStudent.role, matchingStudent.username)) return;
       const sampleScore = prog.quizScores[prog.quizScores.length - 1] || {};
-      const belt = (matchingStudent && matchingStudent.currentBelt) || sampleScore.beltLevel || 'Faixa Branca';
-      const kyu = (matchingStudent && matchingStudent.currentKyu !== undefined) ? matchingStudent.currentKyu : sampleScore.beltKyu;
-      if (!isKyuCandidate(belt, kyu, matchingStudent ? matchingStudent.role : '', matchingStudent ? matchingStudent.username : uid)) return;
+      const resolved = resolveParticipantProfile(uid, uid, '', sampleScore.beltLevel || 'Faixa Branca', sampleScore.beltKyu);
+      const matchingStudent = resolved.knownStd;
+      if (matchingStudent && !isKyuCandidate(matchingStudent.currentBelt, matchingStudent.currentKyu, matchingStudent.role, matchingStudent.username)) return;
+      if (!matchingStudent && !isKyuCandidate(resolved.currentBelt, resolved.currentKyu, '', uid)) return;
+      const existingKey = resolveStudentMapKey(uid, resolved.username, resolved.fullName);
+      if (existingKey) {
+        registerStudentCandidate(existingKey, {
+          ...studentMap.get(existingKey),
+          fullName: resolved.fullName,
+          dojo: resolved.dojo,
+          aliasIds: resolved.aliasIds
+        });
+        return;
+      }
       registerStudentCandidate(uid, {
         id: (matchingStudent && matchingStudent.id) || uid,
-        fullName: (matchingStudent && matchingStudent.name) || uid,
-        username: (matchingStudent && matchingStudent.username) || uid,
-        dojo: (matchingStudent && matchingStudent.dojo ? matchingStudent.dojo.replace(/^TKST\s+/i, '') : 'TKST'),
-        currentBelt: belt,
-        currentKyu: kyu !== undefined ? kyu : 7
+        fullName: resolved.fullName,
+        username: resolved.username,
+        dojo: resolved.dojo,
+        currentBelt: resolved.currentBelt,
+        currentKyu: resolved.currentKyu,
+        aliasIds: resolved.aliasIds
       });
     });
 
@@ -4597,6 +4772,13 @@ function bootTkstApp() {
       if (student.id && subsByIdMap.has(student.id)) {
         subsByIdMap.get(student.id).forEach(s => { if (!s.id || !deletedQuizSubIdSet.has(s.id)) matchedSubsSet.add(s); });
       }
+      if (Array.isArray(student.aliasIds)) {
+        student.aliasIds.forEach(aId => {
+          if (aId && subsByIdMap.has(aId)) {
+            subsByIdMap.get(aId).forEach(s => { if (!s.id || !deletedQuizSubIdSet.has(s.id)) matchedSubsSet.add(s); });
+          }
+        });
+      }
       if (student.username) {
         if (subsByIdMap.has(student.username)) {
           subsByIdMap.get(student.username).forEach(s => { if (canAttachSubToStudent(s)) matchedSubsSet.add(s); });
@@ -4611,12 +4793,13 @@ function bootTkstApp() {
 
       const studentSubs = Array.from(matchedSubsSet);
       const rawStudentObj = (student.id && studentsMapFast.get(student.id)) || (normStdUser && studentsMapFast.get(normStdUser));
-      const scoreOwnerKeys = [student.id, student.username, normStdUser].filter(Boolean);
+      const scoreOwnerKeys = [student.id, ...(Array.isArray(student.aliasIds) ? student.aliasIds : []), student.username, normStdUser].filter(Boolean);
       const directScores = [];
       const seenScoreArrays = new Set();
       [
         rawStudentObj && rawStudentObj.quizScores,
         allProgress[student.id] && allProgress[student.id].quizScores,
+        ...(Array.isArray(student.aliasIds) ? student.aliasIds.map(aId => allProgress[aId] && allProgress[aId].quizScores) : []),
         student.username && allProgress[student.username] && allProgress[student.username].quizScores,
         normStdUser && allProgress[normStdUser] && allProgress[normStdUser].quizScores
       ].forEach(arr => {
@@ -14468,11 +14651,16 @@ function bootTkstApp() {
 
       try {
         let scanResult = { success: true, recoveredCount: 0 };
+        const tasks = [];
         if (window.TKST_AUTH && typeof window.TKST_AUTH.scanAndSyncAllSimuladoScores === 'function') {
-          scanResult = await window.TKST_AUTH.scanAndSyncAllSimuladoScores();
+          tasks.push(window.TKST_AUTH.scanAndSyncAllSimuladoScores().then(r => { scanResult = r || scanResult; }));
         } else if (window.TKST_AUTH && typeof window.TKST_AUTH.pullQuizSubmissionsFromCloud === 'function') {
-          await window.TKST_AUTH.pullQuizSubmissionsFromCloud();
+          tasks.push(window.TKST_AUTH.pullQuizSubmissionsFromCloud());
         }
+        if (typeof this.fetchDojobookCandidatesBackground === 'function') {
+          tasks.push(this.fetchDojobookCandidatesBackground().catch(() => null));
+        }
+        await Promise.all(tasks);
 
         if (currentTab === 'dashboard' && typeof renderDashboard === 'function') {
           renderDashboard();
@@ -15819,6 +16007,7 @@ function bootTkstApp() {
       }
 
       dojobookFetchPromise = (async () => {
+        const hadCachedAlunos = Boolean(dojobookCandidatesCache && Array.isArray(dojobookCandidatesCache.alunos) && dojobookCandidatesCache.alunos.length > 0);
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 3500);
 
@@ -15850,7 +16039,11 @@ function bootTkstApp() {
               }
 
               if (currentTab === 'dashboard') {
-                if (userSync && userSync.changedBelt) {
+                const hasUnresolvedRankId = Array.from(document.querySelectorAll('.ranking-student-name')).some(el => {
+                  const txt = String(el.textContent || '').trim();
+                  return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(txt) || txt === 'Participante TKST';
+                });
+                if ((userSync && userSync.changedBelt) || !hadCachedAlunos || hasUnresolvedRankId) {
                   scheduleRerender(() => renderDashboard());
                 } else {
                   updateDashboardHeroRankFromDojobook();
