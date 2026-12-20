@@ -2145,42 +2145,111 @@
   }
 
   // =========================================================================
-  // MODO OFFLINE DE EXAMES & FILA PERSISTENTE DE CORRECOES (FIREBASE + DOJOBOOK)
+  // MODO OFFLINE AUTOMATICO & FILA PERSISTENTE DE CORRECOES (FIREBASE + DOJOBOOK)
   // =========================================================================
-  function isManualOfflineExamMode() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_OFFLINE_EXAM_MODE);
+  } catch (e) {}
+
+  let _autoOfflineDetected = false;
+  let _autoOfflineDetectedAt = 0;
+  let _lastNetProbeAt = 0;
+  let _activeNetProbePromise = null;
+
+  function notifyOfflineExamStateChanged(reason, recovered = false) {
+    const effective = isOfflineExamModeEnabled();
     try {
-      return localStorage.getItem(STORAGE_KEY_OFFLINE_EXAM_MODE) === '1';
-    } catch (e) {
-      return false;
+      window.dispatchEvent(new CustomEvent('tkst_offline_exam_mode_changed', {
+        detail: { autoOffline: Boolean(_autoOfflineDetected), effective, reason: reason || '', recovered }
+      }));
+    } catch (e) {}
+    if (recovered && !effective) {
+      try {
+        window.dispatchEvent(new CustomEvent('tkst_connectivity_restored', {
+          detail: { reason: reason || 'probe_ok' }
+        }));
+      } catch (e) {}
     }
+  }
+
+  function isManualOfflineExamMode() {
+    return false;
   }
 
   function isOfflineExamModeEnabled() {
     const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    return netOffline || isManualOfflineExamMode();
+    return netOffline || Boolean(_autoOfflineDetected);
+  }
+
+  function markNetworkOffline(reason) {
+    const wasAuto = _autoOfflineDetected;
+    _autoOfflineDetected = true;
+    _autoOfflineDetectedAt = Date.now();
+    _lastNetProbeAt = Date.now();
+    if (!wasAuto) {
+      notifyOfflineExamStateChanged(reason || 'network_unreachable', false);
+    }
+    return true;
+  }
+
+  function markNetworkOnline(reason) {
+    const wasAuto = _autoOfflineDetected;
+    _autoOfflineDetected = false;
+    _autoOfflineDetectedAt = 0;
+    _lastNetProbeAt = Date.now();
+    if (wasAuto) {
+      notifyOfflineExamStateChanged(reason || 'network_ok', true);
+      setTimeout(() => {
+        flushPendingQuizSubmissions(true).catch(() => {});
+      }, 250);
+    }
+    return true;
+  }
+
+  async function probeConnectivity(force = false, timeoutMs = 1800) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      markNetworkOffline('navigator_offline');
+      return false;
+    }
+    if (!force && (Date.now() - _lastNetProbeAt) < 5000) {
+      return !isOfflineExamModeEnabled();
+    }
+    if (_activeNetProbePromise) {
+      return await _activeNetProbePromise;
+    }
+
+    _activeNetProbePromise = (async () => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        const res = await fetch(`./assets/data/version.json?_=${Date.now()}`, {
+          method: 'GET',
+          cache: 'no-store',
+          ...(ctrl ? { signal: ctrl.signal } : {})
+        });
+        if (tid) clearTimeout(tid);
+        _lastNetProbeAt = Date.now();
+        if (res && res.ok) {
+          markNetworkOnline('probe_ok');
+          return true;
+        }
+        markNetworkOffline(`probe_http_${res ? res.status : 0}`);
+        return false;
+      } catch (e) {
+        if (tid) clearTimeout(tid);
+        markNetworkOffline((e && e.name) || 'probe_failed');
+        return false;
+      } finally {
+        _activeNetProbePromise = null;
+      }
+    })();
+
+    return await _activeNetProbePromise;
   }
 
   function setOfflineExamModeEnabled(enabled) {
-    const flag = Boolean(enabled);
-    try {
-      if (flag) {
-        localStorage.setItem(STORAGE_KEY_OFFLINE_EXAM_MODE, '1');
-      } else {
-        localStorage.removeItem(STORAGE_KEY_OFFLINE_EXAM_MODE);
-      }
-    } catch (e) {}
-    const effective = isOfflineExamModeEnabled();
-    try {
-      window.dispatchEvent(new CustomEvent('tkst_offline_exam_mode_changed', {
-        detail: { manual: flag, effective }
-      }));
-    } catch (e) {}
-    if (!effective) {
-      setTimeout(() => {
-        flushPendingQuizSubmissions(true).catch(() => {});
-      }, 200);
-    }
-    return effective;
+    if (enabled) return markNetworkOffline('manual_fallback');
+    return markNetworkOnline('reset');
   }
 
   function getPendingExamCorrections() {
@@ -2266,7 +2335,7 @@
     savePendingExamCorrections(updated);
   }
 
-  async function syncCorrectedExamRecordToFirebase(lightweight, timeoutMs = 5500) {
+  async function syncCorrectedExamRecordToFirebase(lightweight, timeoutMs = 4500) {
     if (!lightweight || !lightweight.id) return { ok: false, status: 0 };
     if (isOfflineExamModeEnabled()) return { ok: false, status: 0, offline: true };
     const fbUrl = getEffectiveFirebaseUrl();
@@ -2290,9 +2359,11 @@
         ...(controller ? { signal: controller.signal } : {})
       });
       if (timer) clearTimeout(timer);
+      if (res && res.ok) markNetworkOnline('firebase_put_ok');
       return { ok: res.ok, status: res.status };
     } catch (e) {
       if (timer) clearTimeout(timer);
+      markNetworkOffline((e && e.name) || 'firebase_put_fail');
       return { ok: false, status: 0, offline: true };
     }
   }
@@ -4200,7 +4271,8 @@
     return null;
   }
 
-  async function fetchFirebaseJsonWithTimeout(relativePath, timeoutMs = 4000) {
+  async function fetchFirebaseJsonWithTimeout(relativePath, timeoutMs = 3000) {
+    if (isOfflineExamModeEnabled()) return null;
     const fbUrl = getEffectiveFirebaseUrl();
     if (!fbUrl) return null;
     try {
@@ -4214,9 +4286,14 @@
       });
       if (tid) clearTimeout(tid);
       if (res.ok) {
+        markNetworkOnline('firebase_get_ok');
         return await res.json().catch(() => null);
       }
-    } catch(e) {}
+    } catch(e) {
+      if ((typeof navigator !== 'undefined' && navigator.onLine === false) || (e && (e.name === 'AbortError' || e.name === 'TypeError'))) {
+        markNetworkOffline((e && e.name) || 'firebase_get_fail');
+      }
+    }
     return null;
   }
 
@@ -7959,9 +8036,13 @@
       if (hasExamFullDetails(bestExam)) return bestExam;
       if (isOfflineExamModeEnabled()) return bestExam;
 
+      // Verifica rapidamente se há internet real antes de disparar múltiplos timeouts na nuvem
+      const onlineOk = await probeConnectivity(false, 1800);
+      if (!onlineOk) return bestExam;
+
       // 1.5 Busca direta no Firebase RTDB (individual leve primeiro, depois mapa completo)
       if (baseCode) {
-        const directRec = await fetchFirebaseJsonWithTimeout(`sync_state/generated_exams/${encodeURIComponent(baseCode)}.json`, 3000);
+        const directRec = await fetchFirebaseJsonWithTimeout(`sync_state/generated_exams/${encodeURIComponent(baseCode)}.json`, 2500);
         if (directRec && typeof directRec === 'object' && Array.isArray(directRec.answers)) {
           cacheGeneratedExamsMap({ [baseCode]: directRec });
           handleIncomingExamRecord(directRec);
@@ -7969,7 +8050,9 @@
           if (hasExamFullDetails(bestExam)) return bestExam;
         }
       }
-      const fbExams = await fetchFirebaseJsonWithTimeout('sync_state/generated_exams.json', 4000);
+      if (isOfflineExamModeEnabled()) return bestExam;
+
+      const fbExams = await fetchFirebaseJsonWithTimeout('sync_state/generated_exams.json', 2800);
       if (fbExams && typeof fbExams === 'object') {
         cacheGeneratedExamsMap(fbExams);
         const match = findExamInMap(fbExams, baseCode, clean);
@@ -7979,11 +8062,18 @@
           if (hasExamFullDetails(bestExam)) return bestExam;
         }
       }
+      if (isOfflineExamModeEnabled()) return bestExam;
 
       // 2. Fallback: arquivo estático de provas geradas (atualizado com todas as provas)
       if (!bestExam || !hasExamFullDetails(bestExam)) {
         try {
-          const resFile = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
+          const stCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const stTid = stCtrl ? setTimeout(() => stCtrl.abort(), 2200) : null;
+          const resFile = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), {
+            cache: 'no-store',
+            ...(stCtrl ? { signal: stCtrl.signal } : {})
+          });
+          if (stTid) clearTimeout(stTid);
           if (resFile.ok) {
             const examsData = await resFile.json();
             if (examsData && typeof examsData === 'object') {
@@ -7996,14 +8086,17 @@
               }
             }
           }
-        } catch(e) {}
+        } catch(e) {
+          markNetworkOffline((e && e.name) || 'static_exams_fail');
+        }
       }
+      if (isOfflineExamModeEnabled()) return bestExam;
 
       // 3. Fallback: /api/sync com timeout curto
       if (!bestExam || !hasExamFullDetails(bestExam)) {
         try {
           const controller = new AbortController();
-          const tid = setTimeout(() => controller.abort(), 3500);
+          const tid = setTimeout(() => controller.abort(), 2200);
           const res = await fetch('/api/sync', { cache: 'no-store', signal: controller.signal });
           clearTimeout(tid);
           if (res.ok) {
@@ -8019,14 +8112,17 @@
               }
             }
           }
-        } catch(e) {}
+        } catch(e) {
+          markNetworkOffline((e && e.name) || 'api_sync_fail');
+        }
       }
+      if (isOfflineExamModeEnabled()) return bestExam;
 
       // 4. Fallback: poll no ntfy somente se ainda faltar identificação do aluno
       if (!bestExam || !(bestExam.studentName || bestExam.studentAbbr)) {
         try {
           const controller = new AbortController();
-          const tid = setTimeout(() => controller.abort(), 3500);
+          const tid = setTimeout(() => controller.abort(), 2200);
           const pollRes = await fetch(SYNC_URL + '/json?poll=1', { signal: controller.signal });
           clearTimeout(tid);
           if (pollRes.ok) {
@@ -8119,6 +8215,10 @@
     isManualOfflineExamMode: isManualOfflineExamMode,
     setOfflineExamModeEnabled: setOfflineExamModeEnabled,
     isOfflineExamModeEnabled: isOfflineExamModeEnabled,
+    isAutoOfflineDetected: function() { return Boolean(_autoOfflineDetected); },
+    markNetworkOffline: markNetworkOffline,
+    markNetworkOnline: markNetworkOnline,
+    probeConnectivity: probeConnectivity,
     getPendingExamCorrections: getPendingExamCorrections,
     enqueuePendingExamCorrection: enqueuePendingExamCorrection,
     markPendingExamCorrectionPartSynced: markPendingExamCorrectionPartSynced,
@@ -8784,6 +8884,21 @@
       }
     } catch(e) {}
   }, 45000);
+
+  // Verificação automática de retorno real de conexão a cada 20s quando offline automático ou com fila pendente
+  setInterval(() => {
+    try {
+      const hasPending = getPendingExamCorrections().length > 0 || getPendingQuizSubmissions().length > 0;
+      if (!isOfflineExamModeEnabled() && !hasPending) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      probeConnectivity(true, 1800).then((onlineOk) => {
+        if (onlineOk) {
+          try { window.dispatchEvent(new CustomEvent('tkst_connectivity_restored', { detail: { reason: 'interval_probe' } })); } catch(e) {}
+          flushPendingQuizSubmissions(true).catch(() => {});
+        }
+      }).catch(() => {});
+    } catch(e) {}
+  }, 20000);
 
   // Sincronização automática em segundo plano no startup (PC <-> Celular para provas geradas)
   setTimeout(() => {

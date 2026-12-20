@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.82';
-  const APP_BUILD_NUMBER = 382;
+  const APP_DISPLAY_VERSION = 'V-3.83';
+  const APP_BUILD_NUMBER = 383;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [
@@ -15817,7 +15817,7 @@ function bootTkstApp() {
 
       dojobookFetchPromise = (async () => {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 3500);
 
         try {
           const res = await fetch('https://dojobook-five.vercel.app/api/exames/candidatos', {
@@ -15826,6 +15826,9 @@ function bootTkstApp() {
           });
           clearTimeout(timeoutId);
           if (res.ok) {
+            if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOnline) {
+              window.TKST_AUTH.markNetworkOnline('dojobook_ok');
+            }
             const data = await res.json();
             if (data && typeof data === 'object') {
               const enriched = { ...data, _fetchedAt: Date.now() };
@@ -15866,6 +15869,9 @@ function bootTkstApp() {
           }
         } catch (err) {
           clearTimeout(timeoutId);
+          if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOffline && ((typeof navigator !== 'undefined' && navigator.onLine === false) || (err && (err.name === 'AbortError' || err.name === 'TypeError')))) {
+            window.TKST_AUTH.markNetworkOffline((err && err.name) || 'dojobook_fail');
+          }
         } finally {
           dojobookFetchPromise = null;
         }
@@ -16320,7 +16326,7 @@ function bootTkstApp() {
           try {
             console.log('[DojôBook] Buscando lista atualizada de alunos na API do DojôBook...');
             const candCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const candTimer = candCtrl ? setTimeout(() => candCtrl.abort(), 5000) : null;
+            const candTimer = candCtrl ? setTimeout(() => candCtrl.abort(), 3500) : null;
             const freshRes = await fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, {
               cache: 'no-store',
               ...(candCtrl ? { signal: candCtrl.signal } : {})
@@ -16335,6 +16341,9 @@ function bootTkstApp() {
             }
           } catch (e) {
             console.warn('[DojôBook] Falha ao buscar lista fresca:', e);
+            if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOffline && ((typeof navigator !== 'undefined' && navigator.onLine === false) || (e && (e.name === 'AbortError' || e.name === 'TypeError')))) {
+              window.TKST_AUTH.markNetworkOffline((e && e.name) || 'dojobook_cand_fail');
+            }
           }
         }
 
@@ -16374,7 +16383,7 @@ function bootTkstApp() {
         if (targetId) {
           console.log(`[DojôBook] Enviando nota ${score}/10 para aluno ${targetName} (${targetId})...`);
           const postCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const postTimer = postCtrl ? setTimeout(() => postCtrl.abort(), 6500) : null;
+          const postTimer = postCtrl ? setTimeout(() => postCtrl.abort(), 4500) : null;
           let res;
           try {
             res = await fetch(`https://dojobook-five.vercel.app/api/alunos/${targetId}/notas-exame`, {
@@ -16398,6 +16407,9 @@ function bootTkstApp() {
           }
 
           if (res.ok) {
+            if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOnline) {
+              window.TKST_AUTH.markNetworkOnline('dojobook_post_ok');
+            }
             const resJson = await res.json().catch(() => null);
             console.log(`[DojôBook] ✅ Nota ${score}/10 gravada com sucesso para ${targetName} (${targetId})`);
 
@@ -16449,6 +16461,10 @@ function bootTkstApp() {
         }
       } catch (err) {
         console.warn('[DojôBook] Erro ao sincronizar nota com DojôBook:', err);
+        if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOffline) {
+          window.TKST_AUTH.markNetworkOffline((err && err.name) || 'dojobook_post_fail');
+        }
+        return { success: false, offline: true, queuedOffline: true };
       }
       return { success: false };
     },
@@ -23951,8 +23967,21 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
       const isOfflineMode = Boolean(window.TKST_AUTH && typeof window.TKST_AUTH.isOfflineExamModeEnabled === 'function' && window.TKST_AUTH.isOfflineExamModeEnabled());
 
-      // Sincroniza em segundo plano exames gerados na nuvem apenas quando estiver Online
-      if (!isOfflineMode) {
+      // Sonda automática e silenciosa: detecta em ~1,6s se o sinal é falso ("1 pontinho morto")
+      if (window.TKST_AUTH && typeof window.TKST_AUTH.probeConnectivity === 'function') {
+        window.TKST_AUTH.probeConnectivity(true, 1600).then((onlineOk) => {
+          if (typeof this.updateOmrOfflineControlBar === 'function') {
+            this.updateOmrOfflineControlBar();
+          }
+          if (onlineOk && typeof this.flushPendingExamCorrections === 'function') {
+            this.flushPendingExamCorrections(false);
+          }
+        }).catch(() => {});
+      }
+
+      // Sincroniza em segundo plano exames gerados na nuvem apenas quando estiver Online e sem pacote offline travado
+      const isPreparedOffline = Boolean(this.getOfflineExamPrepMeta && this.getOfflineExamPrepMeta());
+      if (!isOfflineMode && !isPreparedOffline) {
         if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
           window.TKST_AUTH.syncAllGeneratedExams().then(() => {
             this.renderOmrRecentExams();
@@ -24974,7 +25003,12 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
               }),
               Promise.race([
                 correctedRecordPromise,
-                new Promise(resolve => setTimeout(() => resolve({ ok: false, timedOut: true }), 5500))
+                new Promise(resolve => setTimeout(() => {
+                  if (window.TKST_AUTH && window.TKST_AUTH.markNetworkOffline) {
+                    window.TKST_AUTH.markNetworkOffline('firebase_save_timeout');
+                  }
+                  resolve({ ok: false, timedOut: true, offline: true });
+                }, 4500))
               ])
             ]);
             dojobookResult = dojoRes;
@@ -25128,8 +25162,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     renderAdminOfflineExamStrip: function () {
       const auth = window.TKST_AUTH;
       const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const manualOff = Boolean(auth && auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
-      const effectiveOff = netOffline || manualOff;
+      const autoOff = Boolean(auth && auth.isAutoOfflineDetected && auth.isAutoOfflineDetected());
+      const effectiveOff = netOffline || autoOff;
       const pendingCor = (auth && auth.getPendingExamCorrections) ? auth.getPendingExamCorrections().length : 0;
       const pendingQuiz = (() => {
         try {
@@ -25162,8 +25196,8 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const borderCol = effectiveOff ? 'rgba(245, 158, 11, 0.45)' : (pendingCor > 0 ? 'rgba(251, 191, 36, 0.4)' : 'rgba(16, 185, 129, 0.35)');
       const bgCol = effectiveOff ? 'rgba(245, 158, 11, 0.08)' : 'rgba(15, 23, 42, 0.65)';
       const titleText = netOffline
-        ? 'Sem Sinal de Internet (Modo Offline Automático)'
-        : (manualOff ? 'Modo Exame Sem Internet ATIVO' : (prepMeta ? 'Exame Offline Preparado' : 'Sincronização Pendente'));
+        ? 'Sem Sinal de Internet (Offline Automático Ativo)'
+        : (autoOff ? 'Sinal Fraco / Sem Conexão Real (Offline Automático Ativo)' : (prepMeta ? 'Exame Offline Preparado' : 'Sincronização Pendente'));
       const titleColor = effectiveOff ? '#FCD34D' : (prepMeta ? '#34D399' : '#38BDF8');
 
       return `
@@ -25171,10 +25205,10 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
           <div style="display: flex; flex-direction: column; gap: 2px; min-width: 180px;">
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.74rem; font-weight: 800; color: ${titleColor};">
-                <i class="fas ${effectiveOff ? 'fa-plane-slash' : 'fa-check-circle'}"></i>
+                <i class="fas ${effectiveOff ? 'fa-wifi-slash' : 'fa-check-circle'}"></i>
                 ${titleText}
               </span>
-              ${pendingCor > 0 ? `<span class="badge badge-gold" style="font-size: 0.7rem; padding: 2px 7px;">☁️ ${pendingCor} correção(ões) na fila</span>` : ''}
+              ${pendingCor > 0 ? `<span class="badge badge-gold" style="font-size: 0.7rem; padding: 2px 7px;">☁️ ${pendingCor} correção(ões) na fila (envio automático)</span>` : ''}
               ${pendingQuiz > 0 ? `<span class="badge" style="font-size: 0.7rem; padding: 2px 7px; background: rgba(167, 139, 250, 0.2); color: #DDD6FE; border: 1px solid rgba(167, 139, 250, 0.45);">${pendingQuiz} simulado(s) na fila</span>` : ''}
             </div>
             <div style="font-size: 0.73rem; color: #94A3B8;">
@@ -25185,16 +25219,13 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             <button type="button" class="btn btn-sm" onclick="window.TKST_APP.prepareAppForOfflineExam(this)" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.45); color: #38BDF8; font-weight: 700;" title="Atualizar provas geradas dos inscritos no exame">
               <i class="fas fa-sync-alt"></i> ${prepMeta ? 'Atualizar Cache' : 'Preparar Offline'}
             </button>
-            <button type="button" class="btn btn-sm" onclick="window.TKST_APP.toggleOfflineExamMode()" style="font-size: 0.76rem; padding: 6px 11px; background: ${manualOff ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255, 255, 255, 0.06)'}; border: 1px solid ${manualOff ? 'rgba(245, 158, 11, 0.65)' : 'rgba(148, 163, 184, 0.35)'}; color: ${manualOff ? '#FDE68A' : '#CBD5E1'}; font-weight: 700;" title="Força operação offline sem esperar internet lenta">
-              <i class="fas ${manualOff ? 'fa-toggle-on' : 'fa-toggle-off'}"></i> ${manualOff ? 'Sair do Modo Offline' : 'Modo Sem Internet'}
-            </button>
-            ${(prepMeta || manualOff) ? `
+            ${prepMeta ? `
               <button type="button" class="btn btn-sm" onclick="window.TKST_APP.unprepareOfflineExam()" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); color: #FCA5A5; font-weight: 700;" title="Despreparar modo exame offline e remover este aviso">
                 <i class="fas fa-times-circle"></i> Despreparar
               </button>
             ` : ''}
             ${pendingCor > 0 ? `
-              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.flushPendingExamCorrections(true)" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(245, 190, 0, 0.22); border: 1px solid rgba(245, 190, 0, 0.6); color: #FFD166; font-weight: 800;" title="Enviar todas as correções guardadas no celular para o DojôBook e Nuvem">
+              <button type="button" class="btn btn-sm" onclick="window.TKST_APP.flushPendingExamCorrections(true)" style="font-size: 0.76rem; padding: 6px 11px; background: rgba(245, 190, 0, 0.22); border: 1px solid rgba(245, 190, 0, 0.6); color: #FFD166; font-weight: 800;" title="Forçar envio imediato das correções na fila">
                 <i class="fas fa-cloud-upload-alt"></i> Enviar Pendentes (${pendingCor})
               </button>
             ` : ''}
@@ -25211,7 +25242,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       if (pendingCor > 0) {
         const proceed = confirm(
           `Há ${pendingCor} correção(ões) pendente(s) de envio na fila.\n\n` +
-          'Ao despreparar, essas correções pendentes NÃO serão apagadas e continuarão aguardando internet para envio.\n\nDeseja despreparar o modo exame offline?'
+          'Ao despreparar, essas correções pendentes NÃO serão apagadas e continuarão aguardando internet para envio automático.\n\nDeseja despreparar o modo exame offline?'
         );
         if (!proceed) return false;
       }
@@ -25237,20 +25268,20 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     updateOmrOfflineControlBar: function () {
       const auth = window.TKST_AUTH;
       const netOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const manualOff = Boolean(auth && auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
-      const effectiveOff = netOffline || manualOff;
+      const autoOff = Boolean(auth && auth.isAutoOfflineDetected && auth.isAutoOfflineDetected());
+      const effectiveOff = netOffline || autoOff;
       const pendingCor = (auth && auth.getPendingExamCorrections) ? auth.getPendingExamCorrections().length : 0;
       const meta = this.getOfflineExamPrepMeta();
 
       const statusBadge = document.getElementById('omrOfflineStatusBadge');
       if (statusBadge) {
         if (netOffline) {
-          statusBadge.innerHTML = '<i class="fas fa-wifi-slash"></i> Sem Sinal (Offline)';
+          statusBadge.innerHTML = '<i class="fas fa-wifi-slash"></i> Sem Sinal (Offline Automático)';
           statusBadge.style.background = 'rgba(239, 68, 68, 0.16)';
           statusBadge.style.color = '#FCA5A5';
           statusBadge.style.borderColor = 'rgba(239, 68, 68, 0.45)';
-        } else if (manualOff) {
-          statusBadge.innerHTML = '<i class="fas fa-plane-slash"></i> Modo Offline Ativo';
+        } else if (autoOff) {
+          statusBadge.innerHTML = '<i class="fas fa-signal"></i> Sinal Morto (Offline Automático)';
           statusBadge.style.background = 'rgba(245, 158, 11, 0.18)';
           statusBadge.style.color = '#FDE68A';
           statusBadge.style.borderColor = 'rgba(245, 158, 11, 0.5)';
@@ -25270,7 +25301,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
             : '';
           prepBadge.textContent = `Offline: ${meta.examsCount || 0} prova(s) de ${meta.candidatesCount || 0} inscrito(s)${tsText}`;
         } else if (effectiveOff) {
-          prepBadge.textContent = 'Modo offline ativo (sem pacote pré-baixado)';
+          prepBadge.textContent = 'Salvando no aparelho · Envio automático ao conectar';
         } else {
           prepBadge.textContent = '';
         }
@@ -25278,22 +25309,7 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
 
       const unprepBtn = document.getElementById('omrUnprepareOfflineBtn');
       if (unprepBtn) {
-        unprepBtn.style.display = (meta || manualOff) ? 'inline-flex' : 'none';
-      }
-
-      const toggleBtn = document.getElementById('omrOfflineModeToggleBtn');
-      if (toggleBtn) {
-        if (manualOff) {
-          toggleBtn.innerHTML = '<i class="fas fa-toggle-on"></i> <span>Sair do Offline</span>';
-          toggleBtn.style.background = 'rgba(245, 158, 11, 0.22)';
-          toggleBtn.style.borderColor = 'rgba(245, 158, 11, 0.6)';
-          toggleBtn.style.color = '#FDE68A';
-        } else {
-          toggleBtn.innerHTML = '<i class="fas fa-plane-slash"></i> <span>Modo Sem Internet</span>';
-          toggleBtn.style.background = 'rgba(255, 255, 255, 0.05)';
-          toggleBtn.style.borderColor = 'rgba(148, 163, 184, 0.35)';
-          toggleBtn.style.color = '#CBD5E1';
-        }
+        unprepBtn.style.display = meta ? 'inline-flex' : 'none';
       }
 
       const syncBtn = document.getElementById('omrSyncPendingBtn');
@@ -25310,27 +25326,6 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       const bar = document.getElementById('omrOfflineControlBar');
       if (bar) {
         bar.style.borderColor = effectiveOff ? 'rgba(245, 158, 11, 0.45)' : (meta ? 'rgba(16, 185, 129, 0.35)' : 'rgba(148, 163, 184, 0.22)');
-      }
-    },
-
-    toggleOfflineExamMode: function () {
-      const auth = window.TKST_AUTH;
-      if (!auth || typeof auth.setOfflineExamModeEnabled !== 'function') return;
-      const nextManual = !(auth.isManualOfflineExamMode && auth.isManualOfflineExamMode());
-      auth.setOfflineExamModeEnabled(nextManual);
-      this.updateOmrOfflineControlBar();
-      if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
-        renderAdminMaster();
-      }
-      if (typeof showToast === 'function') {
-        if (nextManual) {
-          showToast('✈️ Modo Exame Sem Internet ATIVADO. Notas serão gravadas no aparelho instantaneamente.', 'info', 3800);
-        } else {
-          showToast('📶 Modo Online reativado! Sincronizando pendências se houver internet...', 'success', 3000);
-        }
-      }
-      if (!nextManual && navigator.onLine !== false) {
-        setTimeout(() => this.flushPendingExamCorrections(true), 300);
       }
     },
 
@@ -25366,24 +25361,28 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
     },
 
     prepareAppForOfflineExam: async function (btnEl) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        if (typeof showToast === 'function') {
-          showToast('⚠️ Você está sem internet agora. Conecte-se antes de sair para baixar provas e alunos.', 'warning', 4500);
-        }
-        return null;
-      }
-
-      if (window.TKST_AUTH && window.TKST_AUTH.isManualOfflineExamMode && window.TKST_AUTH.isManualOfflineExamMode()) {
-        window.TKST_AUTH.setOfflineExamModeEnabled(false);
-      }
-
       const origHtml = btnEl ? btnEl.innerHTML : '';
       if (btnEl) {
         btnEl.disabled = true;
-        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Baixando...</span>';
+        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Verificando rede...</span>';
       }
 
       try {
+        const isOnlineReal = (window.TKST_AUTH && typeof window.TKST_AUTH.probeConnectivity === 'function')
+          ? await window.TKST_AUTH.probeConnectivity(true, 2500)
+          : (typeof navigator === 'undefined' || navigator.onLine !== false);
+
+        if (!isOnlineReal) {
+          if (typeof showToast === 'function') {
+            showToast('⚠️ Você está sem internet real agora. Conecte ao Wi-Fi antes de preparar offline.', 'warning', 4500);
+          }
+          return null;
+        }
+
+        if (btnEl) {
+          btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Baixando...</span>';
+        }
+
         const freshData = await fetch(`https://dojobook-five.vercel.app/api/exames/candidatos?t=${Date.now()}`, { cache: 'no-store' })
           .then(r => r.ok ? r.json() : null)
           .catch(() => null);
@@ -25509,14 +25508,15 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
         return { synced: 0, remaining: 0 };
       }
 
-      const isOffline = Boolean(auth.isOfflineExamModeEnabled && auth.isOfflineExamModeEnabled());
       const initialQueue = auth.getPendingExamCorrections();
+      let isOffline = Boolean(auth.isOfflineExamModeEnabled && auth.isOfflineExamModeEnabled());
+      if (isOffline && (typeof navigator === 'undefined' || navigator.onLine !== false) && typeof auth.probeConnectivity === 'function') {
+        const recovered = await auth.probeConnectivity(true, 1800);
+        if (recovered) isOffline = false;
+      }
       if (isOffline) {
         if (showFeedback && initialQueue.length > 0 && typeof showToast === 'function') {
-          const msg = (auth.isManualOfflineExamMode && auth.isManualOfflineExamMode())
-            ? '✈️ Desative o "Modo Sem Internet" para enviar as correções pendentes.'
-            : '📡 Aguardando conexão com a internet para enviar as correções pendentes.';
-          showToast(msg, 'warning', 3800);
+          showToast('📡 Sem conexão agora. As correções serão enviadas automaticamente assim que a internet voltar.', 'info', 3800);
         }
         return { synced: 0, remaining: initialQueue.length };
       }
@@ -25977,6 +25977,9 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   window.addEventListener('offline', () => {
     const offBanner = document.getElementById('quizOfflineBanner');
     if (offBanner) offBanner.style.display = 'flex';
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.markNetworkOffline === 'function') {
+      window.TKST_AUTH.markNetworkOffline('browser_offline_event');
+    }
     if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
       window.TKST_APP.updateOmrOfflineControlBar();
     }
@@ -25988,14 +25991,35 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   window.addEventListener('online', () => {
     const offBanner = document.getElementById('quizOfflineBanner');
     if (offBanner) offBanner.style.display = 'none';
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.probeConnectivity === 'function') {
+      window.TKST_AUTH.probeConnectivity(true, 1800).then((onlineOk) => {
+        if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
+          window.TKST_APP.updateOmrOfflineControlBar();
+        }
+        if (onlineOk) {
+          if (typeof window.TKST_AUTH.flushPendingQuizSubmissions === 'function') {
+            window.TKST_AUTH.flushPendingQuizSubmissions(true).catch(() => {});
+          }
+          if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function') {
+            window.TKST_APP.flushPendingExamCorrections(true);
+          }
+          checkAppVersionUpdate(false);
+        }
+      }).catch(() => {});
+    }
+  });
+
+  window.addEventListener('tkst_connectivity_restored', () => {
+    const offBanner = document.getElementById('quizOfflineBanner');
+    if (offBanner) offBanner.style.display = 'none';
     if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
       window.TKST_APP.updateOmrOfflineControlBar();
     }
-    if (window.TKST_AUTH && typeof window.TKST_AUTH.flushPendingQuizSubmissions === 'function') {
-      window.TKST_AUTH.flushPendingQuizSubmissions(true).catch(() => {});
-    }
     if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function') {
-      setTimeout(() => window.TKST_APP.flushPendingExamCorrections(true), 800);
+      window.TKST_APP.flushPendingExamCorrections(true);
+    }
+    if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+      renderAdminMaster();
     }
     checkAppVersionUpdate(false);
   });
@@ -26009,6 +26033,9 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
   window.addEventListener('tkst_offline_exam_mode_changed', () => {
     if (window.TKST_APP && typeof window.TKST_APP.updateOmrOfflineControlBar === 'function') {
       window.TKST_APP.updateOmrOfflineControlBar();
+    }
+    if (typeof renderAdminMaster === 'function' && currentTab === 'admin') {
+      renderAdminMaster();
     }
   });
 
@@ -26038,9 +26065,17 @@ Mariana Costa - Faixa Vermelha - TKST Rio do Ouro" style="font-family: monospace
       return;
     }
 
-    checkAppVersionUpdate(false);
-    if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function' && window.TKST_AUTH && !(window.TKST_AUTH.isOfflineExamModeEnabled && window.TKST_AUTH.isOfflineExamModeEnabled())) {
-      window.TKST_APP.flushPendingExamCorrections(false);
+    if (window.TKST_AUTH && typeof window.TKST_AUTH.probeConnectivity === 'function') {
+      window.TKST_AUTH.probeConnectivity(true, 1800).then((onlineOk) => {
+        if (onlineOk) {
+          checkAppVersionUpdate(false);
+          if (window.TKST_APP && typeof window.TKST_APP.flushPendingExamCorrections === 'function') {
+            window.TKST_APP.flushPendingExamCorrections(false);
+          }
+        }
+      }).catch(() => {});
+    } else {
+      checkAppVersionUpdate(false);
     }
 
     if (currentTab === 'dashboard') {
