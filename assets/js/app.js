@@ -173,8 +173,8 @@ function bootTkstApp() {
   const sidebar = document.getElementById('sidebar');
 
   // Versão oficial do App exibida no Menu Lateral
-  const APP_DISPLAY_VERSION = 'V-3.81';
-  const APP_BUILD_NUMBER = 381;
+  const APP_DISPLAY_VERSION = 'V-3.82';
+  const APP_BUILD_NUMBER = 382;
 
   const SMOOTH_REVEAL_DIRS = ['bottom', 'left', 'right'];
   const SMOOTH_REVEAL_CLASSES = [

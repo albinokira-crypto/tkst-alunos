@@ -1,34 +1,46 @@
-const CACHE_NAME = 'tkst-alunos-v381';
+const CACHE_NAME = 'tkst-alunos-v382';
 const CORE_SHELL_ASSETS = [
   './',
-  './index.html',
-  './manifest.json?v=381',
-  './assets/css/main.css?v=381',
-  './assets/css/components.css?v=381',
-  './assets/vendor/fontawesome/css/all.min.css?v=381',
+  './manifest.json?v=382',
+  './assets/css/main.css?v=382',
+  './assets/css/components.css?v=382',
+  './assets/vendor/fontawesome/css/all.min.css?v=382',
   './assets/vendor/fontawesome/webfonts/fa-solid-900.woff2',
   './assets/vendor/fontawesome/webfonts/fa-regular-400.woff2',
   './assets/vendor/fontawesome/webfonts/fa-brands-400.woff2',
   './assets/vendor/fontawesome/webfonts/fa-v4compatibility.woff2',
-  './assets/js/data-curriculum.js?v=381',
-  './assets/js/data-katas.js?v=381',
-  './assets/js/data-kumite.js?v=381',
-  './assets/js/data-glossary.js?v=381',
-  './assets/js/data-quiz.js?v=381',
-  './assets/js/shotokan-ai-engine.js?v=381',
-  './assets/js/data-media.js?v=381',
-  './assets/js/data-exams.js?v=381',
-  './assets/js/qr-generator.js?v=381',
-  './assets/js/auth.js?v=381',
-  './assets/js/app.js?v=381',
-  './assets/images/icon-192.png?v=381',
-  './assets/images/icon-512.png?v=381',
-  './assets/images/apple-touch-icon.png?v=381',
+  './assets/js/data-curriculum.js?v=382',
+  './assets/js/data-katas.js?v=382',
+  './assets/js/data-kumite.js?v=382',
+  './assets/js/data-glossary.js?v=382',
+  './assets/js/data-quiz.js?v=382',
+  './assets/js/shotokan-ai-engine.js?v=382',
+  './assets/js/data-media.js?v=382',
+  './assets/js/data-exams.js?v=382',
+  './assets/js/qr-generator.js?v=382',
+  './assets/js/auth.js?v=382',
+  './assets/js/app.js?v=382',
+  './assets/images/icon-192.png?v=382',
+  './assets/images/icon-512.png?v=382',
+  './assets/images/apple-touch-icon.png?v=382',
   './assets/images/logo-tkst.png',
   './assets/images/logo-tkst-emblem-transp.png',
   './assets/images/logo-header-banner.png',
   './assets/images/tigre.png'
 ];
+
+function stripRedirectFlag(response) {
+  if (!response || !response.redirected) return response;
+  try {
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: new Headers(response.headers)
+    });
+  } catch (e) {
+    return response;
+  }
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -37,7 +49,7 @@ self.addEventListener('install', (event) => {
       return Promise.all(
         CORE_SHELL_ASSETS.map((url) =>
           fetch(url, { cache: 'reload' })
-            .then((res) => (res && res.status === 200 ? cache.put(url, res) : null))
+            .then((res) => (res && res.status === 200 ? cache.put(url, stripRedirectFlag(res)) : null))
             .catch(() => null)
         )
       );
@@ -81,7 +93,7 @@ self.addEventListener('message', (event) => {
               }
               const res = await fetch(url, { cache: 'reload' });
               if (res && res.status === 200) {
-                await cache.put(url, res);
+                await cache.put(url, stripRedirectFlag(res));
                 cachedCount += 1;
               }
             } catch (e) { }
@@ -124,18 +136,19 @@ self.addEventListener('fetch', (event) => {
 
   const cacheSuccess = (networkResponse) => {
     if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-      const clone = networkResponse.clone();
-      caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+      const cleanRes = stripRedirectFlag(networkResponse.clone());
+      caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cleanRes)).catch(() => {});
     }
     return networkResponse;
   };
 
-  // Navegação HTML: Network-First (com timeout só se já houver cache offline)
+  // Navegação HTML: Network-First (sem usar respostas redirecionadas 308 no cache offline)
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      caches.match(event.request).then((cachedPage) =>
-        caches.match('./index.html').then((cachedIndex) => {
-          const fallback = cachedPage || cachedIndex;
+      caches.match(event.request, { ignoreSearch: true }).then((cachedPage) =>
+        caches.match('./', { ignoreSearch: true }).then((cachedRoot) => {
+          const rawFallback = (cachedPage && !cachedPage.redirected ? cachedPage : null) || cachedRoot || cachedPage;
+          const fallback = stripRedirectFlag(rawFallback);
           if (!fallback) {
             return fetch(event.request).then(cacheSuccess);
           }
@@ -144,7 +157,7 @@ self.addEventListener('fetch', (event) => {
           return fetch(event.request, controller ? { signal: controller.signal } : undefined)
             .then((res) => {
               if (timer) clearTimeout(timer);
-              return cacheSuccess(res);
+              return stripRedirectFlag(cacheSuccess(res));
             })
             .catch(() => {
               if (timer) clearTimeout(timer);
