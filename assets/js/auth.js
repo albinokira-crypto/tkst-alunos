@@ -7894,8 +7894,10 @@
           localExams = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}') || {};
         } catch(e) {}
 
-        if (isOfflineExamModeEnabled()) {
-          return Object.keys(localExams).length > 0 ? cacheGeneratedExamsMap(localExams) : null;
+        let isOfflinePrepared = false;
+        try { isOfflinePrepared = Boolean(localStorage.getItem('tkst_offline_exam_prep_meta_v1')); } catch(e) {}
+        if (isOfflineExamModeEnabled() || isOfflinePrepared) {
+          return Object.keys(localExams).length > 0 ? cacheGeneratedExamsMap(localExams) : {};
         }
 
         // 1. Baixa provas geradas diretamente do Firebase RTDB
@@ -8123,6 +8125,228 @@
     updatePendingExamCorrectionError: updatePendingExamCorrectionError,
     syncCorrectedExamRecordToFirebase: syncCorrectedExamRecordToFirebase,
     flushPendingQuizSubmissions: flushPendingQuizSubmissions,
+
+    clearPreparedOfflineExams: function(downloadedKeys) {
+      setOfflineExamModeEnabled(false);
+      try { localStorage.removeItem('tkst_offline_exam_prep_meta_v1'); } catch(e) {}
+      try {
+        if (Array.isArray(downloadedKeys) && downloadedKeys.length > 0) {
+          const removeSet = new Set(downloadedKeys.map(k => String(k || '').trim().toUpperCase()).filter(Boolean));
+          const store = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}') || {};
+          Object.keys(store).forEach(k => {
+            const base = normalizeExamBaseCode(k);
+            if (removeSet.has(k.trim().toUpperCase()) || removeSet.has(base)) {
+              delete store[k];
+            }
+          });
+          if (Object.keys(store).length === 0) {
+            localStorage.removeItem('tkst_generated_exams');
+          } else {
+            safeLocalStorageSet('tkst_generated_exams', JSON.stringify(store));
+          }
+          if (window.TKST_GENERATED_EXAMS_CACHE && typeof window.TKST_GENERATED_EXAMS_CACHE === 'object') {
+            Object.keys(window.TKST_GENERATED_EXAMS_CACHE).forEach(k => {
+              const base = normalizeExamBaseCode(k);
+              if (removeSet.has(k.trim().toUpperCase()) || removeSet.has(base)) {
+                delete window.TKST_GENERATED_EXAMS_CACHE[k];
+              }
+            });
+          }
+        }
+      } catch(e) {}
+      return true;
+    },
+
+    syncFilteredExamsForCandidates: async function(candidates, exames) {
+      const candList = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+      if (candList.length === 0) {
+        return {
+          examsCount: 0,
+          candidatesCount: 0,
+          matchedCandidatesCount: 0,
+          missingCandidates: [],
+          keys: [],
+          examsMap: {}
+        };
+      }
+
+      let localExams = {};
+      try {
+        localExams = JSON.parse(localStorage.getItem('tkst_generated_exams') || '{}') || {};
+      } catch(e) { localExams = {}; }
+
+      // Busca mapas de provas existentes em memória (sem gravar todas no aparelho)
+      const [fbExams, apiSyncExams] = await Promise.all([
+        fetchFirebaseJsonWithTimeout('sync_state/generated_exams.json', 6000),
+        (async () => {
+          try {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
+            const res = await fetch('/api/sync', { cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
+            if (timer) clearTimeout(timer);
+            if (res.ok) {
+              const json = await res.json();
+              return (json && json.data && json.data.generated_exams) || (json && json.generated_exams) || null;
+            }
+          } catch(e) {}
+          return null;
+        })()
+      ]);
+
+      let cloudExams = fbExams;
+      const fbUrl = getEffectiveFirebaseUrl();
+
+      // Garante envio para o Firebase caso haja prova local recém-impressa ainda não replicada
+      const localKeys = Object.keys(localExams);
+      if (localKeys.length > 0 && fbUrl && cloudExams && typeof cloudExams === 'object') {
+        const delta = {};
+        localKeys.forEach(k => {
+          const loc = localExams[k];
+          if (!loc || typeof loc !== 'object') return;
+          const rem = cloudExams[k];
+          if (!rem || (!rem.studentName && loc.studentName) || (!hasExamQuestionsArray(rem) && hasExamQuestionsArray(loc)) || Number(loc.timestamp || 0) > Number(rem.timestamp || 0)) {
+            delta[k] = loc;
+          }
+        });
+        if (Object.keys(delta).length > 0) {
+          fetch(`${fbUrl}/sync_state/generated_exams.json`, {
+            method: 'PATCH',
+            headers: getClientAuthHeaders(),
+            body: JSON.stringify(delta)
+          }).catch(() => {});
+          Object.assign(cloudExams, delta);
+        }
+      }
+
+      let staticExams = null;
+      if (!cloudExams || typeof cloudExams !== 'object') {
+        try {
+          const resStatic = await fetch('./assets/data/generated-exams.json?_=' + Date.now(), { cache: 'no-store' });
+          if (resStatic.ok) staticExams = await resStatic.json();
+        } catch(e) {}
+      }
+
+      // Consolida apenas em memória e filtra estritamente por alunos inscritos no exame que já tenham prova gerada
+      const combinedPool = {};
+      const ingestSource = (srcMap) => {
+        if (!srcMap || typeof srcMap !== 'object') return;
+        Object.keys(srcMap).forEach(rawKey => {
+          const item = srcMap[rawKey];
+          if (!item || typeof item !== 'object') return;
+          if (!Array.isArray(item.answers) || item.answers.length < 10) return;
+          if (!item.studentId && !item.studentName && !item.studentAbbr) return;
+          const codeKey = normalizeExamBaseCode(item.examId || item.baseExamId || rawKey);
+          if (!codeKey || codeKey.length < 4) return;
+          combinedPool[codeKey] = mergeExamRecordSafely(combinedPool[codeKey], { ...item, examId: item.examId || codeKey, baseExamId: codeKey });
+        });
+      };
+      ingestSource(staticExams);
+      ingestSource(apiSyncExams);
+      ingestSource(cloudExams);
+      ingestSource(localExams);
+
+      const poolValues = Object.keys(combinedPool).map(k => ({ codeKey: k, exam: combinedPool[k] }));
+
+      const normText = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+      const mapBeltToKyu = (b) => {
+        const s = normText(b);
+        if (s.includes('amarela') || s.includes('6o') || s.includes('6 kyu') || s.includes('6º')) return 6;
+        if (s.includes('vermelha') || s.includes('5o') || s.includes('5 kyu') || s.includes('5º')) return 5;
+        if (s.includes('laranja') || s.includes('4o') || s.includes('4 kyu') || s.includes('4º')) return 4;
+        if (s.includes('verde') || s.includes('3o') || s.includes('3 kyu') || s.includes('3º')) return 3;
+        if (s.includes('roxa') || s.includes('2o') || s.includes('2 kyu') || s.includes('2º')) return 2;
+        if (s.includes('marrom') || s.includes('1o') || s.includes('1 kyu') || s.includes('1º')) return 1;
+        if (s.includes('shodan') || s.includes('1o dan') || s.includes('1º dan') || (s.includes('preta') && !s.includes('2') && !s.includes('3'))) return 0;
+        if (s.includes('nidan') || s.includes('2o dan') || s.includes('2º dan')) return -1;
+        if (s.includes('sandan') || s.includes('3o dan') || s.includes('3º dan')) return -2;
+        return null;
+      };
+      const normDateBr = (raw) => {
+        const s = String(raw || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+          const p = s.split('T')[0].split('-');
+          if (p.length === 3) return `${p[2]}/${p[1]}/${p[0]}`;
+        }
+        const m = s.match(/(\d{2}\/\d{2}\/\d{4})/);
+        return m ? m[1] : '';
+      };
+      const parseBrMs = (br) => {
+        const m = String(br || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime() : 0;
+      };
+
+      const filteredMap = {};
+      const missingCandidates = [];
+      let matchedCandidatesCount = 0;
+
+      candList.forEach(c => {
+        if (!c || !c.nome) return;
+        const cIds = new Set([c.id, c.cod, c.codigo, c.matricula].filter(Boolean).map(v => String(v).trim().toUpperCase()));
+        const cName = normText(c.nome);
+        const cKyu = mapBeltToKyu(c.vai_para || c.graduacao_destino || c.kyu_dan_proximo || c.graduacao_atual);
+        const cExamObj = Array.isArray(exames) ? exames.find(e => e && String(e.id) === String(c.exame_id)) : null;
+        const cDateBr = normDateBr(c.exame_data || (cExamObj && (cExamObj.data || cExamObj.exame_data)));
+        const cDateMs = parseBrMs(cDateBr);
+
+        const studentMatches = poolValues.filter(({ exam }) => {
+          const idMatch = Boolean(exam.studentId && cIds.has(String(exam.studentId).trim().toUpperCase()));
+          const nameMatch = Boolean(cName && [exam.studentName, exam.studentAbbr].some(n => normText(n) === cName));
+          return idMatch || nameMatch;
+        });
+
+        const sameKyuMatches = (cKyu !== null)
+          ? studentMatches.filter(({ exam }) => exam.kyu === undefined || exam.kyu === null || Number(exam.kyu) === Number(cKyu))
+          : studentMatches;
+
+        // Evita aproveitar prova antiga de outro exame muito distante no calendário (> 45 dias)
+        const currentWindowMatches = sameKyuMatches.filter(({ exam }) => {
+          if (!cDateMs) return true;
+          const eDateMs = parseBrMs(normDateBr(exam.date));
+          if (!eDateMs) return true;
+          return Math.abs(eDateMs - cDateMs) <= 45 * 24 * 60 * 60 * 1000;
+        });
+
+        if (currentWindowMatches.length === 0) {
+          missingCandidates.push(c.nome);
+          return;
+        }
+
+        const exactDateMatches = cDateBr
+          ? currentWindowMatches.filter(({ exam }) => normDateBr(exam.date) === cDateBr)
+          : [];
+        const poolToPick = exactDateMatches.length > 0 ? exactDateMatches : currentWindowMatches;
+
+        poolToPick.sort((a, b) => {
+          const qDiff = (hasExamQuestionsArray(b.exam) ? 1 : 0) - (hasExamQuestionsArray(a.exam) ? 1 : 0);
+          if (qDiff !== 0) return qDiff;
+          return Number(b.exam.timestamp || 0) - Number(a.exam.timestamp || 0);
+        });
+
+        const chosen = poolToPick[0];
+        if (chosen) {
+          filteredMap[chosen.codeKey] = chosen.exam;
+          matchedCandidatesCount += 1;
+        } else {
+          missingCandidates.push(c.nome);
+        }
+      });
+
+      window.TKST_GENERATED_EXAMS_CACHE = { ...filteredMap };
+      if (Object.keys(filteredMap).length === 0) {
+        try { localStorage.removeItem('tkst_generated_exams'); } catch(e) {}
+      } else {
+        safeLocalStorageSet('tkst_generated_exams', JSON.stringify(filteredMap));
+      }
+
+      return {
+        examsCount: Object.keys(filteredMap).length,
+        candidatesCount: candList.length,
+        matchedCandidatesCount,
+        missingCandidates,
+        keys: Object.keys(filteredMap),
+        examsMap: filteredMap
+      };
+    },
 
     // =========================================================================
     // PROVAS CORRIGIDAS POR EXAME & ASSINATURA DO ADMIN (ULTRA-LEVE / LAZY LOAD)
@@ -8566,7 +8790,9 @@
     try {
       if (isOfflineExamModeEnabled()) return;
       flushPendingQuizSubmissions(true).catch(() => {});
-      if (window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
+      let isOfflinePrepared = false;
+      try { isOfflinePrepared = Boolean(localStorage.getItem('tkst_offline_exam_prep_meta_v1')); } catch(e) {}
+      if (!isOfflinePrepared && window.TKST_AUTH && typeof window.TKST_AUTH.syncAllGeneratedExams === 'function') {
         window.TKST_AUTH.syncAllGeneratedExams();
       }
     } catch(e) {}

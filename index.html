@@ -29,15 +29,15 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Favicon & PWA -->
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=380">
-  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=380">
-  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=380">
-  <link rel="manifest" href="manifest.json?v=380">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/images/icon-192.png?v=381">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/images/icon-512.png?v=381">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png?v=381">
+  <link rel="manifest" href="manifest.json?v=381">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css?v=380">
-  <link rel="stylesheet" href="assets/css/main.css?v=380">
-  <link rel="stylesheet" href="assets/css/components.css?v=380">
+  <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css?v=381">
+  <link rel="stylesheet" href="assets/css/main.css?v=381">
+  <link rel="stylesheet" href="assets/css/components.css?v=381">
 
   <!-- Early Session Detector: elimina tela preta removendo login-view-active se já houver sessão -->
   <script>
@@ -852,8 +852,14 @@
               <button type="button" id="omrPrepareOfflineBtn"
                 onclick="window.TKST_APP.prepareAppForOfflineExam(this)"
                 style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.71rem; font-weight: 700; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.14); color: #38BDF8; cursor: pointer;"
-                title="Baixar provas, alunos, gabaritos e arquivos do app para corrigir sem sinal">
+                title="Baixar somente as provas já geradas dos alunos inscritos no exame para corrigir sem sinal">
                 <i class="fas fa-cloud-download-alt"></i> <span>Preparar Offline</span>
+              </button>
+              <button type="button" id="omrUnprepareOfflineBtn"
+                onclick="window.TKST_APP.unprepareOfflineExam()"
+                style="display: none; align-items: center; gap: 4px; font-size: 0.71rem; font-weight: 700; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.12); color: #FCA5A5; cursor: pointer;"
+                title="Limpar pacote offline preparado e remover o aviso">
+                <i class="fas fa-times-circle"></i> <span>Despreparar</span>
               </button>
               <button type="button" id="omrSyncPendingBtn"
                 onclick="window.TKST_APP.flushPendingExamCorrections(true)"
@@ -1155,17 +1161,17 @@
     </script>
 
     <!-- JavaScript Modules -->
-    <script src="assets/js/data-curriculum.js?v=380"></script>
-    <script src="assets/js/data-katas.js?v=380"></script>
-    <script src="assets/js/data-kumite.js?v=380"></script>
-    <script src="assets/js/data-glossary.js?v=380"></script>
-    <script src="assets/js/data-quiz.js?v=380"></script>
-    <script src="assets/js/shotokan-ai-engine.js?v=380"></script>
-    <script src="assets/js/data-media.js?v=380"></script>
-    <script src="assets/js/data-exams.js?v=380"></script>
-    <script src="assets/js/qr-generator.js?v=380"></script>
-    <script src="assets/js/auth.js?v=380"></script>
-    <script src="assets/js/app.js?v=380"></script>
+    <script src="assets/js/data-curriculum.js?v=381"></script>
+    <script src="assets/js/data-katas.js?v=381"></script>
+    <script src="assets/js/data-kumite.js?v=381"></script>
+    <script src="assets/js/data-glossary.js?v=381"></script>
+    <script src="assets/js/data-quiz.js?v=381"></script>
+    <script src="assets/js/shotokan-ai-engine.js?v=381"></script>
+    <script src="assets/js/data-media.js?v=381"></script>
+    <script src="assets/js/data-exams.js?v=381"></script>
+    <script src="assets/js/qr-generator.js?v=381"></script>
+    <script src="assets/js/auth.js?v=381"></script>
+    <script src="assets/js/app.js?v=381"></script>
 
     <!-- Fail-Safe Boot & CSS Recovery: impede travamento no loader ou tela branca sem CSS -->
     <script>
@@ -1243,7 +1249,7 @@
         });
 
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=380', { updateViaCache: 'none' }).then(reg => {
+          navigator.serviceWorker.register('./sw.js?v=381', { updateViaCache: 'none' }).then(reg => {
             try { reg.update(); } catch (e) { }
 
             reg.addEventListener('updatefound', () => {
